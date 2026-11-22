@@ -15,7 +15,8 @@ export const changelog: ChangelogEntry[] = [
     date: "2026-11-22",
     added: [
     "<span style='color: #F7BA0B'>【重磅】</span>支持tvbox订阅源",
-    "增加收藏失效检测"
+    "增加收藏失效检测",
+    "ai问片联网搜索增加Parallel Search MCP"
     ],
     changed: [
     "Webtv界面美化",
