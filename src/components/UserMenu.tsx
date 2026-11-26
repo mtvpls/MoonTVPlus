@@ -281,6 +281,17 @@ export const UserMenu: React.FC = () => {
   // 折叠面板状态
   const [isDoubanSectionOpen, setIsDoubanSectionOpen] = useState(false);
 
+  const defaultAnimeCustomBaseUrl =
+    typeof window !== 'undefined'
+      ? ((window as any).RUNTIME_CONFIG?.BANGUMI_CUSTOM_BASE_URL as string) ||
+        ''
+      : '';
+  const defaultAnimeImageBaseUrl =
+    typeof window !== 'undefined'
+      ? ((window as any).RUNTIME_CONFIG
+          ?.BANGUMI_CUSTOM_IMAGE_BASE_URL as string) || ''
+      : '';
+
   // TMDB 图片设置（默认取站点配置的 TMDB 图片默认地址，用户可本地覆盖）
   const [tmdbImageBaseUrl, setTmdbImageBaseUrl] = useState(
     typeof window !== 'undefined'
@@ -3870,7 +3881,10 @@ export const UserMenu: React.FC = () => {
                         <input
                           type='text'
                           className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                          placeholder='例如: https://api.bgm.tv 或 https://bangumi-proxy.example.com'
+                          placeholder={
+                            defaultAnimeCustomBaseUrl ||
+                            '例如: https://api.bgm.tv 或 https://bangumi-proxy.example.com'
+                          }
                           value={animeCustomBaseUrl}
                           onChange={(e) =>
                             handleAnimeCustomBaseUrlChange(e.target.value)
@@ -3878,8 +3892,9 @@ export const UserMenu: React.FC = () => {
                         />
                         {!animeCustomBaseUrl.trim() && (
                           <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-                            未填写时自定义 Base URL 会自动按 Bangumi
-                            官方直连处理。
+                            {defaultAnimeCustomBaseUrl
+                              ? `未填写时使用站点默认地址：${defaultAnimeCustomBaseUrl}`
+                              : '未填写时自定义 Base URL 会自动按 Bangumi 官方直连处理。'}
                           </p>
                         )}
                       </div>
@@ -3891,12 +3906,22 @@ export const UserMenu: React.FC = () => {
                       <input
                         type='text'
                         className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                        placeholder='例如: https://proxy.example.com'
+                        placeholder={
+                          defaultAnimeImageBaseUrl ||
+                          '例如: https://proxy.example.com'
+                        }
                         value={animeImageBaseUrl}
                         onChange={(e) =>
                           handleAnimeImageBaseUrlChange(e.target.value)
                         }
                       />
+                      {!animeImageBaseUrl.trim() && (
+                        <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
+                          {defaultAnimeImageBaseUrl
+                            ? `未填写时使用站点默认图片地址：${defaultAnimeImageBaseUrl}`
+                            : '未填写时使用原始图片地址。'}
+                        </p>
+                      )}
                       <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
                         用于替换 Bangumi
                         图片域名。只需填写基础部分，不需要填写完整图片路径。

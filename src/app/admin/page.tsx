@@ -419,6 +419,8 @@ interface SiteConfig {
     | 'server-proxy'
     | 'custom-baseurl'
     | 'sakura';
+  BangumiCustomBaseUrl?: string;
+  BangumiCustomImageBaseUrl?: string;
   BangumiApiBaseUrl?: string;
   BangumiImageBaseUrl?: string;
   BangumiProxy?: string;
@@ -11504,6 +11506,8 @@ const SiteConfigComponent = ({
     TMDBReverseProxy: '',
     TMDBImageBaseUrl: 'https://image.tmdb.org',
     BangumiDataSource: 'direct',
+    BangumiCustomBaseUrl: '',
+    BangumiCustomImageBaseUrl: '',
     BangumiApiBaseUrl: 'https://api.bgm.tv',
     BangumiImageBaseUrl: '',
     BangumiProxy: '',
@@ -11631,6 +11635,9 @@ const SiteConfigComponent = ({
         TMDBImageBaseUrl:
           config.SiteConfig.TMDBImageBaseUrl || 'https://image.tmdb.org',
         BangumiDataSource: config.SiteConfig.BangumiDataSource || 'direct',
+        BangumiCustomBaseUrl: config.SiteConfig.BangumiCustomBaseUrl || '',
+        BangumiCustomImageBaseUrl:
+          config.SiteConfig.BangumiCustomImageBaseUrl || '',
         BangumiApiBaseUrl:
           config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv',
         BangumiImageBaseUrl: config.SiteConfig.BangumiImageBaseUrl || '',
@@ -12563,6 +12570,62 @@ const SiteConfigComponent = ({
             </p>
           </div>
 
+          {siteSettings.BangumiDataSource === 'custom-baseurl' && (
+            <>
+              <div>
+                <label
+                  htmlFor='bangumi-custom-base-url'
+                  className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+                >
+                  动漫自定义 Base URL
+                </label>
+                <input
+                  id='bangumi-custom-base-url'
+                  type='text'
+                  placeholder='例如: https://bangumi-proxy.example.com'
+                  value={siteSettings.BangumiCustomBaseUrl || ''}
+                  onChange={(e) =>
+                    setSiteSettings((prev) => ({
+                      ...prev,
+                      BangumiCustomBaseUrl: e.target.value,
+                    }))
+                  }
+                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+                />
+                <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                  自定义数据源使用的默认 API
+                  地址，用户可在本地网络配置中覆盖。留空时使用
+                  https://api.bgm.tv。
+                </p>
+              </div>
+              <div>
+                <label
+                  htmlFor='bangumi-custom-image-base-url'
+                  className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+                >
+                  动漫图片 Base URL
+                </label>
+                <input
+                  id='bangumi-custom-image-base-url'
+                  type='text'
+                  placeholder='例如: https://bangumi-proxy.example.com'
+                  value={siteSettings.BangumiCustomImageBaseUrl || ''}
+                  onChange={(e) =>
+                    setSiteSettings((prev) => ({
+                      ...prev,
+                      BangumiCustomImageBaseUrl: e.target.value,
+                    }))
+                  }
+                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+                />
+                <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                  只填写图片代理的基础地址，原始图片地址由程序自动拼接。
+                  用户可在本地网络配置中覆盖；留空时使用原始图片地址。
+                </p>
+              </div>
+            </>
+          )}
+
           <div>
             <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
               Bangumi Base URL
@@ -12580,7 +12643,7 @@ const SiteConfigComponent = ({
               className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
             />
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              Bangumi 官方或自建反代地址，不要带末尾路径，例如
+              用于服务器代理及番剧时刻表的 Bangumi API 请求，可填写官方或自建反代地址，例如
               https://api.bgm.tv。
             </p>
           </div>
@@ -12602,9 +12665,8 @@ const SiteConfigComponent = ({
               className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
             />
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              用于替换 Bangumi
-              图片域名。只需填写基础部分，不需要填写完整图片路径，例如
-              https://lain.bgm.tv。
+              用于服务器代理访问 Bangumi 图片。只需填写代理基础地址，请求格式为
+              {'基础地址/原始图片完整 URL'}，留空时请求原始图片地址。
             </p>
           </div>
 
@@ -12659,7 +12721,7 @@ const SiteConfigComponent = ({
                 </label>
                 <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
                   复制后粘贴到 Cloudflare Workers，部署后的域名可填入
-                  Bangumi Base URL 和 Bangumi 图片 Base URL。
+                  动漫自定义 Base URL、动漫图片 Base URL、Bangumi Base URL 和 Bangumi 图片 Base URL。
                 </p>
               </div>
               <div className='flex shrink-0 items-center gap-2'>

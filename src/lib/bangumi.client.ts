@@ -156,7 +156,10 @@ function getBackupAnimeDataSource(
 
 function getCustomAnimeBaseUrl(): string {
   if (typeof window === 'undefined') return '';
-  return localStorage.getItem('animeCustomBaseUrl') || '';
+  const localBaseUrl = normalizeBaseUrl(
+    localStorage.getItem('animeCustomBaseUrl') || ''
+  );
+  return localBaseUrl || getRuntimeConfig().BANGUMI_CUSTOM_BASE_URL || '';
 }
 
 function buildBangumiUrl(source: AnimeDataSource, path: string): string {

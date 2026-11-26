@@ -50,6 +50,8 @@ export async function POST(request: NextRequest) {
       TMDBReverseProxy,
       TMDBImageBaseUrl,
       BangumiDataSource,
+      BangumiCustomBaseUrl,
+      BangumiCustomImageBaseUrl,
       BangumiApiBaseUrl,
       BangumiImageBaseUrl,
       BangumiProxy,
@@ -117,6 +119,8 @@ export async function POST(request: NextRequest) {
         | 'server-proxy'
         | 'custom-baseurl'
         | 'sakura';
+      BangumiCustomBaseUrl?: string;
+      BangumiCustomImageBaseUrl?: string;
       BangumiApiBaseUrl?: string;
       BangumiImageBaseUrl?: string;
       BangumiProxy?: string;
@@ -194,6 +198,10 @@ export async function POST(request: NextRequest) {
         BangumiDataSource !== 'server-proxy' &&
         BangumiDataSource !== 'custom-baseurl' &&
         BangumiDataSource !== 'sakura') ||
+      (BangumiCustomBaseUrl !== undefined &&
+        typeof BangumiCustomBaseUrl !== 'string') ||
+      (BangumiCustomImageBaseUrl !== undefined &&
+        typeof BangumiCustomImageBaseUrl !== 'string') ||
       (BangumiApiBaseUrl !== undefined &&
         typeof BangumiApiBaseUrl !== 'string') ||
       (BangumiImageBaseUrl !== undefined &&
@@ -300,6 +308,8 @@ export async function POST(request: NextRequest) {
       TMDBReverseProxy: normalizeApiBaseUrl(TMDBReverseProxy),
       TMDBImageBaseUrl: normalizeApiBaseUrl(TMDBImageBaseUrl),
       BangumiDataSource,
+      BangumiCustomBaseUrl: normalizeApiBaseUrl(BangumiCustomBaseUrl),
+      BangumiCustomImageBaseUrl: normalizeApiBaseUrl(BangumiCustomImageBaseUrl),
       BangumiApiBaseUrl: normalizeApiBaseUrl(BangumiApiBaseUrl),
       BangumiImageBaseUrl: normalizeApiBaseUrl(BangumiImageBaseUrl),
       BangumiProxy: normalizeApiBaseUrl(BangumiProxy),
