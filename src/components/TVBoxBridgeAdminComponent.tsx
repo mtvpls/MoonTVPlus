@@ -241,6 +241,7 @@ export default function TVBoxBridgeAdminComponent({
           Enabled: enabled,
           BaseUrl: baseUrl,
           Token: token,
+          ConfigUrl: configUrl.trim() ? undefined : '',
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -577,7 +578,7 @@ export default function TVBoxBridgeAdminComponent({
         <div className='flex flex-wrap gap-3'>
           <button
             onClick={saveConnection}
-            disabled={savingConnection}
+            disabled={savingConnection || loadingConfig || !!pickingDepotUrl}
             className={buttonStyles.success}
           >
             {savingConnection ? (
@@ -662,7 +663,7 @@ export default function TVBoxBridgeAdminComponent({
           />
           <button
             onClick={loadConfig}
-            disabled={loadingConfig || !!pickingDepotUrl}
+            disabled={savingConnection || loadingConfig || !!pickingDepotUrl}
             className={`${buttonStyles.primary} flex-shrink-0`}
           >
             {loadingConfig ? (
@@ -709,7 +710,7 @@ export default function TVBoxBridgeAdminComponent({
                   <button
                     type='button'
                     onClick={() => pickDepot(entry.url)}
-                    disabled={loadingConfig || !!pickingDepotUrl}
+                    disabled={savingConnection || loadingConfig || !!pickingDepotUrl}
                     className={`${buttonStyles.primary} flex-shrink-0`}
                   >
                     {pickingDepotUrl === entry.url ? (

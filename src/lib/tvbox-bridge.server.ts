@@ -7,6 +7,7 @@ import { toWebStream } from '@/lib/live-http';
 import { safeFetch } from '@/lib/safe-http';
 import {
   buildTVBoxBridgeSourceValue,
+  getActiveTVBoxBridgeConfigUrl,
   isTVBoxBridgeLocalSite,
   parseTVBoxBridgeEpisodeCount,
   TVBoxBridgeDepotInfo,
@@ -132,10 +133,13 @@ export interface TVBoxBridgeEndpoint {
 /**
  * 读取桥接连接信息。配置为空时回退到环境变量，与 CONFIG_SUBSCRIPTION_PROXY 同思路。
  */
-export async function getTVBoxBridgeEndpoint(): Promise<TVBoxBridgeEndpoint | null> {
+export async function getTVBoxBridgeEndpoint({
+  requireSubscription = true,
+}: { requireSubscription?: boolean } = {}): Promise<TVBoxBridgeEndpoint | null> {
   const config = await getConfig();
   const bridge = config.TVBoxBridgeConfig;
   if (!bridge?.Enabled) return null;
+  if (requireSubscription && !getActiveTVBoxBridgeConfigUrl(bridge)) return null;
 
   const baseUrl = normalizeApiBaseUrl(
     bridge.BaseUrl || process.env.TVBOX_BRIDGE_URL || ''
@@ -659,10 +663,6 @@ export async function resolveTVBoxBridgeSites(
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!endpoint) return [];
 
-  const config = await getConfig();
-  const bridge = config.TVBoxBridgeConfig;
-  if (!bridge) return [];
-
   let sites: TVBoxBridgeSite[];
   try {
     sites = await listTVBoxBridgeSites(endpoint);
@@ -670,6 +670,10 @@ export async function resolveTVBoxBridgeSites(
     console.warn('[TVBoxBridge] 获取站点列表失败，静默降级:', error);
     return [];
   }
+
+  const config = await getConfig();
+  const bridge = config.TVBoxBridgeConfig;
+  if (!bridge || !getActiveTVBoxBridgeConfigUrl(bridge)) return [];
 
   const siteSettings = new Map(
     (bridge.Sites || []).map((item) => [item.key, item])
