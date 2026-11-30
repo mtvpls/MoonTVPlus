@@ -24,8 +24,11 @@ const createNextConfig = (phase) => {
   const isDevelopment = phase === PHASE_DEVELOPMENT_SERVER || process.env.NODE_ENV === 'development';
 
   const nextConfig = {
-  // Cloudflare Pages 不支持 standalone，使用默认输出
-  output: isEdgeBuild ? undefined : 'standalone',
+  // OpenNext(Cloudflare Workers) 需要 standalone 产物：
+  // 它要读 .next/standalone/.next/server/pages-manifest.json，
+  // 边缘构建下若关掉 standalone 会在 "Collecting page data" 之后 ENOENT。
+  // standalone 是附加产物，不影响 Cloudflare Pages / EdgeOne Pages 的静态导出。
+  output: 'standalone',
   eslint: {
     dirs: ['src'],
     // 在生产构建时忽略 ESLint 错误
