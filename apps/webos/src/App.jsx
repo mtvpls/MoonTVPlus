@@ -22,18 +22,33 @@ import { MyPage } from './pages/MyPage';
 import { PlayerPage } from './pages/PlayerPage';
 import { SearchPage } from './pages/SearchPage';
 
+const EMPTY_LIBRARY = Object.freeze({ records: {}, favorites: {}, recordItems: [], favoriteItems: [] });
+
+function createLibraryState(sessionKey, data = EMPTY_LIBRARY) {
+  return {
+    sessionKey,
+    records: data?.records || {},
+    favorites: data?.favorites || {},
+    recordItems: Array.isArray(data?.recordItems) ? data.recordItems : [],
+    favoriteItems: Array.isArray(data?.favoriteItems) ? data.favoriteItems : [],
+  };
+}
+
 export function App() {
   const [page, setPage] = useState('home');
   const [homePreview, setHomePreview] = useState(null);
   const [selected, setSelected] = useState(null);
   const [recommendations, setRecommendations] = useState({ movies: [], series: [], anime: [], variety: [], shortDrama: [], upcoming: [] });
   const [homeState, setHomeState] = useState({ loading: Boolean(getServerUrl()), error: '' });
-  const [library, setLibrary] = useState({ records: {}, favorites: {}, recordItems: [], favoriteItems: [] });
+  const [library, setLibrary] = useState(() => createLibraryState(`${getServerUrl()}|${getAuthSessionId()}`));
   const [server, setServer] = useState(getServerUrl());
   const [authVersion, setAuthVersion] = useState(0);
   const [player, setPlayer] = useState(null);
   const [history, setHistory] = useState(['home']);
-  const sessionKey = `${server}|${authVersion}|${getAuthSessionId()}`;
+  const liveServer = getServerUrl();
+  const liveAuthSessionId = getAuthSessionId();
+  const librarySessionKey = `${liveServer}|${liveAuthSessionId}`;
+  const sessionKey = `${server}|${authVersion}|${liveAuthSessionId}`;
   const [searchCache, setSearchCache] = useState(() => ({ sessionKey, query: '', submitted: '', results: [] }));
   const pageBackHandlerRef = useRef(null);
   const lastFocusedItemIdRef = useRef({});
@@ -49,8 +64,15 @@ export function App() {
   }, []);
 
   const handleAuthChanged = useCallback(() => {
-    setServer(getServerUrl());
+    const nextServer = getServerUrl();
+    const nextLibrarySessionKey = `${nextServer}|${getAuthSessionId()}`;
+    setServer(nextServer);
     setAuthVersion((value) => value + 1);
+    setLibrary((current) => (
+      current.sessionKey === nextLibrarySessionKey
+        ? current
+        : createLibraryState(nextLibrarySessionKey)
+    ));
     setSearchCache({ sessionKey: '', query: '', submitted: '', results: [] });
   }, []);
 
@@ -108,36 +130,39 @@ export function App() {
 
   const refreshLibrary = useCallback(async () => {
     const requestId = ++libraryRequestIdRef.current;
-    const currentServer = getServerUrl();
-    const currentToken = getToken();
-    if (!currentServer || !currentToken) {
-      setLibrary({ records: {}, favorites: {}, recordItems: [], favoriteItems: [] });
+    const startedServer = getServerUrl();
+    const startedSessionId = getAuthSessionId();
+    const startedLibrarySessionKey = `${startedServer}|${startedSessionId}`;
+    if (!startedServer || !getToken()) {
+      setLibrary(createLibraryState(startedLibrarySessionKey));
       return;
     }
-    const sessionSnapshot = `${currentServer}|${currentToken}|${getAuthSessionId()}`;
     try {
       const nextLibrary = await loadUserLibrary();
       if (
         requestId !== libraryRequestIdRef.current
-        || `${getServerUrl()}|${getToken()}|${getAuthSessionId()}` !== sessionSnapshot
+        || getServerUrl() !== startedServer
+        || getAuthSessionId() !== startedSessionId
+        || !getToken()
       ) {
         return;
       }
-      setLibrary(nextLibrary);
+      setLibrary(createLibraryState(startedLibrarySessionKey, nextLibrary));
     } catch {
       if (
         requestId !== libraryRequestIdRef.current
-        || `${getServerUrl()}|${getToken()}|${getAuthSessionId()}` !== sessionSnapshot
+        || getServerUrl() !== startedServer
+        || getAuthSessionId() !== startedSessionId
       ) {
         return;
       }
-      setLibrary({ records: {}, favorites: {}, recordItems: [], favoriteItems: [] });
+      setLibrary(createLibraryState(startedLibrarySessionKey));
     }
   }, []);
 
   useEffect(() => {
     refreshLibrary();
-  }, [remote, server, authVersion, refreshLibrary]);
+  }, [remote, server, authVersion, librarySessionKey, refreshLibrary]);
 
   useEffect(() => {
     const items = [
@@ -264,6 +289,9 @@ export function App() {
   const activeSearchCache = searchCache.sessionKey === sessionKey
     ? searchCache
     : { sessionKey, query: '', submitted: '', results: [] };
+  const visibleLibrary = library.sessionKey === librarySessionKey && server === liveServer
+    ? library
+    : EMPTY_LIBRARY;
 
   const body = useMemo(() => {
     if (page === 'search') return <SearchPage onOpen={openDetail} onNavigate={navigate} restoreItemId={lastFocusedItemIdRef.current.search} sessionKey={sessionKey} cache={activeSearchCache} onCacheChange={handleSearchCacheChange} />;
@@ -271,14 +299,14 @@ export function App() {
     if (page === 'series') return <BrowsePage page="series" kind="series" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.series} />;
     if (page === 'anime') return <BrowsePage page="anime" kind="anime" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.anime} />;
     if (page === 'variety') return <BrowsePage page="variety" kind="variety" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.variety} />;
-    if (page === 'live') return <LivePage onBack={() => navigate('home')} library={library} onLibraryChanged={refreshLibrary} registerBackHandler={registerBackHandler} />;
-    if (page === 'my') return <MyPage onNavigate={navigate} onOpen={openDetail} onPlay={(item, episode) => item && openPlayer(item, Number(episode || item.episodeNumber || item.index || 1))} onAuthChanged={handleAuthChanged} library={library} restoreItemId={lastFocusedItemIdRef.current.my} />;
-    if (page === 'detail' && selected) return <DetailPage item={selected} library={library} onBack={goBack} onPlay={openPlayer} onLibraryChanged={refreshLibrary} />;
+    if (page === 'live') return <LivePage onBack={() => navigate('home')} library={visibleLibrary} onLibraryChanged={refreshLibrary} registerBackHandler={registerBackHandler} />;
+    if (page === 'my') return <MyPage onNavigate={navigate} onOpen={openDetail} onPlay={(item, episode) => item && openPlayer(item, Number(episode || item.episodeNumber || item.index || 1))} onAuthChanged={handleAuthChanged} library={visibleLibrary} restoreItemId={lastFocusedItemIdRef.current.my} />;
+    if (page === 'detail' && selected) return <DetailPage item={selected} library={visibleLibrary} onBack={goBack} onPlay={openPlayer} onLibraryChanged={refreshLibrary} />;
     if (page === 'player' && player) return <PlayerPage item={player.item} episode={player.episode} onBack={exitPlayer} onProgressSaved={refreshLibrary} onEpisodeChange={changePlayerEpisode} registerBackHandler={registerBackHandler} />;
     return (
       <HomePage
         recommendations={recommendations}
-        library={library}
+        library={visibleLibrary}
         selected={homePreview}
         onPreview={setHomePreview}
         onOpen={openDetail}
@@ -292,7 +320,7 @@ export function App() {
         restoreItemId={lastFocusedItemIdRef.current.home}
       />
     );
-  }, [page, player, selected, homePreview, recommendations, homeState, library, history, sessionKey, activeSearchCache, handleAuthChanged, handleSearchCacheChange, refreshLibrary, registerBackHandler]);
+  }, [page, player, selected, homePreview, recommendations, homeState, visibleLibrary, history, sessionKey, activeSearchCache, handleAuthChanged, handleSearchCacheChange, refreshLibrary, registerBackHandler]);
 
   return (
     <main className={`webos-app ${page === 'player' ? 'is-player' : ''}`}>

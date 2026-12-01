@@ -356,6 +356,7 @@ export async function acquireAuthImage(url, options = {}) {
         record.settled = true;
         if (
           !record.stale
+          && authEpoch === startedEpoch
           && safeGetServerUrl() === startedServer
           && safeGetAuthSessionId() === startedSessionId
         ) {

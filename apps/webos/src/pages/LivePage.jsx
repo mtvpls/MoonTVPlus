@@ -59,6 +59,7 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
   const [sources, setSources] = useState([]);
   const [source, setSource] = useState('');
   const [channelListState, setChannelListState] = useState({ source: '', items: [] });
+  const [channelReloadAttempt, setChannelReloadAttempt] = useState(0);
   const channels = channelListState.source === source ? channelListState.items : [];
   const [channel, setChannel] = useState(null);
   const [playing, setPlaying] = useState(false);
@@ -77,6 +78,8 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
   const liveVideoRef = useRef(null);
   const liveStageRef = useRef(null);
   const pendingChannelRef = useRef(null);
+  const userSelectedSourceRef = useRef(false);
+  const channelsLoadingRef = useRef(false);
   const liveControlsTimerRef = useRef(null);
   const channelOsdTimerRef = useRef(null);
   const wasLoadingRef = useRef(remote);
@@ -113,6 +116,7 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
   };
 
   const switchLiveSource = (nextSource, options = {}) => {
+    userSelectedSourceRef.current = true;
     if (!options.preservePending) {
       pendingChannelRef.current = null;
     }
@@ -136,18 +140,32 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
       .then((items) => {
         if (cancelled) return;
         setSources(items);
+        if (userSelectedSourceRef.current || pendingChannelRef.current?.explicit) {
+          return;
+        }
         let last = null;
         try { last = JSON.parse(localStorage.getItem(LIVE_LAST_KEY) || 'null'); } catch { last = null; }
-        setSource(last?.source && items.some((item) => item.key === last.source) ? last.source : items[0]?.key || '');
+        const defaultSource = last?.source && items.some((item) => item.key === last.source)
+          ? last.source
+          : items[0]?.key || '';
+        setSource((current) => (current || userSelectedSourceRef.current ? current : defaultSource));
       })
-      .catch((error) => !cancelled && setStatus({ loading: false, error: error instanceof Error ? error.message : '获取直播源失败' }))
-      .finally(() => !cancelled && setStatus((value) => ({ ...value, loading: false })));
+      .catch((error) => {
+        if (cancelled || userSelectedSourceRef.current || channelsLoadingRef.current) return;
+        setStatus({ loading: false, error: error instanceof Error ? error.message : '获取直播源失败' });
+      })
+      .finally(() => {
+        if (!cancelled && !channelsLoadingRef.current) {
+          setStatus((value) => ({ ...value, loading: false }));
+        }
+      });
     return () => { cancelled = true; };
   }, [remote]);
 
   useEffect(() => {
     if (!remote || !source) return undefined;
     let cancelled = false;
+    channelsLoadingRef.current = true;
     setChannelListState({ source: '', items: [] });
     setChannel(null);
     setPlaying(false);
@@ -188,9 +206,17 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
         setPlaying(false);
         setStatus({ loading: false, error: error instanceof Error ? error.message : '获取频道列表失败' });
       })
-      .finally(() => !cancelled && setStatus((value) => ({ ...value, loading: false })));
-    return () => { cancelled = true; };
-  }, [remote, source]);
+      .finally(() => {
+        if (!cancelled) {
+          channelsLoadingRef.current = false;
+          setStatus((value) => ({ ...value, loading: false }));
+        }
+      });
+    return () => {
+      cancelled = true;
+      channelsLoadingRef.current = false;
+    };
+  }, [remote, source, channelReloadAttempt]);
 
   useEffect(() => {
     const finishedLoading = wasLoadingRef.current && !status.loading;
@@ -420,18 +446,23 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
     const quickSource = String(item.source || '').replace(/^live_/, '');
     const quickId = String(item.remoteId || '').replace(/^live_/, '');
     if (!quickSource || !quickId) return;
+    userSelectedSourceRef.current = true;
     if (quickSource !== source) {
       pendingChannelRef.current = { source: quickSource, id: quickId, explicit: true };
       switchLiveSource(quickSource, { preservePending: true });
       return;
     }
-    if (channelListState.source === source) {
+    if (channelListState.source === source && channels.length > 0) {
       pendingChannelRef.current = null;
       const found = channels.find((candidate) => String(candidate.id) === quickId);
       if (found) selectChannel(found);
       return;
     }
     pendingChannelRef.current = { source: quickSource, id: quickId, explicit: true };
+    const isLoadingChannels = channelsLoadingRef.current || (status.loading && !status.error);
+    if (!isLoadingChannels && (Boolean(status.error) || channels.length === 0)) {
+      setChannelReloadAttempt((value) => value + 1);
+    }
   };
 
   const toggleLiveFavorite = async (event, item) => {
@@ -837,8 +868,15 @@ export function LivePage({ onBack, library, onLibraryChanged, registerBackHandle
                   className={`source-option tv-focusable ${isSelected ? 'is-selected' : ''}`}
                   onClick={() => {
                     setLiveSourceOpen(false);
+                    userSelectedSourceRef.current = true;
                     if (item.key !== source) {
                       switchLiveSource(item.key);
+                    } else {
+                      const isLoadingChannels = channelsLoadingRef.current || (status.loading && !status.error);
+                      if (!isLoadingChannels && (Boolean(status.error) || channels.length === 0)) {
+                        pendingChannelRef.current = null;
+                        setChannelReloadAttempt((value) => value + 1);
+                      }
                     }
                   }}
                 >

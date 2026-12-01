@@ -4,6 +4,7 @@ import Hls, { XhrLoader } from 'hls.js';
 import {
   DIRECT_VIDEO_EXTENSION_RE,
   getAuthSessionId,
+  getAuthSessionReason,
   getServerUrl,
   getToken,
   isConfiguredServerUrl,
@@ -44,7 +45,7 @@ export function describeMediaError(video) {
 }
 
 export function useMediaSource(videoRef, url, setError, userAgent = '', fallbackUrl = '', onFatal, retryKey = 0, options = {}) {
-  const { forceHls = false, isLive = false } = options;
+  const { forceHls = false, isLive = false, nativeDirectUrl = '' } = options;
   const onFatalRef = useRef(onFatal);
   useEffect(() => {
     onFatalRef.current = onFatal;
@@ -59,8 +60,12 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
     let removeNativeError = () => {};
     let fallbackAttempted = false;
     let nativeFallbackAttempted = false;
+    let nativeDirectAttempted = false;
     let hlsProbeAttempted = false;
+    const attemptedNativeUrls = new Set();
     const requestedUserAgent = String(userAgent || '').trim();
+    const normalizedFallbackUrl = normalizeHlsRequestUrl(fallbackUrl);
+    const normalizedNativeDirectUrl = normalizeHlsRequestUrl(nativeDirectUrl);
     const canUseHlsJs = Hls.isSupported();
     const canUseNativeHls = Boolean(video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL'));
 
@@ -140,14 +145,39 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
         // Native <video> cannot attach Bearer Authorization headers; never hand
         // an authenticated proxy URL to the native pipeline.
         if (isAuthRequiredProxyUrl(targetUrl)) {
-          if (!usingFallback && !fallbackAttempted && fallbackUrl && !isAuthRequiredProxyUrl(fallbackUrl)) {
+          if (
+            !usingFallback
+            && !fallbackAttempted
+            && normalizedFallbackUrl
+            && !attemptedNativeUrls.has(normalizedFallbackUrl)
+            && !isAuthRequiredProxyUrl(normalizedFallbackUrl)
+          ) {
             fallbackAttempted = true;
-            attach(fallbackUrl, { usingFallback: true, mode: 'auto' });
+            attach(normalizedFallbackUrl, { usingFallback: true, mode: 'auto' });
+            return;
+          }
+          if (
+            normalizedNativeDirectUrl
+            && !nativeDirectAttempted
+            && normalizedNativeDirectUrl !== targetUrl
+            && !attemptedNativeUrls.has(normalizedNativeDirectUrl)
+            && !isAuthRequiredProxyUrl(normalizedNativeDirectUrl)
+          ) {
+            nativeDirectAttempted = true;
+            fallbackAttempted = true;
+            nativeFallbackAttempted = true;
+            const directIsHls = forceHls
+              || ((targetIsHls || isHlsPlaybackUrl(normalizedNativeDirectUrl)) && !DIRECT_VIDEO_EXTENSION_RE.test(normalizedNativeDirectUrl));
+            attach(normalizedNativeDirectUrl, {
+              usingFallback: true,
+              mode: directIsHls && canUseNativeHls ? 'native-hls' : 'native',
+            });
             return;
           }
           reportFatal('当前设备不支持鉴权代理流播放，请切换其他线路');
           return;
         }
+        attemptedNativeUrls.add(targetUrl);
         let nativeErrorHandled = false;
         const onNativeError = () => {
           if (disposed || currentAttachId !== attachId || nativeErrorHandled) return;
@@ -239,33 +269,40 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
 
           if (status === 401 && isConfiguredServerUrl(failingUrl) && !authRefreshAttempted) {
             authRefreshAttempted = true;
+            const shouldAbortAfterRefreshFailure = () => {
+              if (disposed || currentAttachId !== attachId) return true;
+              if (getServerUrl() !== startedServer) return true;
+              if (getAuthSessionId() !== startedSessionId) {
+                if (Boolean(getToken())) return true;
+                if (getAuthSessionReason() === 'logout') return true;
+              }
+              return false;
+            };
             refreshAuthToken({ server: startedServer, sessionId: startedSessionId })
               .then((refreshed) => {
-                if (
-                  disposed
-                  || currentAttachId !== attachId
-                  || getServerUrl() !== startedServer
-                  || getAuthSessionId() !== startedSessionId
-                ) return;
-                if (refreshed && hls) {
-                  if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
-                    hls.loadSource(targetUrl);
-                  } else {
-                    hls.startLoad();
+                if (refreshed) {
+                  if (
+                    disposed
+                    || currentAttachId !== attachId
+                    || getServerUrl() !== startedServer
+                    || getAuthSessionId() !== startedSessionId
+                  ) return;
+                  if (hls) {
+                    if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
+                      hls.loadSource(targetUrl);
+                    } else {
+                      hls.startLoad();
+                    }
+                    return;
                   }
-                  return;
                 }
+                if (shouldAbortAfterRefreshFailure()) return;
                 if (!tryNextFallback()) {
                   reportFatal('登录状态已失效（401），请前往“我的”重新登录');
                 }
               })
               .catch(() => {
-                if (
-                  disposed
-                  || currentAttachId !== attachId
-                  || getServerUrl() !== startedServer
-                  || getAuthSessionId() !== startedSessionId
-                ) return;
+                if (shouldAbortAfterRefreshFailure()) return;
                 if (!tryNextFallback()) {
                   reportFatal('登录状态已失效（401），请前往“我的”重新登录');
                 }
@@ -322,5 +359,5 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
       attachId += 1;
       resetMedia();
     };
-  }, [videoRef, url, setError, userAgent, fallbackUrl, retryKey, forceHls, isLive]);
+  }, [videoRef, url, setError, userAgent, fallbackUrl, retryKey, forceHls, isLive, nativeDirectUrl]);
 }

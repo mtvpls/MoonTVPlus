@@ -15,6 +15,7 @@ import { Icon, Shelf, buildItemFocusSelector } from '../components/Common';
 
 export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, restoreItemId }) {
   const [server, setServer] = useState(getServerUrl());
+  const [savedServer, setSavedServer] = useState(getServerUrl());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [saved, setSaved] = useState(false);
@@ -22,12 +23,14 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
   const [auth, setAuth] = useState({ status: getToken() ? 'success' : 'idle', message: getToken() ? '已登录' : '' });
   const [logoutState, setLogoutState] = useState('idle');
   const probeRequestIdRef = useRef(0);
+  const loginRequestIdRef = useRef(0);
   const info = getWebOSInfo();
   const restoreSelector = buildItemFocusSelector(restoreItemId);
   const hasToken = Boolean(getToken());
 
   useEffect(() => () => {
     probeRequestIdRef.current += 1;
+    loginRequestIdRef.current += 1;
   }, []);
 
   useEffect(() => {
@@ -49,25 +52,38 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
   };
 
   const submitLogin = async () => {
+    const reqId = ++loginRequestIdRef.current;
     setAuth({ status: 'loading', message: '' });
     try {
       await login({ server, username, password });
-      setServer(getServerUrl());
+      if (reqId !== loginRequestIdRef.current) return;
+      const committedServer = getServerUrl();
+      setServer(committedServer);
+      setSavedServer(committedServer);
       setSaved(true);
       setPassword('');
       setAuth({ status: 'success', message: '已登录，可访问订阅源和直播' });
       onAuthChanged?.();
     } catch (error) {
+      if (reqId !== loginRequestIdRef.current || error?.code === 'LOGIN_STALE') return;
       setAuth({ status: 'error', message: error instanceof Error ? error.message : '登录失败' });
     }
   };
 
   const handleLogout = async () => {
+    const reqId = ++loginRequestIdRef.current;
     setLogoutState('loading');
-    await logout();
-    setAuth({ status: 'idle', message: '' });
-    setLogoutState('idle');
-    onAuthChanged?.();
+    try {
+      await logout();
+      if (reqId !== loginRequestIdRef.current) return;
+      setSavedServer(getServerUrl());
+      setAuth({ status: 'idle', message: '' });
+      onAuthChanged?.();
+    } finally {
+      if (reqId === loginRequestIdRef.current) {
+        setLogoutState('idle');
+      }
+    }
   };
 
   const connectionMessage = connection.status === 'success'
@@ -76,7 +92,11 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
       ? connection.message
       : connection.status === 'error'
         ? `连接失败 · ${connection.message}`
-        : server ? '已保存服务器地址，可测试连接' : '尚未配置服务器';
+        : savedServer && server === savedServer
+          ? '已保存服务器地址，可测试连接'
+          : server
+            ? '服务器地址尚未保存，可先测试连接或点击保存'
+            : '尚未配置服务器';
   const continueItems = library?.recordItems?.filter((item) => item.origin !== 'live') || [];
   const favoriteItems = library?.favoriteItems?.filter((item) => item.origin !== 'live') || [];
   const continueItem = continueItems[0];
@@ -96,7 +116,7 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
             <div className="profile-avatar"><UserRound size={32} /></div>
             <div>
               <strong>电视用户</strong>
-              <span>{(auth.status === 'success' || hasToken) && server ? `${server} · 已登录` : server ? `${server} · 未登录` : '未配置服务器'}</span>
+              <span>{(auth.status === 'success' || hasToken) && savedServer ? `${savedServer} · 已登录` : savedServer ? `${savedServer} · 未登录` : '未配置服务器'}</span>
             </div>
             {(auth.status === 'success' || hasToken) && <span className="profile-check"><Icon name="Check" size={19} /></span>}
           </div>
@@ -155,8 +175,11 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
                 const prevServer = getServerUrl();
                 const normalized = setServerUrl(server);
                 setServer(normalized);
+                setSavedServer(normalized);
                 setSaved(true);
                 if (normalized !== prevServer) {
+                  loginRequestIdRef.current += 1;
+                  setLogoutState('idle');
                   const nextHasToken = Boolean(getToken());
                   setAuth({
                     status: nextHasToken ? 'success' : 'idle',

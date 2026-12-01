@@ -152,6 +152,16 @@ function mergeDetailWithFallback(selected, baseItem, record) {
   };
 }
 
+function parseLibraryRecordIdentity(recordKey, record) {
+  const keyText = String(recordKey || '').trim();
+  const separator = keyText.indexOf('+');
+  const keySource = separator > 0 ? keyText.slice(0, separator).trim() : '';
+  const keyRemoteId = separator > 0 ? keyText.slice(separator + 1).trim() : '';
+  const source = String(record?.source || keySource || '').trim();
+  const remoteId = String(record?.remoteId || record?.vod_id || keyRemoteId || '').trim();
+  return source ? sourceIdentity({ source, remoteId }) : '';
+}
+
 function isEditableElement(element) {
   if (!element || typeof element !== 'object') return false;
   if (element.isContentEditable) return true;
@@ -208,14 +218,48 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     return match ? { key: match[0], value: match[1] } : null;
   };
 
-  const findLibraryRecord = (candidate, lib = library) => {
+  const findLibraryRecordEntry = (candidate, lib = library) => {
+    if (!candidate || !lib?.records) return null;
     const exactKey = mediaKey(candidate);
-    if (exactKey && lib?.records?.[exactKey]) return lib.records[exactKey];
-    return Object.values(lib?.records || {}).find((record) => {
-      const sameTitle = String(record.title || '').trim() === String(candidate.title || '').trim();
+    if (exactKey && lib.records[exactKey] && lib.records[exactKey]?.origin !== 'live') {
+      return { libraryKey: exactKey, record: lib.records[exactKey] };
+    }
+    if (Array.isArray(candidate.sourceOptions)) {
+      for (const option of candidate.sourceOptions) {
+        const optionKey = mediaKey(option);
+        if (optionKey && lib.records[optionKey] && lib.records[optionKey]?.origin !== 'live') {
+          return { libraryKey: optionKey, record: lib.records[optionKey] };
+        }
+      }
+    }
+    const candidateTitle = String(candidate.title || '').trim();
+    if (!candidateTitle) return null;
+    const match = Object.entries(lib.records).find(([key, record]) => {
+      if (!record || record.origin === 'live' || /^live_/i.test(String(key))) return false;
+      const sameTitle = String(record.title || '').trim() === candidateTitle;
       const sameYear = !record.year || !candidate.year || String(record.year) === String(candidate.year);
-      return sameTitle && sameYear && record.origin !== 'live';
-    }) || null;
+      return sameTitle && sameYear;
+    });
+    return match ? { libraryKey: match[0], record: match[1] } : null;
+  };
+
+  const findLibraryRecord = (candidate, lib = library) => (
+    findLibraryRecordEntry(candidate, lib)?.record || null
+  );
+
+  const resolveSavedRecordTarget = (targetItem, lib = library) => {
+    if (targetItem?.record && targetItem?.source) {
+      const key = sourceIdentity(targetItem);
+      if (key) {
+        return { key, record: findLibraryRecord(targetItem, lib) || targetItem.record };
+      }
+    }
+    const entry = findLibraryRecordEntry(targetItem, lib);
+    if (!entry) return { key: '', record: targetItem?.record || null };
+    return {
+      key: parseLibraryRecordIdentity(entry.libraryKey, entry.record),
+      record: entry.record,
+    };
   };
 
   const buildReadyMessage = (ranked, testMap, totalCount, selectedSource = null) => {
@@ -246,7 +290,9 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     if (!activeManualKey && realRanked.length > 0) {
       chosenAuto = selectAutoSource(realRanked, testMap, targetEpisode, preferredKey);
       if (chosenAuto) {
-        const record = findLibraryRecord(chosenAuto, libraryRef.current) || findLibraryRecord(baseItem, libraryRef.current) || baseItem.record || null;
+        const record = findLibraryRecord(chosenAuto, libraryRef.current)
+          || resolveSavedRecordTarget(baseItem, libraryRef.current).record
+          || null;
         setDetail(mergeDetailWithFallback(chosenAuto, baseItem, record));
       }
     } else if (activeManualKey && realRanked.length > 0) {
@@ -254,7 +300,9 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
       if (matched) {
         const currentDetail = detailRef.current;
         const preserveLine = currentDetail?.activeLine ? applySourceLine(matched, currentDetail.activeLine) : matched;
-        const record = findLibraryRecord(preserveLine, libraryRef.current) || findLibraryRecord(baseItem, libraryRef.current) || baseItem.record || null;
+        const record = findLibraryRecord(preserveLine, libraryRef.current)
+          || resolveSavedRecordTarget(baseItem, libraryRef.current).record
+          || null;
         setDetail(mergeDetailWithFallback(preserveLine, baseItem, record));
       }
     }
@@ -378,7 +426,8 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     probeControllerRef.current = controller;
     const { signal } = controller;
 
-    const initialRecord = findLibraryRecord(item, libraryRef.current) || item.record || null;
+    const savedTarget = resolveSavedRecordTarget(item, libraryRef.current);
+    const initialRecord = savedTarget.record || null;
     const initialEpisode = Math.max(1, Number(initialRecord?.index || item.index || item.episodeNumber || (item.remote ? 1 : 6)) || 1);
 
     manualSourceKeyRef.current = null;
@@ -403,8 +452,8 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     setSourceTests(item.sourceTests && typeof item.sourceTests === 'object' ? item.sourceTests : {});
     setSourceStatus({ phase: 'searching', message: '正在搜索可用播放源…' });
 
-    const hasSavedRecordSource = Boolean(item.record && item.source);
-    const preferredKey = hasSavedRecordSource ? sourceIdentity(item) : '';
+    const preferredKey = savedTarget.key;
+    const hasSavedRecordSource = Boolean(preferredKey);
 
     (async () => {
       try {
@@ -562,7 +611,9 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     }
 
     setSources((prev) => prev.map((source) => (sourceIdentity(source) === key ? next : source)));
-    const record = findLibraryRecord(next) || findLibraryRecord(item) || item.record || null;
+    const record = findLibraryRecord(next, libraryRef.current)
+      || resolveSavedRecordTarget(item, libraryRef.current).record
+      || null;
     const nextDetail = mergeDetailWithFallback(next, item, record);
     setDetail(nextDetail);
     const nextEpisodeCount = nextDetail.remote
@@ -587,8 +638,9 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
 
   const handleRetestSources = () => {
     if (sourceStatus.phase === 'probing' || sources.length === 0) return;
-    const hasSavedRecordSource = Boolean(item.record && item.source);
-    const preferredKey = hasSavedRecordSource ? sourceIdentity(item) : '';
+    const savedTarget = resolveSavedRecordTarget(item, libraryRef.current);
+    const preferredKey = savedTarget.key;
+    const hasSavedRecordSource = Boolean(preferredKey);
     void runProbeForCandidates(sources, item, {
       targetEpisode: episodeRef.current,
       preferredKey,

@@ -3,6 +3,7 @@ export {
   getServerUrl,
   getToken,
   getAuthSessionId,
+  getAuthSessionReason,
   setToken,
   setServerUrl,
   subscribeAuthToken,

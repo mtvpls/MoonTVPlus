@@ -10,9 +10,13 @@ const TVBOX_BRIDGE_PROBE_BATCH_SIZE = 50;
 const refreshRequests = new Map();
 const authTokenListeners = new Set();
 let authSessionEpoch = 0;
+let authSessionReason = 'init';
+let loginGeneration = 0;
+let activeLoginEndpoint = '';
 const searchResultCache = new Map();
 const searchInFlight = new Map();
 const searchKeywordSeq = new Map();
+let searchRequestCounter = 0;
 let searchCacheGeneration = 0;
 const tvboxBridgePlaybackCache = new Map();
 const tvboxBridgeInFlight = new Map();
@@ -49,8 +53,17 @@ export function subscribeAuthToken(listener) {
   };
 }
 
+function normalizeAuthSessionReason(reason = 'init') {
+  if (reason === 'server-change') return 'server';
+  return String(reason || 'init');
+}
+
 export function getAuthSessionId() {
   return String(authSessionEpoch);
+}
+
+export function getAuthSessionReason() {
+  return authSessionReason;
 }
 
 export function getServerUrl() {
@@ -63,8 +76,13 @@ export function setServerUrl(value) {
   const serverChanged = previous !== normalized;
   if (normalized) localStorage.setItem(SERVER_KEY, normalized);
   else localStorage.removeItem(SERVER_KEY);
+  if (serverChanged || (activeLoginEndpoint && normalized !== activeLoginEndpoint)) {
+    loginGeneration += 1;
+    activeLoginEndpoint = '';
+  }
   if (serverChanged) {
     authSessionEpoch += 1;
+    authSessionReason = 'server';
     clearSearchResultCache();
     clearTVBoxBridgePlaybackCache();
   }
@@ -97,6 +115,7 @@ export function setToken(value, options = {}) {
   const shouldBumpEpoch = (changed || forceNewSession) && !preserveSession;
   if (shouldBumpEpoch) {
     authSessionEpoch += 1;
+    authSessionReason = normalizeAuthSessionReason(reason);
   }
   const sessionChanged = typeof options?.sessionChanged === 'boolean'
     ? options.sessionChanged
@@ -112,6 +131,41 @@ export function setToken(value, options = {}) {
 
 function createAbortError(message = '请求已取消') {
   return Object.assign(new Error(message), { name: 'AbortError' });
+}
+
+function createLoginStaleError() {
+  return Object.assign(new Error('登录已取消或服务器已切换'), { code: 'LOGIN_STALE' });
+}
+
+function awaitWithAbortSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      reject(createAbortError());
+    };
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 function normalizeNetworkError(error) {
@@ -260,26 +314,38 @@ export function buildServerUrl(path, server = getServerUrl()) {
 export async function login({ server = getServerUrl(), username = '', password = '' } = {}) {
   const endpoint = String(server || '').trim().replace(/\/+$/, '');
   if (!endpoint) throw new Error('请先填写服务器地址');
-  let response;
+  const myGen = ++loginGeneration;
+  activeLoginEndpoint = endpoint;
   try {
-    response = await fetch(requestUrl(endpoint, '/api/login'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ username: String(username || '').trim(), password: String(password ?? '') }),
-    });
-  } catch (error) {
-    throw normalizeNetworkError(error);
+    let response;
+    try {
+      response = await fetch(requestUrl(endpoint, '/api/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ username: String(username || '').trim(), password: String(password ?? '') }),
+      });
+    } catch (error) {
+      if (myGen !== loginGeneration) throw createLoginStaleError();
+      throw normalizeNetworkError(error);
+    }
+    const data = await response.json().catch(() => ({}));
+    if (myGen !== loginGeneration) throw createLoginStaleError();
+    if (!response.ok || data.ok === false) throw new Error(data.error || `登录失败（${response.status}）`);
+    const token = typeof data?.token === 'string' ? data.token.trim() : '';
+    if (!token) {
+      throw new Error('登录响应缺少访问令牌，请检查服务器地址');
+    }
+    if (myGen !== loginGeneration) throw createLoginStaleError();
+    activeLoginEndpoint = '';
+    setServerUrl(endpoint);
+    setToken(token, { forceNewSession: true, reason: 'login' });
+    return { ...data, token };
+  } finally {
+    if (myGen === loginGeneration) {
+      activeLoginEndpoint = '';
+    }
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.ok === false) throw new Error(data.error || `登录失败（${response.status}）`);
-  const token = typeof data?.token === 'string' ? data.token.trim() : '';
-  if (!token) {
-    throw new Error('登录响应缺少访问令牌，请检查服务器地址');
-  }
-  setServerUrl(endpoint);
-  setToken(token, { forceNewSession: true, reason: 'login' });
-  return { ...data, token };
 }
 
 export async function refreshAuthToken(expectedContext = {}) {
@@ -343,12 +409,15 @@ async function refreshToken(expectedContext = {}) {
 export async function logout() {
   const server = getServerUrl();
   const token = getToken();
+  loginGeneration += 1;
+  activeLoginEndpoint = '';
   // Snapshot server/token and clear local credentials immediately before any
   // network await so a subsequent login to another server/account is never wiped.
   if (token) {
     setToken('', { reason: 'logout' });
   } else {
     authSessionEpoch += 1;
+    authSessionReason = 'logout';
   }
   if (!server) return;
 
@@ -394,7 +463,10 @@ export async function apiFetch(path, options = {}) {
   if (response.status === 401) {
     const canRefresh = !/\/api\/(?:login|auth\/refresh|logout)(?:\?|$)/i.test(path);
     const isSameSession = () => getServerUrl() === startedServer && getAuthSessionId() === startedSessionId;
-    if (!canRefresh || options?.signal?.aborted || !isSameSession()) {
+    if (options?.signal?.aborted) {
+      throw createAbortError();
+    }
+    if (!canRefresh || !isSameSession()) {
       throw await responseError(response);
     }
 
@@ -403,14 +475,21 @@ export async function apiFetch(path, options = {}) {
     let attemptedToken = startedToken;
     let shouldRetry = hasNewerToken;
     if (!shouldRetry && startedToken) {
-      shouldRetry = await refreshToken({
-        server: startedServer,
-        sessionId: startedSessionId,
-        token: startedToken,
-      });
+      shouldRetry = await awaitWithAbortSignal(
+        refreshToken({
+          server: startedServer,
+          sessionId: startedSessionId,
+          token: startedToken,
+        }),
+        options?.signal,
+      );
     }
 
-    if (shouldRetry && !options?.signal?.aborted && isSameSession()) {
+    if (options?.signal?.aborted) {
+      throw createAbortError();
+    }
+
+    if (shouldRetry && isSameSession()) {
       const refreshedToken = getToken();
       if (refreshedToken) {
         const retryHeaders = new Headers(options.headers || {});
@@ -808,7 +887,7 @@ function extractBracketIdentity(inner = '') {
     .trim()
     .replace(/更新至?第?\d+[集话期]?/g, ' ')
     .replace(/全\d+[集话期]/g, ' ')
-    .replace(/已?完结|连载中?|正片|预告片?|抢先版?/g, ' ')
+    .replace(/已?完结(?!篇)|连载中?|正片|预告片?|抢先版?/g, ' ')
     .replace(/(?:国粤双语|中英双?字|中文字幕|英文字幕|双语字幕|导演剪辑版?|导剪版?|超清|高清版?|标清|蓝光版?|原画|臻彩|杜比|国语版?|粤语版?|英语版?|日语版?|韩语版?|台配版?|普通话|原声版?|双语版?|多语|国配|粤配|中字|双字|繁中|简中|字幕版?|无字|无删减|未删减|删减版?|完整版?|修复版?|重制版?|加长版?|高码版?|纯净版?|公映版?|院线版?|网播版?|珍藏版?)/g, ' ')
     .replace(/(^|[^a-z0-9])(?:19|20)\d{2}年?(?=$|[^a-z0-9])/g, '$1 ')
     .replace(/(^|[^a-z0-9])(?:4k|8k|2k|2160p|1080p|720p|480p|uhd|fhd|hd|sd|bd|blu-?ray|remux|web-?dl|webrip|dvdrip|hdrip|tc|ts|cam|hdr10?\+?|dv|dolby|atmos|aac|h\.?26[45]|hevc|x26[45]|60fps|120fps)(?=$|[^a-z0-9])/g, '$1 ')
@@ -946,9 +1025,12 @@ export async function searchRemoteVideos(query, { force = false } = {}) {
     }
   }
 
+  const startedServer = getServerUrl();
+  const startedSessionId = getAuthSessionId();
+  const isSameSession = () => getServerUrl() === startedServer && getAuthSessionId() === startedSessionId;
   const generation = searchCacheGeneration;
-  const seq = (searchKeywordSeq.get(keyword) || 0) + 1;
-  searchKeywordSeq.set(keyword, seq);
+  const reqSeq = ++searchRequestCounter;
+  searchKeywordSeq.set(keyword, reqSeq);
   const request = (async () => {
     let primaryError = null;
 
@@ -960,7 +1042,7 @@ export async function searchRemoteVideos(query, { force = false } = {}) {
       const results = Array.isArray(payload.results) ? payload.results : [];
       if (results.length > 0) {
         const mapped = mergeRemoteResults(results.map((item) => mapSearchResult(item)));
-        if (searchKeywordSeq.get(keyword) === seq) {
+        if (isSameSession() && searchKeywordSeq.get(keyword) === reqSeq) {
           setCachedSearchResults(keyword, mapped, generation);
         }
         return mapped;
@@ -969,14 +1051,27 @@ export async function searchRemoteVideos(query, { force = false } = {}) {
       primaryError = error;
     }
 
+    if (!isSameSession()) {
+      return [];
+    }
+
     // 兼容旧版服务端或聚合搜索暂时为空时的逐源搜索。
     try {
-      const fallbackResults = await searchSourceVideos(keyword);
-      if (searchKeywordSeq.get(keyword) === seq) {
+      const fallbackResults = await searchSourceVideos(keyword, {
+        expectedServer: startedServer,
+        expectedSessionId: startedSessionId,
+      });
+      if (!isSameSession()) {
+        return [];
+      }
+      if (searchKeywordSeq.get(keyword) === reqSeq) {
         setCachedSearchResults(keyword, fallbackResults, generation);
       }
       return fallbackResults;
     } catch (error) {
+      if (!isSameSession()) {
+        return [];
+      }
       throw primaryError || error;
     }
   })();
@@ -989,26 +1084,44 @@ export async function searchRemoteVideos(query, { force = false } = {}) {
     if (searchInFlight.get(keyword) === request) {
       searchInFlight.delete(keyword);
     }
+    if (searchKeywordSeq.get(keyword) === reqSeq) {
+      searchKeywordSeq.delete(keyword);
+    }
   }
 }
 
-async function searchSourceVideos(keyword) {
+async function searchSourceVideos(keyword, options = {}) {
+  const expectedServer = options?.expectedServer !== undefined ? options.expectedServer : getServerUrl();
+  const expectedSessionId = options?.expectedSessionId !== undefined
+    ? String(options.expectedSessionId)
+    : getAuthSessionId();
+  const isSameSession = () => (
+    getServerUrl() === expectedServer && getAuthSessionId() === expectedSessionId
+  );
+  if (!isSameSession()) return [];
+
   const sourcesResponse = await apiFetch('/api/source-search/sources');
+  if (!isSameSession()) return [];
   const sourcesPayload = await sourcesResponse.json();
+  if (!isSameSession()) return [];
   const sources = Array.isArray(sourcesPayload.sources)
     ? sourcesPayload.sources
     : Array.isArray(sourcesPayload.data)
       ? sourcesPayload.data
       : [];
   const requests = sources.map(async (source) => {
+    if (!isSameSession()) return [];
     const key = source.key || source.id;
     if (!key) return [];
     const response = await apiFetch(`/api/source-search/search?source=${encodeURIComponent(key)}&keyword=${encodeURIComponent(keyword)}&page=1`);
+    if (!isSameSession()) return [];
     const payload = await response.json();
+    if (!isSameSession()) return [];
     const results = Array.isArray(payload.results) ? payload.results : [];
     return results.map((item) => mapSearchResult({ ...item, source: item.source || key, source_name: item.source_name || source.name }));
   });
   const settled = await Promise.allSettled(requests);
+  if (!isSameSession()) return [];
   const failures = settled.filter((result) => result.status === 'rejected');
   if (failures.length === settled.length && failures[0]?.reason) {
     throw failures[0].reason instanceof Error ? failures[0].reason : new Error('搜索失败');
@@ -1139,7 +1252,9 @@ export async function resolvePlaybackInfo(value, options = {}) {
     if (cached) return { ...cached };
 
     const pending = cacheKey ? tvboxBridgeInFlight.get(cacheKey) : null;
-    if (pending) return waitForBridgeRecord(pending, signal);
+    if (pending && !pending.controller?.signal?.aborted) {
+      return waitForBridgeRecord(pending, signal);
+    }
 
     const generation = tvboxBridgeCacheGeneration;
     target.searchParams.set('format', 'json');
@@ -1435,6 +1550,8 @@ export async function loadRemoteVideoSources(item) {
   if (!item) return [];
   if (!item.remote) return [item];
   if (!item.title) return String(item.source || '').trim() ? [item] : [];
+  const startedServer = getServerUrl();
+  const startedSessionId = getAuthSessionId();
 
   const existingReal = Array.isArray(item.sourceOptions)
     ? item.sourceOptions.filter((candidate) => Boolean(String(candidate?.source || '').trim()))
@@ -1453,9 +1570,16 @@ export async function loadRemoteVideoSources(item) {
   let matching = candidates.filter((candidate) => isSameVideo(candidate, item));
 
   // Only fall back to per-source search if aggregate search yielded < 2 matches.
-  if (matching.length < 2) {
+  if (
+    matching.length < 2
+    && getServerUrl() === startedServer
+    && getAuthSessionId() === startedSessionId
+  ) {
     try {
-      const perSource = await searchSourceVideos(item.title);
+      const perSource = await searchSourceVideos(item.title, {
+        expectedServer: startedServer,
+        expectedSessionId: startedSessionId,
+      });
       candidates = mergeRemoteResults(candidates, perSource);
       matching = candidates.filter((candidate) => isSameVideo(candidate, item));
     } catch {
@@ -1478,6 +1602,13 @@ export function selectBestRemoteSource(sources = []) {
   return rankRemoteSources(sources)[0] || null;
 }
 
+function hasPlayableEpisodeUrl(item = {}) {
+  if (Array.isArray(item?.episodes) && item.episodes.some((url) => typeof url === 'string' && Boolean(url.trim()))) {
+    return true;
+  }
+  return getSourceLines(item).length > 0;
+}
+
 export function rankRemoteSources(sources = []) {
   if (!Array.isArray(sources) || sources.length === 0) return [];
   const realSources = sources.filter((item) => Boolean(String(item?.source || '').trim()));
@@ -1489,11 +1620,12 @@ export function rankRemoteSources(sources = []) {
     .map((item, index) => {
       const lazy = isLazyDetailSource(item?.source);
       const episodes = effectiveEpisodeCount(item);
+      const playable = hasPlayableEpisodeUrl(item);
       return {
         item,
         index,
         weight: Number(item?.weight) || 0,
-        available: episodes > 0 || lazy ? 1 : 0,
+        available: playable || lazy ? 1 : 0,
         lazyPriority: lazy ? 1 : 0,
         episodes,
       };

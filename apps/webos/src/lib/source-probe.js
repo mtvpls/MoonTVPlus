@@ -93,14 +93,21 @@ function matchesCachedProbeEntry(entry, item, episodeIndex = 0) {
   // Candidate now carries media, whereas cached entry had no probed URL (e.g. empty/detail-load failure).
   if (!entry.probedUrl) return false;
 
+  const cachedHasTarget = Boolean(entry.info?.hasTargetEpisode);
+
   if (isTVBoxBridgeSource(item?.source) && lines.length > 0) {
     const candLineUrls = extractTVBoxLineUrls(lines, episodeIndex);
     if (entry.line) {
       const matchingLine = lines.find((line) => line.name === entry.line);
       if (!matchingLine) return false;
+      const candHasTarget = Boolean(matchingLine.episodes[episodeIndex]);
+      if (candHasTarget !== cachedHasTarget) return false;
       if (extractEpisodeTargetUrl(matchingLine.episodes, episodeIndex) !== entry.probedUrl) {
         return false;
       }
+    } else {
+      const candHasTarget = lines.some((line) => Boolean(line.episodes[episodeIndex]));
+      if (candHasTarget !== cachedHasTarget) return false;
     }
     if (entry.lineUrls && candLineUrls) {
       const cachedKeys = Object.keys(entry.lineUrls);
@@ -113,8 +120,9 @@ function matchesCachedProbeEntry(entry, item, episodeIndex = 0) {
     return true;
   }
 
+  const candHasTarget = Boolean(episodes[episodeIndex]);
   const candUrl = extractEpisodeTargetUrl(episodes, episodeIndex);
-  return Boolean(candUrl && candUrl === entry.probedUrl);
+  return Boolean(candUrl && candUrl === entry.probedUrl && candHasTarget === cachedHasTarget);
 }
 
 function resolveCachedCandidateItem(candidate, cached) {

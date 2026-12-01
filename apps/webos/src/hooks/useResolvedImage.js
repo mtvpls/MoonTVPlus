@@ -18,6 +18,37 @@ function isPassthroughImageUrl(value, fallback) {
   return /^(?:data:|blob:|\.?\/logo\.png)/i.test(value);
 }
 
+function verifyBlobImageDecode(blobUrl, cancelRef) {
+  if (!blobUrl) return Promise.resolve(false);
+  if (typeof Image !== 'function') return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    const img = new Image();
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+    };
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(ok);
+    };
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
+    if (cancelRef) {
+      cancelRef.cancel = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        img.src = '';
+        resolve(false);
+      };
+    }
+    img.src = blobUrl;
+  });
+}
+
 export function useResolvedImage(rawSrc, fallback = posterFallback, options = {}) {
   const src = typeof rawSrc === 'string' ? rawSrc.trim() : '';
   const preferProxy = Boolean(options?.preferProxy);
@@ -86,8 +117,9 @@ export function useResolvedImage(rawSrc, fallback = posterFallback, options = {}
     }
     let active = true;
     let acquiredHandle = null;
+    const decodeCancel = { cancel: null };
     const tokenAtStart = getToken();
-    const cached = peekCachedAuthImage(activeAuthUrl);
+    const cached = preferProxy ? '' : peekCachedAuthImage(activeAuthUrl);
     setState({
       forSrc: src,
       forPreferProxy: preferProxy,
@@ -98,7 +130,7 @@ export function useResolvedImage(rawSrc, fallback = posterFallback, options = {}
     });
 
     acquireAuthImage(activeAuthUrl)
-      .then((handle) => {
+      .then(async (handle) => {
         const blobUrl = typeof handle === 'string' ? handle : (handle?.url || '');
         const release = typeof handle?.release === 'function' ? handle.release : null;
         if (!active) {
@@ -106,6 +138,39 @@ export function useResolvedImage(rawSrc, fallback = posterFallback, options = {}
           return;
         }
         acquiredHandle = release ? handle : null;
+        if (preferProxy) {
+          const decoded = await verifyBlobImageDecode(blobUrl, decodeCancel);
+          decodeCancel.cancel = null;
+          if (!active) return;
+          if (!decoded) {
+            if (acquiredHandle) {
+              acquiredHandle.release?.();
+              acquiredHandle = null;
+            } else {
+              release?.();
+            }
+            if (!directAuthUrl) {
+              setState({
+                forSrc: src,
+                forPreferProxy: preferProxy,
+                phase: 'direct',
+                resolvedSrc: src,
+                authUrl: '',
+                proxyFailed: true,
+              });
+              return;
+            }
+            setState({
+              forSrc: src,
+              forPreferProxy: preferProxy,
+              phase: 'decode-error',
+              resolvedSrc: fallback,
+              authUrl: activeAuthUrl,
+              proxyFailed: true,
+            });
+            return;
+          }
+        }
         setState({
           forSrc: src,
           forPreferProxy: preferProxy,
@@ -145,6 +210,8 @@ export function useResolvedImage(rawSrc, fallback = posterFallback, options = {}
 
     return () => {
       active = false;
+      decodeCancel.cancel?.();
+      decodeCancel.cancel = null;
       if (acquiredHandle) {
         acquiredHandle.release?.();
         acquiredHandle = null;
@@ -168,7 +235,7 @@ export function useResolvedImage(rawSrc, fallback = posterFallback, options = {}
       displaySrc = fallback;
       phase = state.phase;
     } else {
-      const peeked = peekCachedAuthImage(activeAuthUrl);
+      const peeked = preferProxy ? '' : peekCachedAuthImage(activeAuthUrl);
       displaySrc = peeked || '';
       phase = peeked ? 'loaded' : 'proxy-loading';
     }
