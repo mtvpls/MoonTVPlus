@@ -1,0 +1,15 @@
+{
+  "id": "com.moontvplus.webos",
+  "version": "0.1.4",
+  "vendor": "MoonTVPlus",
+  "type": "web",
+  "main": "index.html",
+  "title": "MoonTV+",
+  "icon": "icon.png",
+  "largeIcon": "largeicon.png",
+  "resolution": "1920x1080",
+  "uiRevision": 2,
+  "disableBackHistoryAPI": true,
+  "transparent": false,
+  "useLunaService": false
+}

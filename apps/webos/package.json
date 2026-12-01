@@ -1,0 +1,21 @@
+{
+  "name": "moontvplus-webos",
+  "version": "0.1.4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "package:ipk": "npm run build && node scripts/stage-webos-package.mjs && ares-package dist -o .",
+    "check": "npm run build"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^5.0.4",
+    "hls.js": "^1.7.2",
+    "lucide-react": "^0.468.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vite": "^6.4.2"
+  }
+}
