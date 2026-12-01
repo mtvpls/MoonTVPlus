@@ -75,6 +75,43 @@ function mergeRemoteCandidate(prev, next) {
   };
 }
 
+const EPISODE_PAGE_SIZE = 20;
+
+function clampEpisodePage(page, episodeCount, pageSize = EPISODE_PAGE_SIZE) {
+  const pageCount = Math.max(1, Math.ceil(Math.max(0, Number(episodeCount) || 0) / pageSize));
+  return Math.min(Math.max(0, Number(page) || 0), pageCount - 1);
+}
+
+function sourceHasTargetEpisode(source, info, targetEpisode = 1) {
+  const target = Math.max(1, Number(targetEpisode) || 1);
+  if (info?.hasTargetEpisode === false) return false;
+  const episodes = Array.isArray(source?.episodes) ? source.episodes : [];
+  return episodes.length >= target && Boolean(episodes[target - 1]);
+}
+
+function selectAutoSource(realRanked, testMap, targetEpisode = 1, preferredKey = '') {
+  if (!Array.isArray(realRanked) || realRanked.length === 0) return null;
+  const target = Math.max(1, Number(targetEpisode) || 1);
+
+  if (preferredKey) {
+    const preferred = realRanked.find((source) => sourceIdentity(source) === preferredKey);
+    if (preferred) {
+      const preferredInfo = testMap?.[preferredKey];
+      if (preferredInfo?.status !== 'fail' && sourceHasTargetEpisode(preferred, preferredInfo, target)) {
+        return preferred;
+      }
+    }
+  }
+
+  const okWithTarget = realRanked.find((source) => {
+    const info = testMap?.[sourceIdentity(source)];
+    return info?.status === 'ok' && sourceHasTargetEpisode(source, info, target);
+  });
+  if (okWithTarget) return okWithTarget;
+
+  return realRanked[0];
+}
+
 function realRemoteSources(list) {
   const merged = new Map();
   for (const candidate of (Array.isArray(list) ? list : [])) {
@@ -157,9 +194,14 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
 
   const findLibraryFavorite = (candidate, lib = library) => {
     const exactKey = mediaKey(candidate);
-    if (exactKey && lib?.favorites?.[exactKey]) return { key: exactKey, value: lib.favorites[exactKey] };
+    if (exactKey && lib?.favorites?.[exactKey] && lib.favorites[exactKey]?.origin !== 'live') {
+      return { key: exactKey, value: lib.favorites[exactKey] };
+    }
+    const candidateTitle = String(candidate?.title || '').trim();
+    if (!candidateTitle) return null;
     const match = Object.entries(lib?.favorites || {}).find(([, favorite]) => {
-      const sameTitle = String(favorite.title || '').trim() === String(candidate.title || '').trim();
+      if (!favorite || favorite.origin === 'live') return false;
+      const sameTitle = String(favorite.title || '').trim() === candidateTitle;
       const sameYear = !favorite.year || !candidate.year || String(favorite.year) === String(candidate.year);
       return sameTitle && sameYear;
     });
@@ -176,11 +218,11 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     }) || null;
   };
 
-  const buildReadyMessage = (ranked, testMap, totalCount) => {
+  const buildReadyMessage = (ranked, testMap, totalCount, selectedSource = null) => {
     const real = realRemoteSources(ranked);
     const okCount = real.filter((source) => testMap?.[sourceIdentity(source)]?.status === 'ok').length;
     const probedTotal = totalCount || Math.min(real.length, 10) || real.length;
-    const best = real[0];
+    const best = selectedSource || real[0];
     if (okCount > 0 && best) {
       const bestInfo = testMap?.[sourceIdentity(best)];
       const lineSuffix = best.activeLine ? ` [${best.activeLine}]` : '';
@@ -189,16 +231,24 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     return '暂未检测到高速可用线路，可尝试手动切换其他线路';
   };
 
-  const applyProbeSnapshot = (rankedSources, testMap, baseItem, { isFinal = false, completedCount = 0, totalCount = 0 } = {}) => {
+  const applyProbeSnapshot = (
+    rankedSources,
+    testMap,
+    baseItem,
+    { isFinal = false, completedCount = 0, totalCount = 0, targetEpisode = 1, preferredKey = '' } = {},
+  ) => {
     const realRanked = realRemoteSources(rankedSources);
     setSourceTests(testMap || {});
     setSources(realRanked);
 
     const activeManualKey = manualSourceKeyRef.current;
+    let chosenAuto = null;
     if (!activeManualKey && realRanked.length > 0) {
-      const best = realRanked[0];
-      const record = findLibraryRecord(best, libraryRef.current) || findLibraryRecord(baseItem, libraryRef.current) || baseItem.record || null;
-      setDetail(mergeDetailWithFallback(best, baseItem, record));
+      chosenAuto = selectAutoSource(realRanked, testMap, targetEpisode, preferredKey);
+      if (chosenAuto) {
+        const record = findLibraryRecord(chosenAuto, libraryRef.current) || findLibraryRecord(baseItem, libraryRef.current) || baseItem.record || null;
+        setDetail(mergeDetailWithFallback(chosenAuto, baseItem, record));
+      }
     } else if (activeManualKey && realRanked.length > 0) {
       const matched = realRanked.find((source) => sourceIdentity(source) === activeManualKey);
       if (matched) {
@@ -217,7 +267,7 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     } else if (!activeManualKey) {
       setSourceStatus({
         phase: 'ready',
-        message: buildReadyMessage(realRanked, testMap, totalCount),
+        message: buildReadyMessage(realRanked, testMap, totalCount, chosenAuto),
       });
     } else {
       const okCount = realRanked.filter((source) => testMap?.[sourceIdentity(source)]?.status === 'ok').length;
@@ -249,6 +299,7 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     }
 
     let probedTotal = Math.min(realCandidates.length, 10);
+    const autoPreferredKey = pinPreferred ? preferredKey : '';
     setSources(realCandidates);
     setSourceStatus({ phase: 'probing', message: `正在测速优选线路（已完成 0/${probedTotal}）…` });
 
@@ -264,7 +315,13 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
         onUpdate: ({ testMap, rankedSources, completedCount, totalCount }) => {
           if (signal.aborted) return;
           if (totalCount) probedTotal = totalCount;
-          applyProbeSnapshot(rankedSources, testMap, baseItem, { isFinal: false, completedCount, totalCount: probedTotal });
+          applyProbeSnapshot(rankedSources, testMap, baseItem, {
+            isFinal: false,
+            completedCount,
+            totalCount: probedTotal,
+            targetEpisode,
+            preferredKey: autoPreferredKey,
+          });
         },
       });
       if (signal.aborted) return;
@@ -276,12 +333,22 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
           : sortSourcesByProbe(realCandidates, finalTestMap, { preferredKey, pinPreferred }),
       );
 
-      if (!manualSourceKeyRef.current && finalRanked.length > 0 && !finalRanked[0].episodes?.length && finalRanked[0].source) {
+      const initialAutoBest = !manualSourceKeyRef.current
+        ? selectAutoSource(finalRanked, finalTestMap, targetEpisode, autoPreferredKey)
+        : null;
+      if (initialAutoBest && !initialAutoBest.episodes?.length && initialAutoBest.source) {
         try {
-          const best = finalRanked[0];
-          const loaded = await loadVideoDetail(best.source, best.remoteId || best.id, best.title || baseItem.title);
+          const loaded = await loadVideoDetail(
+            initialAutoBest.source,
+            initialAutoBest.remoteId || initialAutoBest.id,
+            initialAutoBest.title || baseItem.title,
+          );
           if (!signal.aborted) {
-            finalRanked[0] = { ...best, ...loaded, weight: best.weight ?? loaded.weight };
+            const bestKey = sourceIdentity(initialAutoBest);
+            const bestIndex = finalRanked.findIndex((source) => sourceIdentity(source) === bestKey);
+            if (bestIndex >= 0) {
+              finalRanked[bestIndex] = { ...initialAutoBest, ...loaded, weight: initialAutoBest.weight ?? loaded.weight };
+            }
           }
         } catch {
           // 保留测速结果，用户仍可在弹窗中切换线路。
@@ -293,6 +360,8 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
         isFinal: true,
         completedCount: probedTotal,
         totalCount: probedTotal,
+        targetEpisode,
+        preferredKey: autoPreferredKey,
       });
     } catch (error) {
       if (signal.aborted) return;
@@ -494,10 +563,16 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
 
     setSources((prev) => prev.map((source) => (sourceIdentity(source) === key ? next : source)));
     const record = findLibraryRecord(next) || findLibraryRecord(item) || item.record || null;
-    setDetail(mergeDetailWithFallback(next, item, record));
+    const nextDetail = mergeDetailWithFallback(next, item, record);
+    setDetail(nextDetail);
+    const nextEpisodeCount = nextDetail.remote
+      ? (nextDetail.episodes?.length ? nextDetail.episodes.length : nextDetail.kind === 'movie' ? 1 : 0)
+      : (nextDetail.kind === 'movie' ? 1 : 12);
     if (next.episodes?.length && episodeRef.current > next.episodes.length) {
       setEpisode(1);
       setEpisodePage(0);
+    } else {
+      setEpisodePage((current) => clampEpisodePage(current, nextEpisodeCount));
     }
     const info = sourceTests[key];
     const lineSuffix = next.activeLine ? ` [${next.activeLine}]` : '';
@@ -540,22 +615,29 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
     }
   };
 
-  useEffect(() => {
-    if (sourceOpen) return undefined;
-    const frame = window.requestAnimationFrame(() => ensurePageFocus('detail'));
-    return () => window.cancelAnimationFrame(frame);
-  }, [detail, episodePage, episodeReversed, sourceOpen]);
-
   const isEmptyRemote = Boolean(item.remote && sourceStatus.phase === 'empty');
   const hasRealEpisodes = Boolean(detail.episodes?.length);
   const episodeCount = detail.remote
     ? (hasRealEpisodes ? detail.episodes.length : detail.kind === 'movie' ? 1 : 0)
     : (detail.kind === 'movie' ? 1 : 12);
   const episodes = Array.from({ length: episodeCount }, (_, index) => index + 1);
-  const episodePageSize = 20;
   const orderedEpisodes = episodeReversed ? [...episodes].reverse() : episodes;
-  const episodePageCount = Math.max(1, Math.ceil(orderedEpisodes.length / episodePageSize));
-  const visibleEpisodes = orderedEpisodes.slice(episodePage * episodePageSize, (episodePage + 1) * episodePageSize);
+  const episodePageCount = Math.max(1, Math.ceil(orderedEpisodes.length / EPISODE_PAGE_SIZE));
+  const clampedEpisodePage = clampEpisodePage(episodePage, orderedEpisodes.length);
+  const visibleEpisodes = orderedEpisodes.slice(
+    clampedEpisodePage * EPISODE_PAGE_SIZE,
+    (clampedEpisodePage + 1) * EPISODE_PAGE_SIZE,
+  );
+
+  useEffect(() => {
+    setEpisodePage((current) => clampEpisodePage(current, episodeCount));
+  }, [episodeCount]);
+
+  useEffect(() => {
+    if (sourceOpen) return undefined;
+    const frame = window.requestAnimationFrame(() => ensurePageFocus('detail'));
+    return () => window.cancelAnimationFrame(frame);
+  }, [detail, clampedEpisodePage, episodeReversed, sourceOpen]);
   const episodeTitles = Array.isArray(detail.episodes_titles) ? detail.episodes_titles : [];
   const contentLabel = browseKindMeta[detail.kind]?.label || '剧集';
   const episodeUnit = detail.kind === 'variety' ? '期' : '集';
@@ -680,17 +762,17 @@ export function DetailPage({ item, library, onBack, onPlay, onLibraryChanged, re
                   <button
                     type="button"
                     className="text-action tv-focusable"
-                    disabled={episodePage === 0}
-                    onClick={() => setEpisodePage((value) => Math.max(0, value - 1))}
+                    disabled={clampedEpisodePage === 0}
+                    onClick={() => setEpisodePage((value) => Math.max(0, clampEpisodePage(value, orderedEpisodes.length) - 1))}
                   >
                     <Icon name="ChevronLeft" size={17} />
                   </button>
-                  <span>{episodePage + 1} / {episodePageCount}</span>
+                  <span>{clampedEpisodePage + 1} / {episodePageCount}</span>
                   <button
                     type="button"
                     className="text-action tv-focusable"
-                    disabled={episodePage >= episodePageCount - 1}
-                    onClick={() => setEpisodePage((value) => Math.min(episodePageCount - 1, value + 1))}
+                    disabled={clampedEpisodePage >= episodePageCount - 1}
+                    onClick={() => setEpisodePage((value) => Math.min(episodePageCount - 1, clampEpisodePage(value, orderedEpisodes.length) + 1))}
                   >
                     <Icon name="ChevronRight" size={17} />
                   </button>

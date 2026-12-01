@@ -62,6 +62,76 @@ function pruneSourceProbeCache() {
   }
 }
 
+function extractEpisodeTargetUrl(episodes, episodeIndex = 0) {
+  if (!Array.isArray(episodes) || episodes.length === 0) return '';
+  const url = episodes[episodeIndex] || episodes[Math.min(1, episodes.length - 1)] || episodes[0] || '';
+  return String(url || '').trim();
+}
+
+function extractTVBoxLineUrls(lines, episodeIndex = 0) {
+  if (!Array.isArray(lines) || lines.length === 0) return null;
+  const map = {};
+  for (const line of lines) {
+    if (!line?.name) continue;
+    map[line.name] = extractEpisodeTargetUrl(line.episodes, episodeIndex);
+  }
+  return Object.keys(map).length > 0 ? map : null;
+}
+
+function hasCandidateMedia(item) {
+  if (!item || typeof item !== 'object') return false;
+  return (Array.isArray(item.episodes) && item.episodes.length > 0) || getSourceLines(item).length > 0;
+}
+
+function matchesCachedProbeEntry(entry, item, episodeIndex = 0) {
+  if (!entry) return false;
+  const lines = getSourceLines(item);
+  const episodes = Array.isArray(item?.episodes) ? item.episodes : [];
+  const candidateHasMedia = episodes.length > 0 || lines.length > 0;
+  // Unloaded candidate (no episodes/lines yet): allow reusing cached loaded detail within TTL.
+  if (!candidateHasMedia) return true;
+  // Candidate now carries media, whereas cached entry had no probed URL (e.g. empty/detail-load failure).
+  if (!entry.probedUrl) return false;
+
+  if (isTVBoxBridgeSource(item?.source) && lines.length > 0) {
+    const candLineUrls = extractTVBoxLineUrls(lines, episodeIndex);
+    if (entry.line) {
+      const matchingLine = lines.find((line) => line.name === entry.line);
+      if (!matchingLine) return false;
+      if (extractEpisodeTargetUrl(matchingLine.episodes, episodeIndex) !== entry.probedUrl) {
+        return false;
+      }
+    }
+    if (entry.lineUrls && candLineUrls) {
+      const cachedKeys = Object.keys(entry.lineUrls);
+      const candKeys = Object.keys(candLineUrls);
+      if (cachedKeys.length !== candKeys.length) return false;
+      for (const lineName of candKeys) {
+        if (entry.lineUrls[lineName] !== candLineUrls[lineName]) return false;
+      }
+    }
+    return true;
+  }
+
+  const candUrl = extractEpisodeTargetUrl(episodes, episodeIndex);
+  return Boolean(candUrl && candUrl === entry.probedUrl);
+}
+
+function resolveCachedCandidateItem(candidate, cached) {
+  if (!cached) return candidate;
+  if (!hasCandidateMedia(candidate)) {
+    return cached.item || candidate;
+  }
+  if (
+    cached.line
+    && cached.line !== candidate.activeLine
+    && getSourceLines(candidate).some((line) => line.name === cached.line)
+  ) {
+    return applySourceLine(candidate, cached.line);
+  }
+  return candidate;
+}
+
 function peekCachedProbeEntry(item, lineName = '', episodeIndex = 0, allowAnyEpisode = false) {
   const id = sourceIdentity(item);
   if (!id) return null;
@@ -70,15 +140,20 @@ function peekCachedProbeEntry(item, lineName = '', episodeIndex = 0, allowAnyEpi
   const exactKey = buildProbeCacheKey(item, normalizedLine, episodeIndex);
   const direct = exactKey ? sourceProbeCache.get(exactKey) : null;
   if (direct) {
-    if (direct.expiresAt > now) return direct;
-    sourceProbeCache.delete(exactKey);
+    if (direct.expiresAt <= now) {
+      sourceProbeCache.delete(exactKey);
+    } else if (matchesCachedProbeEntry(direct, item, episodeIndex)) {
+      return direct;
+    }
   }
 
   if (normalizedLine) {
     const defaultLineKey = buildProbeCacheKey(item, '', episodeIndex);
     const fallback = defaultLineKey ? sourceProbeCache.get(defaultLineKey) : null;
     if (fallback && fallback.expiresAt > now && fallback.line === normalizedLine) {
-      return fallback;
+      if (matchesCachedProbeEntry(fallback, item, episodeIndex)) {
+        return fallback;
+      }
     }
   }
 
@@ -86,8 +161,11 @@ function peekCachedProbeEntry(item, lineName = '', episodeIndex = 0, allowAnyEpi
     const prefix = `${id}|${normalizedLine}|`;
     for (const [cacheKey, entry] of sourceProbeCache.entries()) {
       if (cacheKey.startsWith(prefix)) {
-        if (entry.expiresAt > now) return entry;
-        sourceProbeCache.delete(cacheKey);
+        if (entry.expiresAt <= now) {
+          sourceProbeCache.delete(cacheKey);
+        } else if (matchesCachedProbeEntry(entry, item, entry.episodeIndex ?? 0)) {
+          return entry;
+        }
       }
     }
   }
@@ -102,6 +180,9 @@ function writeCachedProbeEntry(item, lineName, episodeIndex, payload, generation
     item: payload.item,
     line: payload.line || '',
     info: { ...payload.info },
+    probedUrl: String(payload.probedUrl || '').trim(),
+    lineUrls: payload.lineUrls || null,
+    episodeIndex: Math.max(0, Number(episodeIndex) || 0),
     expiresAt: Date.now() + SOURCE_PROBE_CACHE_TTL_MS,
   };
   sourceProbeCache.delete(key);
@@ -301,6 +382,9 @@ export function sortSourcesByProbe(sources = [], testMap = {}, options = {}) {
       if (rankA !== rankB) return rankA - rankB;
 
       if (infoA?.status === 'ok' && infoB?.status === 'ok') {
+        const hasTargetA = infoA.hasTargetEpisode !== false ? 1 : 0;
+        const hasTargetB = infoB.hasTargetEpisode !== false ? 1 : 0;
+        if (hasTargetA !== hasTargetB) return hasTargetB - hasTargetA;
         const scoreDiff = (Number(infoB.score) || 0) - (Number(infoA.score) || 0);
         if (scoreDiff !== 0) return scoreDiff;
       }
@@ -354,47 +438,37 @@ function makeBaseProbeInfo(overrides = {}) {
   };
 }
 
-function withPromiseTimeoutAndSignal(promise, timeoutMs, signal, timeoutMessage = '请求超时') {
-  if (signal?.aborted) {
-    return Promise.reject(Object.assign(new Error('已取消'), { name: 'AbortError' }));
+async function runWithTimeoutAndSignal(task, timeoutMs, parentSignal, timeoutMessage = '请求超时') {
+  if (parentSignal?.aborted) {
+    throw Object.assign(new Error('已取消'), { name: 'AbortError' });
   }
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timer = null;
-    const cleanup = () => {
-      if (timer !== null) clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    };
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(Object.assign(new Error('已取消'), { name: 'AbortError' }));
-    };
-    if (timeoutMs > 0) {
-      timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(new Error(timeoutMessage));
-      }, timeoutMs);
+  const controller = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const timer = timeoutMs > 0
+    ? setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs)
+    : null;
+
+  try {
+    return await task(controller.signal);
+  } catch (error) {
+    if (parentSignal?.aborted) {
+      throw Object.assign(new Error('已取消'), { name: 'AbortError' });
     }
-    signal?.addEventListener('abort', onAbort, { once: true });
-    Promise.resolve(promise).then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(value);
-      },
-      (error) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(error);
-      },
-    );
-  });
+    if (timedOut) {
+      throw new Error(timeoutMessage);
+    }
+    throw error;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onParentAbort);
+  }
 }
 
 function probeNativeVideo(url, { timeoutMs = 5500, signal } = {}) {
@@ -851,10 +925,11 @@ export async function probeSourceCandidate(item, options = {}) {
   if (!force) {
     const cached = peekCachedProbeEntry(item, item?.activeLine || '', episodeIndex, false);
     if (cached) {
+      const resolvedCachedItem = resolveCachedCandidateItem(item, cached);
       return {
         key,
-        item: cached.item || item,
-        line: cached.line || item?.activeLine || '',
+        item: resolvedCachedItem,
+        line: cached.line || resolvedCachedItem?.activeLine || '',
         info: { ...cached.info },
       };
     }
@@ -867,10 +942,10 @@ export async function probeSourceCandidate(item, options = {}) {
 
   if (needsDetail && item.source && (item.remoteId || item.id)) {
     try {
-      const loaded = await withPromiseTimeoutAndSignal(
-        loadVideoDetail(item.source, item.remoteId || item.id, item.title || '', {
+      const loaded = await runWithTimeoutAndSignal(
+        (linkedSignal) => loadVideoDetail(item.source, item.remoteId || item.id, item.title || '', {
           line: item.activeLine || undefined,
-          signal,
+          signal: linkedSignal,
         }),
         Math.min(8000, timeoutMs + 2500),
         signal,
@@ -887,7 +962,13 @@ export async function probeSourceCandidate(item, options = {}) {
         episodeCount: getEffectiveEpisodeCount(item),
       });
       if (!aborted) {
-        writeCachedProbeEntry(item, item.activeLine || '', episodeIndex, { item, line: item.activeLine || '', info: failInfo }, generation);
+        writeCachedProbeEntry(
+          item,
+          item.activeLine || '',
+          episodeIndex,
+          { item, line: item.activeLine || '', info: failInfo, probedUrl: '' },
+          generation,
+        );
       }
       return { key, item, line: item.activeLine || '', info: failInfo };
     }
@@ -910,19 +991,20 @@ export async function probeSourceCandidate(item, options = {}) {
 
   const lines = getSourceLines(resolvedItem);
   if (isTVBoxBridgeSource(resolvedItem.source) && lines.length > 0) {
+    const lineUrls = extractTVBoxLineUrls(lines, episodeIndex);
     const candidateLines = [...lines]
       .sort((a, b) => {
-        const activeDiff = Number(b.name === resolvedItem.activeLine) - Number(a.name === resolvedItem.activeLine);
-        if (activeDiff !== 0) return activeDiff;
         const hasTargetDiff = Number(Boolean(b.episodes[episodeIndex])) - Number(Boolean(a.episodes[episodeIndex]));
         if (hasTargetDiff !== 0) return hasTargetDiff;
+        const activeDiff = Number(b.name === resolvedItem.activeLine) - Number(a.name === resolvedItem.activeLine);
+        if (activeDiff !== 0) return activeDiff;
         return b.episodes.length - a.episodes.length;
       })
       .slice(0, MAX_TVBOX_PROBE_LINES)
       .map((line) => ({
         line,
         hasTargetEpisode: Boolean(line.episodes[episodeIndex]),
-        url: line.episodes[episodeIndex] || line.episodes[Math.min(1, line.episodes.length - 1)] || line.episodes[0],
+        url: extractEpisodeTargetUrl(line.episodes, episodeIndex),
       }));
 
     const bridgeUrls = candidateLines
@@ -956,7 +1038,12 @@ export async function probeSourceCandidate(item, options = {}) {
         const probe = probeMap.get(candidate.url);
         if (!probe?.ok) {
           if (probe?.unsupported) {
-            firstUnsupported ||= { reason: probe.reason || '不支持测速', line: candidate.line.name };
+            firstUnsupported ||= {
+              reason: probe.reason || '不支持测速',
+              line: candidate.line.name,
+              hasTargetEpisode: candidate.hasTargetEpisode,
+              url: candidate.url,
+            };
           } else {
             lastFailure = probe?.error || '获取播放地址失败';
           }
@@ -970,8 +1057,8 @@ export async function probeSourceCandidate(item, options = {}) {
         };
       } else {
         try {
-          playback = await withPromiseTimeoutAndSignal(
-            resolvePlaybackInfo(candidate.url),
+          playback = await runWithTimeoutAndSignal(
+            (linkedSignal) => resolvePlaybackInfo(candidate.url, { signal: linkedSignal }),
             timeoutMs,
             signal,
             '解析播放地址超时',
@@ -987,7 +1074,12 @@ export async function probeSourceCandidate(item, options = {}) {
           }
           const msg = error instanceof Error ? error.message : '解析播放地址失败';
           if (/二次解析/.test(msg)) {
-            firstUnsupported ||= { reason: '需二次解析', line: candidate.line.name };
+            firstUnsupported ||= {
+              reason: '需二次解析',
+              line: candidate.line.name,
+              hasTargetEpisode: candidate.hasTargetEpisode,
+              url: candidate.url,
+            };
           } else {
             lastFailure = msg;
           }
@@ -1015,17 +1107,29 @@ export async function probeSourceCandidate(item, options = {}) {
           hasTargetEpisode: candidate.hasTargetEpisode,
           score: 0,
         };
-        writeCachedProbeEntry(winningItem, candidate.line.name, episodeIndex, { item: winningItem, line: candidate.line.name, info }, generation);
+        writeCachedProbeEntry(
+          winningItem,
+          candidate.line.name,
+          episodeIndex,
+          { item: winningItem, line: candidate.line.name, info, probedUrl: candidate.url, lineUrls },
+          generation,
+        );
         return { key, item: winningItem, line: candidate.line.name, info };
       }
 
       if (mediaResult.status === 'unsupported') {
-        firstUnsupported ||= { reason: mediaResult.reason || '不支持测速', line: candidate.line.name };
+        firstUnsupported ||= {
+          reason: mediaResult.reason || '不支持测速',
+          line: candidate.line.name,
+          hasTargetEpisode: candidate.hasTargetEpisode,
+          url: candidate.url,
+        };
       } else {
         lastFailure = mediaResult.reason || '媒体加载失败';
       }
     }
 
+    const anyHasTargetEpisode = candidateLines.some((candidate) => candidate.hasTargetEpisode);
     const finalInfo = firstUnsupported
       ? makeBaseProbeInfo({
           status: 'unsupported',
@@ -1033,6 +1137,7 @@ export async function probeSourceCandidate(item, options = {}) {
           line: firstUnsupported.line,
           weight: Number(resolvedItem.weight) || 0,
           episodeCount: getEffectiveEpisodeCount(resolvedItem),
+          hasTargetEpisode: Boolean(firstUnsupported.hasTargetEpisode),
         })
       : makeBaseProbeInfo({
           status: 'fail',
@@ -1040,8 +1145,21 @@ export async function probeSourceCandidate(item, options = {}) {
           line: resolvedItem.activeLine || '',
           weight: Number(resolvedItem.weight) || 0,
           episodeCount: getEffectiveEpisodeCount(resolvedItem),
+          hasTargetEpisode: anyHasTargetEpisode,
         });
-    writeCachedProbeEntry(resolvedItem, resolvedItem.activeLine || '', episodeIndex, { item: resolvedItem, line: finalInfo.line || '', info: finalInfo }, generation);
+    writeCachedProbeEntry(
+      resolvedItem,
+      resolvedItem.activeLine || '',
+      episodeIndex,
+      {
+        item: resolvedItem,
+        line: finalInfo.line || '',
+        info: finalInfo,
+        probedUrl: firstUnsupported?.url || candidateLines[0]?.url || '',
+        lineUrls,
+      },
+      generation,
+    );
     return { key, item: resolvedItem, line: finalInfo.line || '', info: finalInfo };
   }
 
@@ -1055,17 +1173,23 @@ export async function probeSourceCandidate(item, options = {}) {
       episodeCount: 0,
       hasTargetEpisode: false,
     });
-    writeCachedProbeEntry(resolvedItem, resolvedItem.activeLine || '', episodeIndex, { item: resolvedItem, line: resolvedItem.activeLine || '', info: emptyInfo }, generation);
+    writeCachedProbeEntry(
+      resolvedItem,
+      resolvedItem.activeLine || '',
+      episodeIndex,
+      { item: resolvedItem, line: resolvedItem.activeLine || '', info: emptyInfo, probedUrl: '' },
+      generation,
+    );
     return { key, item: resolvedItem, line: resolvedItem.activeLine || '', info: emptyInfo };
   }
 
   const hasTargetEpisode = Boolean(episodes[episodeIndex]);
-  const rawUrl = episodes[episodeIndex] || episodes[Math.min(1, episodes.length - 1)] || episodes[0];
+  const rawUrl = extractEpisodeTargetUrl(episodes, episodeIndex);
 
   let playback;
   try {
-    playback = await withPromiseTimeoutAndSignal(
-      resolvePlaybackInfo(rawUrl),
+    playback = await runWithTimeoutAndSignal(
+      (linkedSignal) => resolvePlaybackInfo(rawUrl, { signal: linkedSignal }),
       timeoutMs,
       signal,
       '解析播放地址超时',
@@ -1083,7 +1207,13 @@ export async function probeSourceCandidate(item, options = {}) {
       hasTargetEpisode,
     });
     if (!aborted) {
-      writeCachedProbeEntry(resolvedItem, resolvedItem.activeLine || '', episodeIndex, { item: resolvedItem, line: resolvedItem.activeLine || '', info: failInfo }, generation);
+      writeCachedProbeEntry(
+        resolvedItem,
+        resolvedItem.activeLine || '',
+        episodeIndex,
+        { item: resolvedItem, line: resolvedItem.activeLine || '', info: failInfo, probedUrl: rawUrl },
+        generation,
+      );
     }
     return { key, item: resolvedItem, line: resolvedItem.activeLine || '', info: failInfo };
   }
@@ -1151,7 +1281,7 @@ export async function probeSourceCandidate(item, options = {}) {
       resolvedItem,
       resolvedItem.activeLine || '',
       episodeIndex,
-      { item: resolvedItem, line: resolvedItem.activeLine || '', info: finalInfo },
+      { item: resolvedItem, line: resolvedItem.activeLine || '', info: finalInfo, probedUrl: rawUrl },
       generation,
     );
   }
@@ -1253,8 +1383,8 @@ export async function probeRemoteSources(candidates = [], options = {}) {
       const cached = peekCachedProbeEntry(candidate, candidate.activeLine || '', episodeIndex, false);
       if (cached) {
         const idx = indexByKey.get(key);
-        if (idx !== undefined && cached.item) {
-          workingSources[idx] = cached.item;
+        if (idx !== undefined) {
+          workingSources[idx] = resolveCachedCandidateItem(candidate, cached);
         }
         testMap[key] = {
           ...cached.info,
@@ -1380,7 +1510,7 @@ export async function probeRemoteSources(candidates = [], options = {}) {
 
   const bestSource = rankedSources.find((src) => {
     const info = testMap[sourceIdentity(src)];
-    return info?.status === 'ok' && (episodeIndex === 0 || Boolean(src?.episodes?.[episodeIndex]));
+    return info?.status === 'ok' && (episodeIndex === 0 || (info.hasTargetEpisode !== false && Boolean(src?.episodes?.[episodeIndex])));
   })
     || rankedSources.find((src) => testMap[sourceIdentity(src)]?.status === 'ok')
     || rankedSources.find((src) => Boolean(src?.episodes?.[episodeIndex]))

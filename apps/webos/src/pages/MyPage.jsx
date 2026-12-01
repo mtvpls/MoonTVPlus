@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, UserRound } from 'lucide-react';
 
 import {
@@ -10,7 +10,6 @@ import {
   logout,
   probeServer,
   setServerUrl,
-  setToken,
 } from '../lib';
 import { Icon, Shelf, buildItemFocusSelector } from '../components/Common';
 
@@ -22,8 +21,14 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
   const [connection, setConnection] = useState({ status: 'idle', message: '' });
   const [auth, setAuth] = useState({ status: getToken() ? 'success' : 'idle', message: getToken() ? '已登录' : '' });
   const [logoutState, setLogoutState] = useState('idle');
+  const probeRequestIdRef = useRef(0);
   const info = getWebOSInfo();
   const restoreSelector = buildItemFocusSelector(restoreItemId);
+  const hasToken = Boolean(getToken());
+
+  useEffect(() => () => {
+    probeRequestIdRef.current += 1;
+  }, []);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => ensurePageFocus('my', restoreSelector));
@@ -31,11 +36,14 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
   }, [library, restoreSelector]);
 
   const testConnection = async () => {
+    const requestId = ++probeRequestIdRef.current;
     setConnection({ status: 'loading', message: '正在检查连接…' });
     try {
       const result = await probeServer(server);
+      if (requestId !== probeRequestIdRef.current) return;
       setConnection({ status: 'success', message: `${result.siteName} · v${result.version} · ${result.latency}ms` });
     } catch (error) {
+      if (requestId !== probeRequestIdRef.current) return;
       setConnection({ status: 'error', message: error instanceof Error ? error.message : '无法连接服务器' });
     }
   };
@@ -44,12 +52,12 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
     setAuth({ status: 'loading', message: '' });
     try {
       await login({ server, username, password });
+      setServer(getServerUrl());
       setSaved(true);
       setPassword('');
       setAuth({ status: 'success', message: '已登录，可访问订阅源和直播' });
       onAuthChanged?.();
     } catch (error) {
-      setToken('');
       setAuth({ status: 'error', message: error instanceof Error ? error.message : '登录失败' });
     }
   };
@@ -88,9 +96,9 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
             <div className="profile-avatar"><UserRound size={32} /></div>
             <div>
               <strong>电视用户</strong>
-              <span>{auth.status === 'success' && server ? `${server} · 已登录` : server ? `${server} · 未登录` : '未配置服务器'}</span>
+              <span>{(auth.status === 'success' || hasToken) && server ? `${server} · 已登录` : server ? `${server} · 未登录` : '未配置服务器'}</span>
             </div>
-            {auth.status === 'success' && <span className="profile-check"><Icon name="Check" size={19} /></span>}
+            {(auth.status === 'success' || hasToken) && <span className="profile-check"><Icon name="Check" size={19} /></span>}
           </div>
           <div className="my-links">
             <button type="button" className="my-link tv-focusable" onClick={() => continueItem ? onOpen?.(continueItem) : onNavigate('home')}>
@@ -110,12 +118,12 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
               <Icon name="ChevronRight" size={18} />
             </button>
           </div>
-          {auth.status === 'success' && (
+          {(auth.status === 'success' || hasToken) && (
             <button
               type="button"
               className="text-action tv-focusable account-logout"
               onClick={handleLogout}
-              disabled={logoutState === 'loading'}
+              disabled={logoutState === 'loading' || auth.status === 'loading'}
             >
               {logoutState === 'loading' ? '正在退出…' : '退出当前账号'}
             </button>
@@ -131,6 +139,7 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
             <input
               value={server}
               onChange={(event) => {
+                probeRequestIdRef.current += 1;
                 setServer(event.target.value);
                 setSaved(false);
                 setConnection({ status: 'idle', message: '' });
@@ -143,9 +152,17 @@ export function MyPage({ onNavigate, onOpen, onPlay, onAuthChanged, library, res
               type="button"
               className="save-button tv-focusable"
               onClick={() => {
+                const prevServer = getServerUrl();
                 const normalized = setServerUrl(server);
                 setServer(normalized);
                 setSaved(true);
+                if (normalized !== prevServer) {
+                  const nextHasToken = Boolean(getToken());
+                  setAuth({
+                    status: nextHasToken ? 'success' : 'idle',
+                    message: nextHasToken ? '已登录' : '',
+                  });
+                }
                 onAuthChanged?.();
               }}
             >

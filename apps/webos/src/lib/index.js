@@ -2,6 +2,7 @@ export {
   DIRECT_VIDEO_EXTENSION_RE,
   getServerUrl,
   getToken,
+  getAuthSessionId,
   setToken,
   setServerUrl,
   subscribeAuthToken,

@@ -1,9 +1,16 @@
-import { apiFetch, getServerUrl, isConfiguredServerUrl, subscribeAuthToken } from './api.js';
+import {
+  apiFetch,
+  getAuthSessionId,
+  getServerUrl,
+  isConfiguredServerUrl,
+  subscribeAuthToken,
+} from './api.js';
 
 export const MAX_CACHE_ENTRIES = 180;
 export const MAX_CONCURRENT_REQUESTS = 6;
 
 const FAILED_CACHE_TTL_MS = 30000;
+const IMAGE_FETCH_TIMEOUT_MS = 15000;
 const AUTH_IMAGE_PATH_RE = /^\/api\/(?:image-proxy(?:\/|$)|emby\/image\/|proxy\/logo(?:\/|$)|.*(?:image|logo|cover|poster|thumb|pic|photo|avatar))/i;
 
 const cache = new Map();
@@ -23,6 +30,20 @@ function safeGetServerUrl() {
   } catch {
     return '';
   }
+}
+
+function safeGetAuthSessionId() {
+  try {
+    return getAuthSessionId();
+  } catch {
+    return '';
+  }
+}
+
+function createStaleContextError() {
+  const error = new Error('Server or auth context changed');
+  error.isStaleContext = true;
+  return error;
 }
 
 function revokeBlobUrl(blobUrl) {
@@ -81,8 +102,13 @@ function extractAuthImagePath(url, server = safeGetServerUrl()) {
 }
 
 function addRetiredEntry(entry) {
+  if (!entry || entry.retired) return;
+  entry.retired = true;
   if (entry.refCount <= 0) {
-    revokeBlobUrl(entry.blobUrl);
+    if (!entry.revoked) {
+      entry.revoked = true;
+      revokeBlobUrl(entry.blobUrl);
+    }
     return;
   }
   const list = retiredEntries.get(entry.requestPath) || [];
@@ -90,10 +116,67 @@ function addRetiredEntry(entry) {
   retiredEntries.set(entry.requestPath, list);
 }
 
+function releaseEntry(entry) {
+  if (!entry) return;
+  entry.refCount = Math.max(0, entry.refCount - 1);
+  if (entry.retired) {
+    if (entry.refCount === 0) {
+      if (!entry.revoked) {
+        entry.revoked = true;
+        revokeBlobUrl(entry.blobUrl);
+      }
+      const list = retiredEntries.get(entry.requestPath);
+      if (list) {
+        const index = list.indexOf(entry);
+        if (index >= 0) list.splice(index, 1);
+        if (list.length === 0) retiredEntries.delete(entry.requestPath);
+      }
+    }
+    return;
+  }
+  if (entry.refCount === 0) {
+    evictIfNeeded();
+  }
+}
+
+function createImageHandle(entry) {
+  let released = false;
+  return {
+    url: entry.blobUrl,
+    release() {
+      if (released) return;
+      released = true;
+      releaseEntry(entry);
+    },
+  };
+}
+
+function retireAllCacheEntries({ abortInFlight = true } = {}) {
+  failedCache.clear();
+  for (const record of inFlight.values()) {
+    if (abortInFlight) {
+      record.stale = true;
+      record.abort?.();
+    }
+  }
+  inFlight.clear();
+  for (const [key, entry] of cache.entries()) {
+    cache.delete(key);
+    addRetiredEntry(entry);
+  }
+}
+
 function retireStaleServerEntries(currentServer) {
   lastKnownServer = currentServer;
+  authEpoch += 1;
   failedCache.clear();
-  inFlight.clear();
+  for (const [key, record] of inFlight.entries()) {
+    if (record.server !== currentServer) {
+      record.stale = true;
+      record.abort?.();
+      inFlight.delete(key);
+    }
+  }
   for (const [key, entry] of cache.entries()) {
     if (entry.server !== currentServer) {
       cache.delete(key);
@@ -115,7 +198,11 @@ function evictIfNeeded(protectedKey = '') {
     }
     if (!oldestEntry) break;
     cache.delete(oldestKey);
-    revokeBlobUrl(oldestEntry.blobUrl);
+    oldestEntry.retired = true;
+    if (!oldestEntry.revoked) {
+      oldestEntry.revoked = true;
+      revokeBlobUrl(oldestEntry.blobUrl);
+    }
   }
 }
 
@@ -162,7 +249,7 @@ export function peekCachedAuthImage(url, server = safeGetServerUrl()) {
   return '';
 }
 
-export async function acquireAuthImage(url) {
+export async function acquireAuthImage(url, options = {}) {
   const server = safeGetServerUrl();
   if (server !== lastKnownServer) {
     retireStaleServerEntries(server);
@@ -173,10 +260,10 @@ export async function acquireAuthImage(url) {
   }
 
   const cached = cache.get(requestPath);
-  if (cached && cached.server === server) {
+  if (cached && cached.server === server && !cached.retired && !cached.revoked) {
     cached.refCount += 1;
     cached.lastUsed = ++lruClock;
-    return cached.blobUrl;
+    return createImageHandle(cached);
   }
 
   const failed = failedCache.get(requestPath);
@@ -187,36 +274,126 @@ export async function acquireAuthImage(url) {
     failedCache.delete(requestPath);
   }
 
+  const startedSessionId = safeGetAuthSessionId();
+  const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : IMAGE_FETCH_TIMEOUT_MS;
   let record = inFlight.get(requestPath);
-  if (!record || record.server !== server) {
+  if (
+    !record
+    || record.server !== server
+    || record.sessionId !== startedSessionId
+    || record.epoch !== authEpoch
+    || record.stale
+    || record.settled
+  ) {
     const startedEpoch = authEpoch;
     const startedServer = server;
-    record = { server: startedServer, waiters: 0, settled: false, promise: null };
+    let activeController = null;
+    record = {
+      server: startedServer,
+      sessionId: startedSessionId,
+      epoch: startedEpoch,
+      waiters: 0,
+      settled: false,
+      stale: false,
+      promise: null,
+      abort() {
+        activeController?.abort();
+      },
+    };
     record.promise = enqueueFetch(async () => {
-      const response = await apiFetch(requestPath);
-      const blob = await response.blob();
-      if (!blob || !blob.size || (blob.type && !blob.type.toLowerCase().startsWith('image/'))) {
-        throw new Error('Invalid image response');
+      // Re-verify server and auth session AFTER waiting in the queue and BEFORE
+      // sending any request so queued tasks never hit or poison a new server/account.
+      if (
+        record.stale
+        || safeGetServerUrl() !== startedServer
+        || safeGetAuthSessionId() !== startedSessionId
+      ) {
+        throw createStaleContextError();
       }
-      const blobUrl = URL.createObjectURL(blob);
-      const entry = {
-        requestPath,
-        server: startedServer,
-        blobUrl,
-        refCount: record.waiters,
-        lastUsed: ++lruClock,
-      };
-      record.settled = true;
-      if (safeGetServerUrl() === startedServer) {
-        cache.set(requestPath, entry);
-        failedCache.delete(requestPath);
-        evictIfNeeded(requestPath);
-      } else {
-        addRetiredEntry(entry);
+
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      activeController = controller;
+      let timedOut = false;
+      let timeoutId = null;
+      let rejectTimeout = null;
+      const timeoutPromise = new Promise((_resolve, reject) => {
+        rejectTimeout = reject;
+      });
+      timeoutPromise.catch(() => {});
+
+      if (timeoutMs > 0) {
+        timeoutId = setTimeout(() => {
+          timedOut = true;
+          controller?.abort();
+          rejectTimeout?.(new Error('Image load timeout'));
+        }, timeoutMs);
       }
-      return entry;
+
+      try {
+        const fetchOptions = controller ? { signal: controller.signal } : {};
+        const response = await Promise.race([
+          apiFetch(requestPath, fetchOptions),
+          timeoutPromise,
+        ]);
+        const blob = await Promise.race([
+          response.blob(),
+          timeoutPromise,
+        ]);
+        if (!blob || !blob.size || (blob.type && !blob.type.toLowerCase().startsWith('image/'))) {
+          throw new Error('Invalid image response');
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const entry = {
+          requestPath,
+          server: startedServer,
+          epoch: startedEpoch,
+          blobUrl,
+          refCount: record.waiters,
+          retired: false,
+          revoked: false,
+          lastUsed: ++lruClock,
+        };
+        record.settled = true;
+        if (
+          !record.stale
+          && safeGetServerUrl() === startedServer
+          && safeGetAuthSessionId() === startedSessionId
+        ) {
+          const previous = cache.get(requestPath);
+          if (previous && previous !== entry) {
+            addRetiredEntry(previous);
+          }
+          cache.set(requestPath, entry);
+          failedCache.delete(requestPath);
+          evictIfNeeded(requestPath);
+        } else {
+          addRetiredEntry(entry);
+        }
+        return entry;
+      } catch (error) {
+        if (timedOut) {
+          throw new Error('Image load timeout');
+        }
+        if (
+          record.stale
+          || safeGetServerUrl() !== startedServer
+          || safeGetAuthSessionId() !== startedSessionId
+        ) {
+          throw createStaleContextError();
+        }
+        throw error;
+      } finally {
+        if (timeoutId !== null) clearTimeout(timeoutId);
+        activeController = null;
+      }
     }).catch((error) => {
-      if (authEpoch === startedEpoch && safeGetServerUrl() === startedServer) {
+      if (
+        !error?.isStaleContext
+        && !record.stale
+        && authEpoch === startedEpoch
+        && safeGetServerUrl() === startedServer
+        && safeGetAuthSessionId() === startedSessionId
+      ) {
         failedCache.set(requestPath, {
           failedAt: Date.now(),
           message: error instanceof Error ? error.message : 'Image load failed',
@@ -231,17 +408,9 @@ export async function acquireAuthImage(url) {
     inFlight.set(requestPath, record);
   }
 
-  const joinedAfterSettled = record.settled;
-  if (!joinedAfterSettled) {
-    record.waiters += 1;
-  }
+  record.waiters += 1;
   const entry = await record.promise;
-  if (joinedAfterSettled) {
-    entry.refCount += 1;
-    entry.lastUsed = ++lruClock;
-    evictIfNeeded(requestPath);
-  }
-  return entry.blobUrl;
+  return createImageHandle(entry);
 }
 
 export function releaseAuthImage(url) {
@@ -259,13 +428,7 @@ export function releaseAuthImage(url) {
     if (!matchesActive) {
       const matchIndex = retired.findIndex((item) => !urlOrigin || extractOrigin(item.server) === urlOrigin);
       if (matchIndex >= 0) {
-        const item = retired[matchIndex];
-        item.refCount = Math.max(0, item.refCount - 1);
-        if (item.refCount === 0) {
-          revokeBlobUrl(item.blobUrl);
-          retired.splice(matchIndex, 1);
-          if (retired.length === 0) retiredEntries.delete(requestPath);
-        }
+        releaseEntry(retired[matchIndex]);
         return;
       }
     }
@@ -273,10 +436,7 @@ export function releaseAuthImage(url) {
 
   const entry = cache.get(requestPath);
   if (!entry) return;
-  entry.refCount = Math.max(0, entry.refCount - 1);
-  if (entry.refCount === 0) {
-    evictIfNeeded();
-  }
+  releaseEntry(entry);
 }
 
 export function getImageCacheStats() {
@@ -296,23 +456,34 @@ export function getImageCacheStats() {
 
 export function resetImageLoaderCache() {
   for (const entry of cache.values()) {
-    revokeBlobUrl(entry.blobUrl);
+    entry.retired = true;
+    if (!entry.revoked) {
+      entry.revoked = true;
+      revokeBlobUrl(entry.blobUrl);
+    }
   }
   cache.clear();
   for (const list of retiredEntries.values()) {
-    list.forEach((entry) => revokeBlobUrl(entry.blobUrl));
+    list.forEach((entry) => {
+      entry.retired = true;
+      if (!entry.revoked) {
+        entry.revoked = true;
+        revokeBlobUrl(entry.blobUrl);
+      }
+    });
   }
   retiredEntries.clear();
+  for (const record of inFlight.values()) {
+    record.stale = true;
+    record.abort?.();
+  }
   inFlight.clear();
   failedCache.clear();
   lastKnownServer = safeGetServerUrl();
 }
 
-subscribeAuthToken(() => {
+subscribeAuthToken((_nextToken, meta = {}) => {
   authEpoch += 1;
-  clearFailedImageCache();
-  const currentServer = safeGetServerUrl();
-  if (currentServer !== lastKnownServer) {
-    retireStaleServerEntries(currentServer);
-  }
+  lastKnownServer = safeGetServerUrl();
+  retireAllCacheEntries({ abortInFlight: meta?.sessionChanged !== false });
 });

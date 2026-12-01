@@ -66,7 +66,7 @@ WEBOS_DEV_SERVER_URL=http://127.0.0.1:3000 npm run dev
 
 ### 前置条件
 
-- Node.js 18+ 与 npm
+- Node.js 20.19+ 或 22.12+ 与 npm
 - LG webOS CLI 工具（`@webos-tools/cli`，提供 `ares-package`、`ares-setup-device`、`ares-install`、`ares-launch`）：
 
 ```bash

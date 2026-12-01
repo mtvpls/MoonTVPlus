@@ -13,6 +13,7 @@ import {
   isTVBoxBridgeSource,
   loadRemoteVideoSources,
   loadVideoDetail,
+  mediaKey,
   probeRemoteSources,
   resolvePlaybackInfo,
   savePlayRecord,
@@ -94,17 +95,47 @@ function attemptKey(source, lineName = source?.activeLine) {
   return `${sourceIdentity(source)}|${lineName || ''}`;
 }
 
+function resolveSavedResume(activeItem, baseItem, initialEpisode) {
+  const savedSeconds = Number(
+    activeItem?.play_time
+    || activeItem?.record?.play_time
+    || baseItem?.play_time
+    || baseItem?.record?.play_time
+    || 0,
+  ) || 0;
+  const savedEpisode = Number(
+    activeItem?.record?.index
+    || baseItem?.record?.index
+    || activeItem?.index
+    || baseItem?.index
+    || activeItem?.episodeNumber
+    || baseItem?.episodeNumber
+    || (savedSeconds > 0 ? initialEpisode : 0),
+  ) || 0;
+  return {
+    episode: savedEpisode,
+    seconds: savedSeconds,
+  };
+}
+
 export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpisodeChange, registerBackHandler }) {
+  const initialSavedResume = resolveSavedResume(item, item, episode);
+  const initialResumeMatchesEpisode = initialSavedResume.episode === episode && initialSavedResume.seconds > 0;
   const [activeItem, setActiveItem] = useState(item);
   const [sourceTests, setSourceTests] = useState(() => (
     item?.sourceTests && typeof item.sourceTests === 'object' ? item.sourceTests : {}
   ));
   const [retestingSources, setRetestingSources] = useState(false);
   const [switchingSource, setSwitchingSource] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [progress, setProgress] = useState((Number(item.progress) || 0) * 100);
-  const [timeInfo, setTimeInfo] = useState({ currentTime: Number(item.play_time) || 0, duration: Number(item.total_time) || 0 });
+  const [progress, setProgress] = useState(initialResumeMatchesEpisode ? (Number(item.progress) || 0) * 100 : 0);
+  const [timeInfo, setTimeInfo] = useState(() => (
+    initialResumeMatchesEpisode
+      ? { currentTime: initialSavedResume.seconds, duration: Number(item.total_time) || 0 }
+      : { currentTime: 0, duration: 0 }
+  ));
   const [seekToast, setSeekToast] = useState('');
   const [mediaError, setMediaError] = useState('');
   const [resolvedSource, setResolvedSource] = useState({ original: '', url: '', mediaType: '', isLive: false, isBridge: false });
@@ -117,11 +148,21 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
   const probeControllerRef = useRef(null);
   const attemptedSourcesRef = useRef(new Set());
   const switchingSourceRef = useRef(false);
+  const playbackContextGenRef = useRef(0);
+  const initialEpisodeRef = useRef(episode);
+  const sourceSwitchResumeRef = useRef(null);
+  const pendingSavesRef = useRef(new Map());
+  const saveInFlightRef = useRef(false);
+  const onProgressSavedRef = useRef(onProgressSaved);
   const activeItemRef = useRef(item);
   const sourceTestsRef = useRef(sourceTests);
   const lastItemRef = useRef(item);
   const episodeRef = useRef(episode);
-  const progressRef = useRef({ seconds: Number(item.play_time) || 0, duration: Number(item.total_time) || 0 });
+  const progressRef = useRef(
+    initialResumeMatchesEpisode
+      ? { seconds: initialSavedResume.seconds, duration: Number(item.total_time) || 0 }
+      : { seconds: 0, duration: 0 },
+  );
   const resumeAppliedRef = useRef(false);
   const lastSavedAtRef = useRef(0);
   const controlsTimerRef = useRef(null);
@@ -133,6 +174,11 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
   const lastEpisodeRef = useRef(episode);
   const remoteActionsRef = useRef(null);
   const backActionRef = useRef(null);
+
+  activeItemRef.current = activeItem;
+  episodeRef.current = episode;
+  sourceTestsRef.current = sourceTests;
+  onProgressSavedRef.current = onProgressSaved;
   const rawSourceOptions = activeItem.remote && Array.isArray(activeItem.sourceOptions)
     ? activeItem.sourceOptions
     : activeItem.remote
@@ -170,13 +216,8 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
   const currentProbeSummary = currentSourceInfo ? formatProbeSummary(currentSourceInfo) : '';
   const currentProbeTone = getProbeTone(currentSourceInfo);
 
-  useEffect(() => {
-    activeItemRef.current = activeItem;
-    episodeRef.current = episode;
-    sourceTestsRef.current = sourceTests;
-  }, [activeItem, episode, sourceTests]);
-
   useEffect(() => () => {
+    playbackContextGenRef.current += 1;
     probeControllerRef.current?.abort();
     probeControllerRef.current = null;
   }, []);
@@ -186,23 +227,33 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     const startingItem = isNewItem ? item : activeItemRef.current;
     lastItemRef.current = item;
     if (isNewItem) {
+      playbackContextGenRef.current += 1;
+      lastEpisodeRef.current = episode;
+      initialEpisodeRef.current = episode;
+      sourceSwitchResumeRef.current = null;
       attemptedSourcesRef.current.clear();
       switchingSourceRef.current = false;
       setSwitchingSource(false);
       setRetestingSources(false);
+      setNextEpisodeCountdown(null);
       setActiveItem(item);
       setSourceTests(item?.sourceTests && typeof item.sourceTests === 'object' ? item.sourceTests : {});
       setPlaying(false);
       setMediaError('');
-      setProgress((Number(item.progress) || 0) * 100);
-      const initialSeconds = Number(item.play_time) || 0;
-      const initialDuration = Number(item.total_time) || 0;
+      const savedResume = resolveSavedResume(item, item, episode);
+      const matchesSavedEpisode = savedResume.episode === episode && savedResume.seconds > 0;
+      const initialSeconds = matchesSavedEpisode ? savedResume.seconds : 0;
+      const initialDuration = matchesSavedEpisode ? (Number(item.total_time) || 0) : 0;
+      setProgress(matchesSavedEpisode ? (Number(item.progress) || 0) * 100 : 0);
       progressRef.current = { seconds: initialSeconds, duration: initialDuration };
       setTimeInfo({ currentTime: initialSeconds, duration: initialDuration });
       resumeAppliedRef.current = false;
     }
-    probeControllerRef.current?.abort();
-    probeControllerRef.current = null;
+    if (probeControllerRef.current) {
+      probeControllerRef.current.abort();
+      probeControllerRef.current = null;
+    }
+    setRetestingSources(false);
     setRouteState({ status: 'idle', message: '' });
     if (!startingItem.remote || startingItem.episodes?.[episode - 1]) return undefined;
 
@@ -336,7 +387,14 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
   useEffect(() => {
     if (lastEpisodeRef.current === episode) return;
     lastEpisodeRef.current = episode;
+    playbackContextGenRef.current += 1;
+    attemptedSourcesRef.current.clear();
+    switchingSourceRef.current = false;
+    setSwitchingSource(false);
+    sourceSwitchResumeRef.current = null;
+    setNextEpisodeCountdown((current) => (current && current.episode !== episode ? null : current));
     setPlaying(false);
+    setMediaError('');
     setProgress(0);
     setTimeInfo({ currentTime: 0, duration: 0 });
     progressRef.current = { seconds: 0, duration: 0 };
@@ -376,8 +434,10 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     }
   }, [controlsVisible]);
 
+  const isCountdownActive = nextEpisodeCountdown !== null && nextEpisodeCountdown.episode === episode;
+
   useEffect(() => {
-    const active = nextEpisodeCountdown !== null;
+    const active = isCountdownActive;
     const justOpened = active && !prevCountdownActiveRef.current;
     const justClosed = !active && prevCountdownActiveRef.current;
     prevCountdownActiveRef.current = active;
@@ -394,16 +454,27 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
       return () => window.cancelAnimationFrame(frame);
     }
     return undefined;
-  }, [nextEpisodeCountdown !== null]);
+  }, [isCountdownActive]);
 
   useEffect(() => {
     if (nextEpisodeCountdown === null) return undefined;
-    if (nextEpisodeCountdown <= 0) {
-      if (episode < episodeCount) onEpisodeChange?.(episode + 1);
+    if (nextEpisodeCountdown.episode !== episode) {
       setNextEpisodeCountdown(null);
       return undefined;
     }
-    const timer = window.setTimeout(() => setNextEpisodeCountdown((value) => (value === null ? null : value - 1)), 1000);
+    if (nextEpisodeCountdown.remaining <= 0) {
+      if (nextEpisodeCountdown.episode < episodeCount) {
+        onEpisodeChange?.(nextEpisodeCountdown.episode + 1);
+      }
+      setNextEpisodeCountdown(null);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setNextEpisodeCountdown((value) => {
+        if (value === null || value.episode !== episodeRef.current) return null;
+        return { ...value, remaining: value.remaining - 1 };
+      });
+    }, 1000);
     return () => window.clearTimeout(timer);
   }, [nextEpisodeCountdown, episode, episodeCount, onEpisodeChange]);
 
@@ -442,21 +513,53 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     return undefined;
   }, [sourceOpen, episodeOpen]);
 
+  const flushPendingSaves = async () => {
+    if (saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
+    try {
+      while (pendingSavesRef.current.size > 0) {
+        const [key, snapshot] = pendingSavesRef.current.entries().next().value;
+        pendingSavesRef.current.delete(key);
+        try {
+          const record = await savePlayRecord(
+            snapshot.item,
+            snapshot.episode,
+            snapshot.seconds,
+            snapshot.duration,
+          );
+          if (record) {
+            lastSavedAtRef.current = Date.now();
+            onProgressSavedRef.current?.(snapshot.item, record);
+          }
+        } catch {
+          // 播放记录失败不应打断当前播放；下一个保存时机继续尝试。
+        }
+      }
+    } finally {
+      saveInFlightRef.current = false;
+      if (pendingSavesRef.current.size > 0) {
+        void flushPendingSaves();
+      }
+    }
+  };
+
   saveProgressRef.current = async (force = false) => {
     const currentItem = activeItemRef.current;
     const video = videoRef.current;
     const seconds = Number(video?.currentTime ?? progressRef.current.seconds) || 0;
     const duration = Number(video?.duration ?? progressRef.current.duration) || 0;
     if (!currentItem?.remote || !getToken() || duration <= 0 || seconds <= 0) return;
+    const key = mediaKey(currentItem);
+    if (!key) return;
     const now = Date.now();
     if (!force && now - lastSavedAtRef.current < 10000) return;
-    try {
-      const record = await savePlayRecord(currentItem, episodeRef.current, seconds, duration);
-      lastSavedAtRef.current = now;
-      onProgressSaved?.(currentItem, record);
-    } catch {
-      // 播放记录失败不应打断当前播放；下一个保存时机继续尝试。
-    }
+    pendingSavesRef.current.set(key, {
+      item: currentItem,
+      episode: episodeRef.current,
+      seconds,
+      duration,
+    });
+    await flushPendingSaves();
   };
 
   useEffect(() => {
@@ -477,15 +580,22 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     };
   }, []);
 
-  const chooseSource = async (candidate, { automatic = false, lineName = '' } = {}) => {
+  const chooseSource = async (candidate, { automatic = false, lineName = '', expectedGen = null } = {}) => {
     if (!candidate?.source) return false;
+    const opGen = expectedGen ?? ++playbackContextGenRef.current;
+    const opEpisode = episodeRef.current;
+    const isStillCurrent = () => (
+      playbackContextGenRef.current === opGen && episodeRef.current === opEpisode
+    );
     const current = activeItemRef.current;
-    const ep = episodeRef.current;
     const unit = current?.kind === 'variety' ? '期' : '集';
     if (!automatic) {
-      probeControllerRef.current?.abort();
-      probeControllerRef.current = null;
+      if (probeControllerRef.current) {
+        probeControllerRef.current.abort();
+        probeControllerRef.current = null;
+      }
       setRetestingSources(false);
+      switchingSourceRef.current = false;
     }
 
     let next = lineName ? applySourceLine(candidate, lineName) : candidate;
@@ -497,7 +607,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     setSwitchingSource(true);
     setRouteState({ status: 'loading', message: `正在切换到：${targetLabel}…` });
     try {
-      const missingEpisode = !hasPlayableEpisode(next, ep);
+      const missingEpisode = !hasPlayableEpisode(next, opEpisode);
       const needsLineExpand = isTVBoxBridgeSource(next.source) && getSourceLines(next).length === 0;
       if (missingEpisode || needsLineExpand) {
         try {
@@ -507,6 +617,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
             next.title || current?.title || '',
             lineName ? { line: lineName } : {},
           );
+          if (!isStillCurrent()) return false;
           next = {
             ...next,
             ...loaded,
@@ -519,42 +630,68 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
             next = applySourceLine(next, lineName);
           }
         } catch (error) {
-          if (!hasPlayableEpisode(next, ep)) {
+          if (!isStillCurrent()) return false;
+          if (!hasPlayableEpisode(next, opEpisode)) {
             setRouteState({ status: 'error', message: error instanceof Error ? error.message : '线路详情获取失败' });
             return false;
           }
         }
       }
 
-      if (!hasPlayableEpisode(next, ep)) {
-        setRouteState({ status: 'error', message: `该线路没有第 ${ep} ${unit}的播放地址` });
+      if (!isStillCurrent()) return false;
+      if (!hasPlayableEpisode(next, opEpisode)) {
+        setRouteState({ status: 'error', message: `该线路没有第 ${opEpisode} ${unit}的播放地址` });
         return false;
       }
 
-      const baseOptions = realRemoteSources(current?.sourceOptions?.length ? current.sourceOptions : sourceOptions);
+      const latestCurrent = activeItemRef.current || current;
+      const baseOptions = realRemoteSources(latestCurrent?.sourceOptions?.length ? latestCurrent.sourceOptions : sourceOptions);
       const candidateKey = sourceIdentity(candidate);
       const nextOptions = baseOptions.some((source) => sourceIdentity(source) === candidateKey)
         ? baseOptions.map((source) => (sourceIdentity(source) === candidateKey ? next : source))
         : [next, ...baseOptions];
 
+      const hadAppliedResume = resumeAppliedRef.current;
+      const liveSeconds = Number(videoRef.current?.currentTime ?? progressRef.current.seconds) || 0;
+      const pendingSwitchSeconds = sourceSwitchResumeRef.current?.episode === opEpisode
+        ? Number(sourceSwitchResumeRef.current.seconds) || 0
+        : 0;
+      const savedResume = resolveSavedResume(latestCurrent, item, initialEpisodeRef.current);
+      const preserveSeconds = liveSeconds > 0
+        ? liveSeconds
+        : (pendingSwitchSeconds > 0
+          ? pendingSwitchSeconds
+          : (!hadAppliedResume && savedResume.episode === opEpisode && savedResume.seconds > 0 ? savedResume.seconds : 0));
+
+      sourceSwitchResumeRef.current = preserveSeconds > 0
+        ? { episode: opEpisode, seconds: preserveSeconds }
+        : null;
+
       setActiveItem({
         ...next,
-        poster: next.poster || current?.poster || '',
-        hero: next.hero || current?.hero || current?.poster || '',
+        poster: next.poster || latestCurrent?.poster || '',
+        hero: next.hero || latestCurrent?.hero || latestCurrent?.poster || '',
+        record: next.record || latestCurrent?.record || item?.record,
         sourceOptions: nextOptions,
       });
+      if (!automatic) {
+        setResolvedSource({ original: '', url: '', mediaType: '', isLive: false, isBridge: false });
+        setRetryKey((value) => value + 1);
+      }
       setPlaying(false);
       setMediaError('');
       setProgress(0);
-      setTimeInfo({ currentTime: 0, duration: 0 });
-      progressRef.current = { seconds: 0, duration: 0 };
-      resumeAppliedRef.current = false;
+      setTimeInfo({ currentTime: preserveSeconds, duration: 0 });
+      progressRef.current = { seconds: preserveSeconds, duration: 0 };
+      resumeAppliedRef.current = preserveSeconds > 0 ? false : hadAppliedResume;
       setSourceOpen(false);
       const lineSuffix = next.activeLine ? ` [${next.activeLine}]` : '';
       setRouteState({ status: 'success', message: `当前线路：${next.source_name || next.source || '可用线路'}${lineSuffix}` });
       return true;
     } finally {
-      setSwitchingSource(false);
+      if (playbackContextGenRef.current === opGen) {
+        setSwitchingSource(false);
+      }
     }
   };
 
@@ -604,8 +741,8 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     } finally {
       if (probeControllerRef.current === controller) {
         probeControllerRef.current = null;
+        setRetestingSources(false);
       }
-      if (!signal.aborted) setRetestingSources(false);
     }
   };
 
@@ -629,6 +766,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
         return key !== currentAttempt && !attemptedSourcesRef.current.has(key);
       });
       if (nextLine) {
+        const opGen = ++playbackContextGenRef.current;
         attemptedSourcesRef.current.add(attemptKey(current, nextLine.name));
         switchingSourceRef.current = true;
         setMediaError('');
@@ -636,10 +774,12 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
           status: 'loading',
           message: `当前线路不可用，正在尝试：${current.source_name || current.source} [${nextLine.name}]…`,
         });
-        chooseSource(current, { automatic: true, lineName: nextLine.name }).then((success) => {
+        chooseSource(current, { automatic: true, lineName: nextLine.name, expectedGen: opGen }).then((success) => {
+          if (playbackContextGenRef.current !== opGen || episodeRef.current !== ep) return;
           switchingSourceRef.current = false;
           if (!success) handlePlaybackFailureRef.current?.('线路详情获取失败，请继续尝试其他线路');
         }).catch(() => {
+          if (playbackContextGenRef.current !== opGen || episodeRef.current !== ep) return;
           switchingSourceRef.current = false;
           handlePlaybackFailureRef.current?.('线路切换失败，请继续尝试其他线路');
         });
@@ -668,14 +808,17 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     }
 
     const nextKey = attemptKey(next);
+    const opGen = ++playbackContextGenRef.current;
     attemptedSourcesRef.current.add(nextKey);
     switchingSourceRef.current = true;
     setMediaError('');
     setRouteState({ status: 'loading', message: `当前线路不可用，正在尝试：${next.source_name || next.source || '下一条线路'}…` });
-    chooseSource(next, { automatic: true }).then((success) => {
+    chooseSource(next, { automatic: true, expectedGen: opGen }).then((success) => {
+      if (playbackContextGenRef.current !== opGen || episodeRef.current !== ep) return;
       switchingSourceRef.current = false;
       if (!success) handlePlaybackFailureRef.current?.('线路详情获取失败，请继续尝试其他线路');
     }).catch(() => {
+      if (playbackContextGenRef.current !== opGen || episodeRef.current !== ep) return;
       switchingSourceRef.current = false;
       handlePlaybackFailureRef.current?.('线路切换失败，请继续尝试其他线路');
     });
@@ -711,9 +854,9 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
         if (!handlePlaybackFailureRef.current?.(message)) setMediaError(message);
       });
     return () => { cancelled = true; };
-  }, [sourceUrl]);
+  }, [sourceUrl, retryKey]);
 
-  useMediaSource(videoRef, effectivePlaybackUrl, setMediaError, '', fallbackPlaybackUrl, handlePlaybackFailure, 0, { forceHls: isHlsSource, isLive: isLivePlayback });
+  useMediaSource(videoRef, effectivePlaybackUrl, setMediaError, '', fallbackPlaybackUrl, handlePlaybackFailure, retryKey, { forceHls: isHlsSource, isLive: isLivePlayback });
 
   const togglePlayback = () => {
     if (activeItem.remote && !effectivePlaybackUrl) return;
@@ -766,7 +909,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
       setEpisodeOpen(false);
       return true;
     }
-    if (nextEpisodeCountdown !== null) {
+    if (isCountdownActive) {
       setNextEpisodeCountdown(null);
       return true;
     }
@@ -908,8 +1051,8 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
   }), []);
 
   const clampedProgress = Math.max(0, Math.min(100, Number.isFinite(progress) ? progress : 0));
-  const playerBackdrop = useResolvedImage(activeItem.hero || activeItem.poster, posterFallback);
-  const playerPoster = useResolvedImage(activeItem.poster, '');
+  const playerBackdrop = useResolvedImage(activeItem.hero || activeItem.poster, posterFallback, { preferProxy: true });
+  const playerPoster = useResolvedImage(activeItem.poster, '', { preferProxy: true });
 
   return (
     <div className={`player-page ${controlsVisible ? '' : 'controls-hidden'}`} data-tv-focus-scope="active" data-tv-player-root="true" onPointerMove={wakeControls} onPointerDown={wakeControls}>
@@ -945,10 +1088,19 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
           onLoadedMetadata={(event) => {
             const media = event.currentTarget;
             const duration = Number.isFinite(media.duration) ? media.duration : 0;
-            const savedSeconds = Number(activeItem.play_time) || 0;
-            if (!resumeAppliedRef.current && savedSeconds > 0 && Number.isFinite(media.duration) && media.duration > savedSeconds + 2) {
-              media.currentTime = savedSeconds;
+            const switchResume = sourceSwitchResumeRef.current;
+            const sameEpisodeSwitchSeconds = switchResume && switchResume.episode === episode
+              ? Number(switchResume.seconds) || 0
+              : 0;
+            const savedResume = resolveSavedResume(activeItem, item, initialEpisodeRef.current);
+            const savedEpisodeSeconds = savedResume.episode === episode ? savedResume.seconds : 0;
+            const resumeSeconds = sameEpisodeSwitchSeconds > 0 ? sameEpisodeSwitchSeconds : savedEpisodeSeconds;
+            if (!resumeAppliedRef.current && resumeSeconds > 0 && Number.isFinite(media.duration) && media.duration > resumeSeconds + 2) {
+              media.currentTime = resumeSeconds;
               resumeAppliedRef.current = true;
+              sourceSwitchResumeRef.current = null;
+            } else if (switchResume && switchResume.episode === episode && Number.isFinite(media.duration) && media.duration > 0) {
+              sourceSwitchResumeRef.current = null;
             }
             const current = Number(media.currentTime) || 0;
             progressRef.current = { seconds: current, duration };
@@ -966,7 +1118,9 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
           }}
           onEnded={() => {
             void saveProgressRef.current?.(true);
-            if (activeItem.kind !== 'movie' && episode < episodeCount) setNextEpisodeCountdown(5);
+            if (activeItem.kind !== 'movie' && episode < episodeCount) {
+              setNextEpisodeCountdown({ episode, remaining: 5 });
+            }
           }}
           onTimeUpdate={(event) => {
             const media = event.currentTarget;
@@ -988,11 +1142,21 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
       )}
       {seekToast && <div className="player-seek-toast" role="status" aria-live="polite">{seekToast}</div>}
       {mediaError && <div className="player-error" role="alert"><Icon name="Info" size={20} />{mediaError}</div>}
-      {nextEpisodeCountdown !== null && (
+      {isCountdownActive && (
         <div className="next-episode-card">
-          <span>下一集将在 {nextEpisodeCountdown} 秒后播放</span>
+          <span>下一集将在 {nextEpisodeCountdown.remaining} 秒后播放</span>
           <div>
-            <button type="button" className="tv-focusable" onClick={() => { setNextEpisodeCountdown(null); onEpisodeChange?.(episode + 1); }}>立即播放</button>
+            <button
+              type="button"
+              className="tv-focusable"
+              onClick={() => {
+                const nextEpisode = nextEpisodeCountdown.episode + 1;
+                setNextEpisodeCountdown(null);
+                onEpisodeChange?.(nextEpisode);
+              }}
+            >
+              立即播放
+            </button>
             <button type="button" className="tv-focusable" onClick={() => setNextEpisodeCountdown(null)}>取消</button>
           </div>
         </div>
@@ -1059,6 +1223,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
                   type="button"
                   className={`episode-button tv-focusable ${episode === number ? 'is-selected' : ''}`}
                   onClick={() => {
+                    setNextEpisodeCountdown(null);
                     onEpisodeChange?.(number);
                     setEpisodeOpen(false);
                   }}

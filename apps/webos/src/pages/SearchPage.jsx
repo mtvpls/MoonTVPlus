@@ -4,43 +4,58 @@ import { LoaderCircle, Search } from 'lucide-react';
 import { ensurePageFocus, getServerUrl, groupSearchResults, searchRemoteVideos } from '../lib';
 import { Icon, Poster, buildItemFocusSelector, readSearchHistory, rememberSearch } from '../components/Common';
 
-export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheChange }) {
+export function SearchPage({ onOpen, onNavigate, restoreItemId, sessionKey = '', cache, onCacheChange }) {
   const remote = Boolean(getServerUrl());
-  const [query, setQuery] = useState(cache?.query || '');
-  const [submitted, setSubmitted] = useState(remote ? (cache?.submitted || '') : '');
-  const [remoteResults, setRemoteResults] = useState(remote && cache?.submitted ? (cache.results || []) : []);
+  const validCache = remote && cache && (!sessionKey || cache.sessionKey === sessionKey) ? cache : null;
+  const [query, setQuery] = useState(validCache?.query || '');
+  const [submitted, setSubmitted] = useState(validCache?.submitted || '');
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const [remoteResults, setRemoteResults] = useState(validCache?.submitted ? (validCache.results || []) : []);
   const [remoteState, setRemoteState] = useState({
-    status: remote && cache?.submitted && cache?.results?.length ? 'success' : 'idle',
+    status: validCache?.submitted && validCache?.results?.length ? 'success' : 'idle',
     message: '',
   });
   const [suggestions, setSuggestions] = useState(readSearchHistory);
   const results = remote ? remoteResults : [];
   const restoreSelector = buildItemFocusSelector(restoreItemId);
-  const skipCachedFetchRef = useRef(Boolean(remote && cache?.submitted && cache?.results?.length));
+  const skipCachedFetchRef = useRef(Boolean(validCache?.submitted && validCache?.results?.length));
+  const cachedSubmittedRef = useRef(validCache?.submitted || '');
+  const prevSessionKeyRef = useRef(sessionKey);
+
+  useEffect(() => {
+    if (prevSessionKeyRef.current === sessionKey) return;
+    prevSessionKeyRef.current = sessionKey;
+    skipCachedFetchRef.current = false;
+    cachedSubmittedRef.current = '';
+    setQuery('');
+    setSubmitted('');
+    setRemoteResults([]);
+    setRemoteState({ status: 'idle', message: '' });
+  }, [sessionKey]);
 
   useEffect(() => {
     if (!submitted || !remote) return undefined;
-    if (skipCachedFetchRef.current && submitted === cache?.submitted) {
-      skipCachedFetchRef.current = false;
+    if (searchAttempt === 0 && skipCachedFetchRef.current && submitted === cachedSubmittedRef.current) {
       return undefined;
     }
+    skipCachedFetchRef.current = false;
     let cancelled = false;
     setRemoteResults([]);
     setRemoteState({ status: 'loading', message: '' });
-    searchRemoteVideos(submitted)
+    searchRemoteVideos(submitted, { force: searchAttempt > 0 })
       .then((items) => {
         if (cancelled) return;
         const grouped = groupSearchResults(items, submitted);
         setRemoteResults(grouped);
         setRemoteState({ status: 'success', message: '' });
-        onCacheChange?.({ query: submitted, submitted, results: grouped });
+        onCacheChange?.({ sessionKey, query: submitted, submitted, results: grouped });
       })
       .catch((error) => {
         if (cancelled) return;
         setRemoteState({ status: 'error', message: error instanceof Error ? error.message : '搜索失败' });
       });
     return () => { cancelled = true; };
-  }, [submitted, remote]);
+  }, [submitted, remote, searchAttempt]);
 
   useEffect(() => {
     if (remoteState.status !== 'success' && remoteState.status !== 'error') return undefined;
@@ -51,11 +66,13 @@ export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheCh
   }, [remoteState.status, results.length, restoreSelector]);
 
   const resetSearch = () => {
+    skipCachedFetchRef.current = false;
+    cachedSubmittedRef.current = '';
     setQuery('');
     setSubmitted('');
     setRemoteResults([]);
     setRemoteState({ status: 'idle', message: '' });
-    onCacheChange?.({ query: '', submitted: '', results: [] });
+    onCacheChange?.({ sessionKey, query: '', submitted: '', results: [] });
   };
 
   return (
@@ -71,9 +88,15 @@ export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheCh
         onSubmit={(event) => {
           event.preventDefault();
           const keyword = query.trim();
+          if (!keyword) {
+            resetSearch();
+            return;
+          }
           rememberSearch(keyword);
           setSuggestions(readSearchHistory());
+          skipCachedFetchRef.current = false;
           setSubmitted(keyword);
+          setSearchAttempt((n) => n + 1);
         }}
       >
         <Search size={26} aria-hidden="true" />
@@ -95,8 +118,10 @@ export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheCh
               type="button"
               className="suggestion tv-focusable"
               onClick={() => {
+                skipCachedFetchRef.current = false;
                 setQuery(item);
                 setSubmitted(item);
+                setSearchAttempt((n) => n + 1);
               }}
             >
               {item}
@@ -123,7 +148,16 @@ export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheCh
             <div className="empty-state">
               <Icon name="Info" size={40} />
               <p>{remoteState.message || '搜索失败'}</p>
-              <button type="button" className="text-action tv-focusable" onClick={() => setSubmitted(submitted)}>重试</button>
+              <button
+                type="button"
+                className="text-action tv-focusable"
+                onClick={() => {
+                  skipCachedFetchRef.current = false;
+                  setSearchAttempt((n) => n + 1);
+                }}
+              >
+                重试
+              </button>
             </div>
           ) : results.length ? (
             <div className="browse-grid">

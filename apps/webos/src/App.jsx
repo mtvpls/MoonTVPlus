@@ -4,6 +4,7 @@ import {
   ensurePageFocus,
   focusPageEntry,
   focusWithoutScroll,
+  getAuthSessionId,
   getServerUrl,
   getToken,
   loadHomeRecommendations,
@@ -23,6 +24,7 @@ import { SearchPage } from './pages/SearchPage';
 
 export function App() {
   const [page, setPage] = useState('home');
+  const [homePreview, setHomePreview] = useState(null);
   const [selected, setSelected] = useState(null);
   const [recommendations, setRecommendations] = useState({ movies: [], series: [], anime: [], variety: [], shortDrama: [], upcoming: [] });
   const [homeState, setHomeState] = useState({ loading: Boolean(getServerUrl()), error: '' });
@@ -31,10 +33,12 @@ export function App() {
   const [authVersion, setAuthVersion] = useState(0);
   const [player, setPlayer] = useState(null);
   const [history, setHistory] = useState(['home']);
-  const [searchCache, setSearchCache] = useState({ query: '', submitted: '', results: [] });
+  const sessionKey = `${server}|${authVersion}|${getAuthSessionId()}`;
+  const [searchCache, setSearchCache] = useState(() => ({ sessionKey, query: '', submitted: '', results: [] }));
   const pageBackHandlerRef = useRef(null);
   const lastFocusedItemIdRef = useRef({});
   const homeLoadedRef = useRef({ server: '', hasItems: false });
+  const libraryRequestIdRef = useRef(0);
   const remote = Boolean(server);
 
   const registerBackHandler = useCallback((handler) => {
@@ -44,12 +48,39 @@ export function App() {
     };
   }, []);
 
+  const handleAuthChanged = useCallback(() => {
+    setServer(getServerUrl());
+    setAuthVersion((value) => value + 1);
+    setSearchCache({ sessionKey: '', query: '', submitted: '', results: [] });
+  }, []);
+
+  const handleSearchCacheChange = useCallback((nextCache) => {
+    if (!nextCache) return;
+    const liveSessionKey = `${getServerUrl()}|${authVersion}|${getAuthSessionId()}`;
+    if (nextCache.sessionKey && nextCache.sessionKey !== liveSessionKey) return;
+    setSearchCache({
+      sessionKey: liveSessionKey,
+      query: nextCache.query || '',
+      submitted: nextCache.submitted || '',
+      results: Array.isArray(nextCache.results) ? nextCache.results : [],
+    });
+  }, [authVersion]);
+
+  useEffect(() => {
+    setSearchCache((current) => (
+      current.sessionKey === sessionKey
+        ? current
+        : { sessionKey, query: '', submitted: '', results: [] }
+    ));
+  }, [sessionKey]);
+
   useEffect(() => {
     if (!remote) {
       homeLoadedRef.current = { server: '', hasItems: false };
       setRecommendations({ movies: [], series: [], anime: [], variety: [], shortDrama: [], upcoming: [] });
+      setHomePreview(null);
       setSelected(null);
-      setSearchCache({ query: '', submitted: '', results: [] });
+      setSearchCache({ sessionKey, query: '', submitted: '', results: [] });
       setHomeState({ loading: false, error: '' });
       return undefined;
     }
@@ -73,23 +104,40 @@ export function App() {
         setHomeState({ loading: false, error: error instanceof Error ? error.message : '获取首页推荐失败' });
       });
     return () => { cancelled = true; };
-  }, [remote, server, authVersion]);
+  }, [remote, server, authVersion, sessionKey]);
 
-  const refreshLibrary = async () => {
-    if (!getServerUrl() || !getToken()) {
+  const refreshLibrary = useCallback(async () => {
+    const requestId = ++libraryRequestIdRef.current;
+    const currentServer = getServerUrl();
+    const currentToken = getToken();
+    if (!currentServer || !currentToken) {
       setLibrary({ records: {}, favorites: {}, recordItems: [], favoriteItems: [] });
       return;
     }
+    const sessionSnapshot = `${currentServer}|${currentToken}|${getAuthSessionId()}`;
     try {
-      setLibrary(await loadUserLibrary());
+      const nextLibrary = await loadUserLibrary();
+      if (
+        requestId !== libraryRequestIdRef.current
+        || `${getServerUrl()}|${getToken()}|${getAuthSessionId()}` !== sessionSnapshot
+      ) {
+        return;
+      }
+      setLibrary(nextLibrary);
     } catch {
+      if (
+        requestId !== libraryRequestIdRef.current
+        || `${getServerUrl()}|${getToken()}|${getAuthSessionId()}` !== sessionSnapshot
+      ) {
+        return;
+      }
       setLibrary({ records: {}, favorites: {}, recordItems: [], favoriteItems: [] });
     }
-  };
+  }, []);
 
   useEffect(() => {
     refreshLibrary();
-  }, [remote, authVersion]);
+  }, [remote, server, authVersion, refreshLibrary]);
 
   useEffect(() => {
     const items = [
@@ -100,8 +148,19 @@ export function App() {
       ...recommendations.shortDrama,
       ...recommendations.upcoming,
     ];
-    setSelected((current) => current && items.some((item) => item.id === current.id) ? current : items[0] || null);
+    setHomePreview((current) => current && items.some((item) => item.id === current.id) ? current : items[0] || null);
   }, [recommendations]);
+
+  useEffect(() => {
+    if (page !== 'detail' || selected) return;
+    const previous = history.length > 1 ? history[history.length - 2] : 'home';
+    const fallbackPage = previous && previous !== 'detail' && previous !== 'player' ? previous : 'home';
+    setHistory((items) => {
+      const trimmed = items[items.length - 1] === 'detail' ? items.slice(0, -1) : items;
+      return trimmed.length ? trimmed : ['home'];
+    });
+    setPage(fallbackPage);
+  }, [page, selected, history]);
 
   const rememberPageItem = (targetPage, item) => {
     if (item?.id && ['home', 'movies', 'series', 'anime', 'variety', 'search', 'my'].includes(targetPage)) {
@@ -141,7 +200,7 @@ export function App() {
     scrollWindowToTop({ smooth: false });
   };
 
-  const openPlayer = (item = selected, episode = 1) => {
+  const openPlayer = (item = selected || homePreview, episode = 1) => {
     if (!item) return;
     rememberPageItem(page, item);
     setSelected(item);
@@ -153,9 +212,24 @@ export function App() {
   const changePlayerEpisode = (nextEpisode) => setPlayer((current) => current ? { ...current, episode: nextEpisode } : current);
 
   const exitPlayer = () => {
+    const currentItem = player?.item || selected;
     setPlayer(null);
+    if (!currentItem) {
+      setPage('home');
+      setHistory(['home']);
+      return;
+    }
+    if (!selected) setSelected(currentItem);
     setPage('detail');
-    setHistory((items) => items[items.length - 1] === 'player' ? items.slice(0, -1) : items);
+    setHistory((items) => {
+      if (items[items.length - 1] === 'player') {
+        const beforePlayer = items[items.length - 2];
+        return beforePlayer === 'detail'
+          ? items.slice(0, -1)
+          : [...items.slice(0, -1), 'detail'];
+      }
+      return items[items.length - 1] === 'detail' ? items : [...items.slice(-5), 'detail'];
+    });
   };
 
   const goBack = () => {
@@ -187,25 +261,29 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [page]);
 
+  const activeSearchCache = searchCache.sessionKey === sessionKey
+    ? searchCache
+    : { sessionKey, query: '', submitted: '', results: [] };
+
   const body = useMemo(() => {
-    if (page === 'search') return <SearchPage onOpen={openDetail} onNavigate={navigate} restoreItemId={lastFocusedItemIdRef.current.search} cache={searchCache} onCacheChange={setSearchCache} />;
+    if (page === 'search') return <SearchPage onOpen={openDetail} onNavigate={navigate} restoreItemId={lastFocusedItemIdRef.current.search} sessionKey={sessionKey} cache={activeSearchCache} onCacheChange={handleSearchCacheChange} />;
     if (page === 'movies') return <BrowsePage page="movies" kind="movie" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.movies} />;
     if (page === 'series') return <BrowsePage page="series" kind="series" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.series} />;
     if (page === 'anime') return <BrowsePage page="anime" kind="anime" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.anime} />;
     if (page === 'variety') return <BrowsePage page="variety" kind="variety" onOpen={openDetail} restoreItemId={lastFocusedItemIdRef.current.variety} />;
     if (page === 'live') return <LivePage onBack={() => navigate('home')} library={library} onLibraryChanged={refreshLibrary} registerBackHandler={registerBackHandler} />;
-    if (page === 'my') return <MyPage onNavigate={navigate} onOpen={openDetail} onPlay={(item, episode) => item && openPlayer(item, Number(episode || item.episodeNumber || item.index || 1))} onAuthChanged={() => { setServer(getServerUrl()); setAuthVersion((value) => value + 1); }} library={library} restoreItemId={lastFocusedItemIdRef.current.my} />;
-    if (page === 'detail') return <DetailPage item={selected} library={library} onBack={goBack} onPlay={openPlayer} onLibraryChanged={refreshLibrary} />;
+    if (page === 'my') return <MyPage onNavigate={navigate} onOpen={openDetail} onPlay={(item, episode) => item && openPlayer(item, Number(episode || item.episodeNumber || item.index || 1))} onAuthChanged={handleAuthChanged} library={library} restoreItemId={lastFocusedItemIdRef.current.my} />;
+    if (page === 'detail' && selected) return <DetailPage item={selected} library={library} onBack={goBack} onPlay={openPlayer} onLibraryChanged={refreshLibrary} />;
     if (page === 'player' && player) return <PlayerPage item={player.item} episode={player.episode} onBack={exitPlayer} onProgressSaved={refreshLibrary} onEpisodeChange={changePlayerEpisode} registerBackHandler={registerBackHandler} />;
     return (
       <HomePage
         recommendations={recommendations}
         library={library}
-        selected={selected}
-        onPreview={setSelected}
+        selected={homePreview}
+        onPreview={setHomePreview}
         onOpen={openDetail}
         onPlay={(item, episode) => {
-          const target = item || selected;
+          const target = item || homePreview;
           if (target) openPlayer(target, Number(episode || target.episodeNumber || target.index || 1));
         }}
         onNavigate={navigate}
@@ -214,7 +292,7 @@ export function App() {
         restoreItemId={lastFocusedItemIdRef.current.home}
       />
     );
-  }, [page, player, selected, recommendations, homeState, library, history, searchCache, registerBackHandler]);
+  }, [page, player, selected, homePreview, recommendations, homeState, library, history, sessionKey, activeSearchCache, handleAuthChanged, handleSearchCacheChange, refreshLibrary, registerBackHandler]);
 
   return (
     <main className={`webos-app ${page === 'player' ? 'is-player' : ''}`}>

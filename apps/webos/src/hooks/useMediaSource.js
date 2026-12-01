@@ -3,6 +3,7 @@ import Hls, { XhrLoader } from 'hls.js';
 
 import {
   DIRECT_VIDEO_EXTENSION_RE,
+  getAuthSessionId,
   getServerUrl,
   getToken,
   isConfiguredServerUrl,
@@ -77,6 +78,8 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
       const targetUrl = normalizeHlsRequestUrl(rawTargetUrl);
       if (!targetUrl || disposed) return;
       const currentAttachId = ++attachId;
+      const startedServer = getServerUrl();
+      const startedSessionId = getAuthSessionId();
       resetMedia();
       setError('');
 
@@ -134,6 +137,17 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
           : 'native';
 
       if (resolvedMode === 'native' || resolvedMode === 'native-hls') {
+        // Native <video> cannot attach Bearer Authorization headers; never hand
+        // an authenticated proxy URL to the native pipeline.
+        if (isAuthRequiredProxyUrl(targetUrl)) {
+          if (!usingFallback && !fallbackAttempted && fallbackUrl && !isAuthRequiredProxyUrl(fallbackUrl)) {
+            fallbackAttempted = true;
+            attach(fallbackUrl, { usingFallback: true, mode: 'auto' });
+            return;
+          }
+          reportFatal('当前设备不支持鉴权代理流播放，请切换其他线路');
+          return;
+        }
         let nativeErrorHandled = false;
         const onNativeError = () => {
           if (disposed || currentAttachId !== attachId || nativeErrorHandled) return;
@@ -225,9 +239,14 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
 
           if (status === 401 && isConfiguredServerUrl(failingUrl) && !authRefreshAttempted) {
             authRefreshAttempted = true;
-            refreshAuthToken()
+            refreshAuthToken({ server: startedServer, sessionId: startedSessionId })
               .then((refreshed) => {
-                if (disposed || currentAttachId !== attachId) return;
+                if (
+                  disposed
+                  || currentAttachId !== attachId
+                  || getServerUrl() !== startedServer
+                  || getAuthSessionId() !== startedSessionId
+                ) return;
                 if (refreshed && hls) {
                   if (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
                     hls.loadSource(targetUrl);
@@ -241,7 +260,12 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
                 }
               })
               .catch(() => {
-                if (disposed || currentAttachId !== attachId) return;
+                if (
+                  disposed
+                  || currentAttachId !== attachId
+                  || getServerUrl() !== startedServer
+                  || getAuthSessionId() !== startedSessionId
+                ) return;
                 if (!tryNextFallback()) {
                   reportFatal('登录状态已失效（401），请前往“我的”重新登录');
                 }
@@ -276,6 +300,9 @@ export function useMediaSource(videoRef, url, setError, userAgent = '', fallback
             || data.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR;
           if (isCodecOrMediaFailure && tryNextFallback({ allowNativeOnCurrent: true })) return;
 
+          if (!usingFallback && !isAuthRequiredProxyUrl(targetUrl) && canUseNativeHls && !nativeFallbackAttempted) {
+            if (tryNextFallback({ allowNativeOnCurrent: true })) return;
+          }
           if (tryNextFallback()) return;
           if (tryNextFallback({ allowNativeOnCurrent: true })) return;
 

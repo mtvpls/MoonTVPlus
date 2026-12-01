@@ -14,32 +14,41 @@ function webosClassicHtmlPlugin() {
   };
 }
 
-export default defineConfig({
-  base: './',
-  plugins: [react(), webosClassicHtmlPlugin()],
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-    target: 'chrome79',
-    modulePreload: false,
-    rollupOptions: {
-      output: {
-        format: 'iife',
-        inlineDynamicImports: true,
+export default defineConfig(({ command }) => {
+  const devProxyTarget = command === 'serve'
+    ? (process.env.WEBOS_DEV_SERVER_URL || 'http://127.0.0.1:3000')
+    : '';
+
+  return {
+    base: './',
+    define: {
+      __WEBOS_DEV_PROXY_TARGET__: JSON.stringify(devProxyTarget),
+    },
+    plugins: [react(), webosClassicHtmlPlugin()],
+    build: {
+      outDir: 'dist',
+      emptyOutDir: true,
+      target: 'chrome79',
+      modulePreload: false,
+      rollupOptions: {
+        output: {
+          format: 'iife',
+          inlineDynamicImports: true,
+        },
       },
     },
-  },
-  server: {
-    host: '0.0.0.0',
-    port: 4173,
-    strictPort: true,
-    allowedHosts: ['terminal.local'],
-    proxy: {
-      '/__moontvplus_proxy': {
-        target: process.env.WEBOS_DEV_SERVER_URL || 'http://127.0.0.1:3000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/__moontvplus_proxy/, ''),
+    server: {
+      host: '0.0.0.0',
+      port: 4173,
+      strictPort: true,
+      allowedHosts: ['terminal.local'],
+      proxy: {
+        '/__moontvplus_proxy': {
+          target: process.env.WEBOS_DEV_SERVER_URL || 'http://127.0.0.1:3000',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/__moontvplus_proxy/, ''),
+        },
       },
     },
-  },
+  };
 });
