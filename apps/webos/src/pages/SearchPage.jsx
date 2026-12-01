@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Search } from 'lucide-react';
 
-import { ensurePageFocus, getServerUrl, searchRemoteVideos } from '../lib';
+import { ensurePageFocus, getServerUrl, groupSearchResults, searchRemoteVideos } from '../lib';
 import { Icon, Poster, buildItemFocusSelector, readSearchHistory, rememberSearch } from '../components/Common';
 
 export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheChange }) {
@@ -30,9 +30,10 @@ export function SearchPage({ onOpen, onNavigate, restoreItemId, cache, onCacheCh
     searchRemoteVideos(submitted)
       .then((items) => {
         if (cancelled) return;
-        setRemoteResults(items);
+        const grouped = groupSearchResults(items, submitted);
+        setRemoteResults(grouped);
         setRemoteState({ status: 'success', message: '' });
-        onCacheChange?.({ query: submitted, submitted, results: items });
+        onCacheChange?.({ query: submitted, submitted, results: grouped });
       })
       .catch((error) => {
         if (cancelled) return;

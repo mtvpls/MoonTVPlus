@@ -1,7 +1,31 @@
 const SERVER_KEY = 'moontvplus.webos.server';
 const TOKEN_KEY = 'moontvplus.webos.token';
+const SEARCH_CACHE_TTL_MS = 60000;
+const SEARCH_CACHE_MAX = 24;
+const TVBOX_BRIDGE_CACHE_TTL_MS = 15000;
+const TVBOX_BRIDGE_CACHE_MAX = 200;
+const TVBOX_BRIDGE_PROBE_BATCH_SIZE = 50;
+
 let refreshRequest = null;
 const authTokenListeners = new Set();
+const searchResultCache = new Map();
+const searchInFlight = new Map();
+let searchCacheGeneration = 0;
+const tvboxBridgePlaybackCache = new Map();
+const tvboxBridgeInFlight = new Map();
+let tvboxBridgeCacheGeneration = 0;
+
+export function clearSearchResultCache() {
+  searchCacheGeneration += 1;
+  searchResultCache.clear();
+  searchInFlight.clear();
+}
+
+function clearTVBoxBridgePlaybackCache() {
+  tvboxBridgeCacheGeneration += 1;
+  tvboxBridgePlaybackCache.clear();
+  tvboxBridgeInFlight.clear();
+}
 
 function notifyAuthTokenListeners(token) {
   authTokenListeners.forEach((listener) => {
@@ -31,6 +55,10 @@ export function setServerUrl(value) {
   const serverChanged = previous !== normalized;
   if (normalized) localStorage.setItem(SERVER_KEY, normalized);
   else localStorage.removeItem(SERVER_KEY);
+  if (serverChanged) {
+    clearSearchResultCache();
+    clearTVBoxBridgePlaybackCache();
+  }
   if (previous && serverChanged) {
     const hadToken = Boolean(getToken());
     setToken('');
@@ -51,6 +79,8 @@ export function setToken(value) {
   if (normalized) localStorage.setItem(TOKEN_KEY, normalized);
   else localStorage.removeItem(TOKEN_KEY);
   if (previous !== normalized) {
+    clearSearchResultCache();
+    clearTVBoxBridgePlaybackCache();
     notifyAuthTokenListeners(normalized);
   }
 }
@@ -114,7 +144,7 @@ export function normalizeServerMediaUrl(value, server = getServerUrl()) {
       : server;
     const target = new URL(trimmed, base);
     const configured = new URL(server);
-    const isProxyPath = /^\/api\/(?:proxy(?:-m3u8|\/)|emby\/|openlist\/|xiaoya\/|netdisk\/|source-script\/|image-proxy)/i.test(target.pathname);
+    const isProxyPath = /^\/api\/(?:proxy(?:-m3u8|\/)|emby\/|openlist\/|xiaoya\/|netdisk\/|source-script\/|tvbox-bridge\/|image-proxy)/i.test(target.pathname);
     const matchesConfiguredHost = target.hostname === configured.hostname && target.port === configured.port;
     const matchesProxyPort = /^\/api\/proxy(?:\/|-m3u8|$)/i.test(target.pathname)
       && Boolean(configured.port)
@@ -144,6 +174,30 @@ export function normalizeServerMediaUrl(value, server = getServerUrl()) {
  * video element instead of apiFetch. In the Vite preview this keeps the
  * request on the same origin and lets the dev proxy forward it to MoonTVPlus.
  */
+export const DIRECT_VIDEO_EXTENSION_RE = /\.(?:mp4|m4v|mkv|webm|mov|avi|flv|ogv|ogg)(?:\?|$)/i;
+
+export function normalizeHlsRequestUrl(value) {
+  return normalizeServerMediaUrl(value);
+}
+
+export function isHlsPlaybackUrl(value) {
+  if (!value) return false;
+  try {
+    const base = typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)
+      ? window.location.href
+      : (getServerUrl() || 'https://localhost/');
+    const parsed = new URL(value, base);
+    const path = parsed.pathname.toLowerCase().replace(/^\/__moontvplus_proxy(?=\/)/, '');
+    if (/\.m3u8?$|^\/api\/(?:proxy-m3u8|proxy\/m3u8|proxy\/vod\/m3u8)$|\/m3u8$/.test(path)) {
+      return true;
+    }
+    if (DIRECT_VIDEO_EXTENSION_RE.test(path)) return false;
+    return /\.m3u8?(?:\?|$|&)/i.test(parsed.search);
+  } catch {
+    return /\.m3u8?(?:\?|$)|\/api\/(?:proxy-m3u8|proxy\/m3u8|proxy\/vod\/m3u8)(?:\?|$)|\/m3u8(?:\?|$)/i.test(value);
+  }
+}
+
 export function buildServerUrl(path, server = getServerUrl()) {
   if (!server) return path;
   return requestUrl(server, path);
@@ -385,40 +439,235 @@ export function toImageUrl(value, server = getServerUrl()) {
   return normalizeServerMediaUrl(absolute, server);
 }
 
+export function isTVBoxBridgeSource(value) {
+  const raw = typeof value === 'object' && value !== null ? value.source : value;
+  return /^tvbox:/i.test(String(raw || '').trim());
+}
+
+export function isLazyDetailSource(value = '') {
+  const raw = typeof value === 'object' && value !== null ? value.source : value;
+  const normalized = String(raw || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return normalized === 'emby'
+    || normalized.startsWith('emby_')
+    || normalized === 'openlist'
+    || normalized.startsWith('openlist_')
+    || normalized === 'xiaoya'
+    || normalized.startsWith('tvbox:')
+    || normalized.startsWith('script:')
+    || normalized.startsWith('source-script')
+    || normalized.startsWith('netdisk-')
+    || normalized === 'quark-temp';
+}
+
+export function parseTVBoxBridgePlayUrl(url) {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, getServerUrl() || 'http://localhost');
+    const cleanPath = parsed.pathname.replace(/^\/__moontvplus_proxy(?=\/)/, '');
+    if (!/^\/api\/tvbox-bridge\/play$/i.test(cleanPath)) return null;
+    const siteKey = parsed.searchParams.get('key');
+    const id = parsed.searchParams.get('id');
+    if (!siteKey || !id) return null;
+    return { siteKey, flag: parsed.searchParams.get('flag') || '', id };
+  } catch {
+    return null;
+  }
+}
+
+function isTVBoxBridgeSpecialUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim(), getServerUrl() || 'http://localhost');
+    return parsed.searchParams.get('special') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function tvboxBridgeCacheKey(parsed, special = false) {
+  if (!parsed?.siteKey || !parsed?.id) return '';
+  return JSON.stringify([parsed.siteKey, parsed.flag || '', parsed.id, Boolean(special)]);
+}
+
+function pruneTVBoxBridgePlaybackCache() {
+  const now = Date.now();
+  for (const [key, entry] of tvboxBridgePlaybackCache.entries()) {
+    if (!entry || entry.expiresAt <= now || tvboxBridgePlaybackCache.size > TVBOX_BRIDGE_CACHE_MAX) {
+      tvboxBridgePlaybackCache.delete(key);
+    }
+  }
+}
+
+function getCachedTVBoxBridgePlayback(key) {
+  if (!key) return null;
+  const entry = tvboxBridgePlaybackCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    tvboxBridgePlaybackCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedTVBoxBridgePlayback(key, value, generation = tvboxBridgeCacheGeneration) {
+  if (!key || !value || generation !== tvboxBridgeCacheGeneration) return;
+  tvboxBridgePlaybackCache.delete(key);
+  tvboxBridgePlaybackCache.set(key, {
+    value,
+    expiresAt: Date.now() + TVBOX_BRIDGE_CACHE_TTL_MS,
+  });
+  pruneTVBoxBridgePlaybackCache();
+}
+
+export function getSourceLines(item) {
+  if (!Array.isArray(item?.lines)) return [];
+  const normalized = [];
+  for (const line of item.lines) {
+    if (!line || typeof line !== 'object') continue;
+    const name = String(line.name || '').trim();
+    if (!name || !Array.isArray(line.episodes)) continue;
+    const rawTitles = Array.isArray(line.episodes_titles) ? line.episodes_titles : [];
+    const episodes = [];
+    const episodes_titles = [];
+    for (let i = 0; i < line.episodes.length; i += 1) {
+      const absUrl = toAbsoluteMediaUrl(line.episodes[i]);
+      if (!absUrl) continue;
+      episodes.push(absUrl);
+      episodes_titles.push(rawTitles[i] != null ? String(rawTitles[i]) : '');
+    }
+    if (episodes.length === 0) continue;
+    normalized.push({ name, episodes, episodes_titles });
+  }
+  return normalized;
+}
+
+export function applySourceLine(item, lineName) {
+  if (!item) return item;
+  const lines = getSourceLines(item);
+  const target = String(lineName || '').trim();
+  if (!lines.length || !target) return item;
+  const matched = lines.find((line) => line.name === target || line.name === lineName);
+  if (!matched) return item;
+  return {
+    ...item,
+    lines,
+    activeLine: matched.name,
+    episodes: matched.episodes,
+    episodes_titles: matched.episodes_titles,
+  };
+}
+
+export function sourceIdentity(item = {}) {
+  const source = String(item?.source || '').trim();
+  if (!source) return '';
+  return `${source}:${String(item?.remoteId ?? item?.id ?? '').trim()}`;
+}
+
+function parseEpisodeCountFromRemarks(remarks = '') {
+  const text = String(remarks || '').trim();
+  if (!text) return 0;
+  let max = 0;
+  const pattern = /(\d{1,4})\s*(?:集|话|期)/g;
+  let matched;
+  while ((matched = pattern.exec(text)) !== null) {
+    const count = Number(matched[1]);
+    if (count > max && count < 10000) max = count;
+  }
+  return max;
+}
+
+function extractYear4(item = {}) {
+  const raw = String(item?.year || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}$/.test(raw)) return raw;
+  const match = raw.match(/\b((?:19|20)\d{2})\b/);
+  return match ? match[1] : '';
+}
+
+function effectiveEpisodeCount(item = {}) {
+  const lines = getSourceLines(item);
+  const maxLineEpisodes = lines.reduce((max, line) => Math.max(max, line.episodes.length), 0);
+  return Math.max(
+    Array.isArray(item?.episodes) ? item.episodes.length : 0,
+    Number(item?.vod_total) || 0,
+    maxLineEpisodes,
+    parseEpisodeCountFromRemarks(item?.vod_remarks),
+  );
+}
+
 export function mapSearchResult(item = {}) {
-  const source = item.source || 'unknown';
+  const source = String(item.source || '').trim();
   const sourceId = String(item.id ?? item.vod_id ?? '');
-  const episodes = Array.isArray(item.episodes) ? item.episodes : [];
-  const total = Number(item.vod_total || episodes.length || 0);
-  const kindText = `${item.type_name || item.class || ''}`.toLowerCase();
+  const lines = getSourceLines(item);
+  const rawEpisodes = Array.isArray(item.episodes)
+    ? item.episodes.map((url) => toAbsoluteMediaUrl(url)).filter(Boolean)
+    : [];
+  const rawEpisodeTitles = Array.isArray(item.episodes_titles)
+    ? item.episodes_titles.map((entry) => (entry != null ? String(entry) : ''))
+    : [];
+  const requestedLine = String(item.activeLine || '').trim();
+  const activeLineObj = (requestedLine && lines.find((line) => line.name === requestedLine)) || lines[0] || null;
+  const activeLine = activeLineObj?.name || requestedLine || '';
+  const episodes = rawEpisodes.length > 0 ? rawEpisodes : (activeLineObj ? activeLineObj.episodes : []);
+  const episodes_titles = rawEpisodes.length > 0
+    ? rawEpisodeTitles
+    : (activeLineObj ? activeLineObj.episodes_titles : rawEpisodeTitles);
+  const maxLineEpisodes = lines.reduce((max, line) => Math.max(max, line.episodes.length), 0);
+  const total = Math.max(
+    Number(item.vod_total) || 0,
+    episodes.length,
+    maxLineEpisodes,
+    parseEpisodeCountFromRemarks(item.vod_remarks),
+  );
+  const typeNameText = String(item.type_name || '').trim().toLowerCase();
+  const classText = String(item.class || '').trim().toLowerCase();
+  const kindText = `${typeNameText} ${classText}`.trim();
   const explicitKind = ['movie', 'series', 'anime', 'variety'].includes(item.kind) ? item.kind : '';
+  const hasEpisodeTitleMarkers = episodes_titles.some((text) => /第\d+集|第\d+话|第\d+期|EP?\d+/i.test(text));
+  const looksMovieLabel = /电影|movie|\bfilm\b/.test(kindText)
+    || ([typeNameText, classText].some((label) => label.endsWith('片') && !label.includes('动漫')));
   const kind = explicitKind || (/动漫|动画|番剧|卡通|anime|animation/.test(kindText)
     ? 'anime'
     : /综艺|娱乐|真人秀|variety|show/.test(kindText)
       ? 'variety'
-      : /电影|movie|film/.test(kindText)
+      : looksMovieLabel
         ? 'movie'
-        : /电视剧|剧集|连续剧|series|drama/.test(kindText)
+        : (/电视剧|剧集|连续剧|series|drama|剧|\btv\b/.test(kindText) || hasEpisodeTitleMarkers)
           ? 'series'
           : total <= 1 ? 'movie' : 'series');
-  const kindKnown = Boolean(explicitKind || /动漫|动画|番剧|卡通|anime|animation|综艺|娱乐|真人秀|variety|show|电影|movie|film|电视剧|剧集|连续剧|series|drama/.test(kindText) || total > 1);
+  const kindKnown = Boolean(
+    explicitKind
+    || looksMovieLabel
+    || /动漫|动画|番剧|卡通|anime|animation|综艺|娱乐|真人秀|variety|show|电视剧|剧集|连续剧|series|drama|剧|\btv\b/.test(kindText)
+    || hasEpisodeTitleMarkers
+    || total > 1
+    || episodes.length === 1,
+  );
   const episodeUnit = kind === 'variety' ? '期' : '集';
-  const meta = [item.year, item.type_name || item.class, total > 1 ? `${total}${episodeUnit}` : kind === 'movie' ? '电影' : ''].filter(Boolean).join(' · ');
+  const meta = [item.year, item.type_name || item.class, total > 1 ? `${total}${episodeUnit}` : kind === 'movie' && kindKnown ? '电影' : ''].filter(Boolean).join(' · ');
   const description = item.desc || item.vod_remarks || '来自订阅源的内容';
   const poster = toImageUrl(item.poster || item.vod_pic);
   return {
     ...item,
-    id: `remote:${source}:${sourceId}`,
+    id: `remote:${source || 'unknown'}:${sourceId}`,
     remoteId: sourceId,
     source,
-    episodes: episodes.map((url) => toAbsoluteMediaUrl(url)),
+    episodes,
+    episodes_titles,
+    lines,
+    activeLine,
+    proxyMode: Boolean(item.proxyMode),
+    weight: Number(item.weight) || 0,
     title: String(item.title || item.vod_name || '未命名影片').trim(),
     meta: meta || item.source_name || source,
     description,
     poster,
     hero: toImageUrl(item.hero || poster),
     progress: 0,
-    episode: kind === 'movie' ? '电影' : total ? `第 1 ${episodeUnit}` : '待播放',
+    episode: kind === 'movie' && kindKnown ? '电影' : total ? `第 1 ${episodeUnit}` : '待播放',
     remaining: '',
     kind,
     kindKnown,
@@ -426,64 +675,167 @@ export function mapSearchResult(item = {}) {
   };
 }
 
-function normalizeTitle(value = '') {
-  return String(value)
-    .replace(/[\s\u3000]/g, '')
-    .replace(/[()（）[\]【】{}「」『』<>《》]/g, '')
-    .replace(/[^\w\u4e00-\u9fa5]/g, '')
-    .toLowerCase();
+export function normalizeSearchTitle(value = '') {
+  const raw = String(value || '').trim().toLowerCase();
+  if (!raw) return '';
+  const withoutBrackets = raw
+    .replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]|【[^】]*】/g, '')
+    .trim();
+  const base = withoutBrackets || raw;
+  const cleaned = base
+    .replace(/[第\s._\-:：·,，!！?？]+/g, '')
+    .replace(/[^\w\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, '');
+  return cleaned || raw.replace(/\s+/g, '');
 }
 
-function sourceIdentity(item = {}) {
-  return `${item.source || 'unknown'}:${item.remoteId || item.id || ''}`;
+export function inferCoarseMediaType(item = {}) {
+  if (!item || typeof item !== 'object') return undefined;
+  const typeName = String(item.type_name || '').trim().toLowerCase();
+  const category = String(item.class || '').trim().toLowerCase();
+  const labels = [typeName, category];
+
+  if (labels.some((text) => /电影|movie|\bfilm\b/.test(text) || (text.endsWith('片') && !text.includes('动漫')))) {
+    return 'movie';
+  }
+  if (
+    labels.some((text) => /剧|动漫|动画|番剧|综艺|真人秀|anime|\btv\b|\bseries\b|variety|show/.test(text))
+    || (Array.isArray(item.episodes_titles) && item.episodes_titles.some((text) => /第\d+集|第\d+话|第\d+期|EP?\d+/i.test(String(text || ''))))
+  ) {
+    return 'tv';
+  }
+
+  if (item.kindKnown !== false) {
+    if (item.kind === 'movie') return 'movie';
+    if (item.kind === 'series' || item.kind === 'anime' || item.kind === 'variety') return 'tv';
+  }
+
+  const episodeCount = effectiveEpisodeCount(item);
+  if (episodeCount > 1) return 'tv';
+  if (episodeCount === 1) return 'movie';
+  return undefined;
 }
 
 function mergeRemoteResults(...groups) {
   const seen = new Set();
   return groups.flat().filter((item) => {
-    const key = sourceIdentity(item);
-    if (seen.has(key)) return false;
+    const key = sourceIdentity(item) || String(item?.id || '');
+    if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
-function isSameVideo(item, reference) {
-  if (!item || !reference) return false;
-  const itemTitle = normalizeTitle(item.title);
-  const referenceTitle = normalizeTitle(reference.title);
-  if (!itemTitle || !referenceTitle || itemTitle !== referenceTitle) return false;
-  const itemYear = String(item.year || '').trim();
-  const referenceYear = String(reference.year || '').trim();
-  if (itemYear && referenceYear && /^\d{4}$/.test(itemYear) && /^\d{4}$/.test(referenceYear) && itemYear !== referenceYear) {
-    return false;
+function matchesYearAndType(candidate, reference) {
+  const candYear = extractYear4(candidate);
+  const refYear = extractYear4(reference);
+  if (candYear && refYear && candYear !== refYear) return false;
+  const candType = inferCoarseMediaType(candidate);
+  const refType = inferCoarseMediaType(reference);
+  if (candType && refType && candType !== refType) return false;
+  return true;
+}
+
+export function isSameVideo(candidate, reference) {
+  if (!candidate || !reference) return false;
+  if (!String(candidate.source || '').trim()) return false;
+  const candTitle = normalizeSearchTitle(candidate.title);
+  const refTitle = normalizeSearchTitle(reference.title);
+  if (!candTitle || !refTitle || candTitle !== refTitle) return false;
+  return matchesYearAndType(candidate, reference);
+}
+
+function isTightFuzzySameVideo(candidate, reference) {
+  if (!candidate || !reference) return false;
+  if (!String(candidate.source || '').trim()) return false;
+  const candTitle = normalizeSearchTitle(candidate.title);
+  const refTitle = normalizeSearchTitle(reference.title);
+  if (candTitle.length < 2 || refTitle.length < 2) return false;
+  const minLen = Math.min(candTitle.length, refTitle.length);
+  const maxLen = Math.max(candTitle.length, refTitle.length);
+  if (minLen / maxLen < 0.5) return false;
+  if (!candTitle.includes(refTitle) && !refTitle.includes(candTitle)) return false;
+  return matchesYearAndType(candidate, reference);
+}
+
+function getCachedSearchResults(keyword) {
+  const entry = searchResultCache.get(keyword);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    searchResultCache.delete(keyword);
+    return null;
   }
-  return !reference.kind || !item.kind || reference.kind === item.kind || !item.kindKnown;
+  searchResultCache.delete(keyword);
+  searchResultCache.set(keyword, entry);
+  return [...entry.results];
+}
+
+function setCachedSearchResults(keyword, results, generation) {
+  if (!keyword || generation !== searchCacheGeneration) return;
+  const now = Date.now();
+  for (const [key, entry] of searchResultCache.entries()) {
+    if (entry.expiresAt <= now) searchResultCache.delete(key);
+  }
+  searchResultCache.delete(keyword);
+  searchResultCache.set(keyword, {
+    results: [...results],
+    expiresAt: now + SEARCH_CACHE_TTL_MS,
+  });
+  while (searchResultCache.size > SEARCH_CACHE_MAX) {
+    const oldestKey = searchResultCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    searchResultCache.delete(oldestKey);
+  }
 }
 
 export async function searchRemoteVideos(query) {
-  const keyword = query.trim();
+  const keyword = String(query || '').trim();
   if (!keyword) return [];
-  let primaryError = null;
 
-  // 与 web 端保持一致：优先走聚合搜索接口。它会合并 Emby、私人影库、采集源，
-  // 并按服务端配置的 source weight 排序，详情页可直接沿用这个顺序做默认线路。
-  try {
-    const response = await apiFetch(`/api/search?q=${encodeURIComponent(keyword)}`);
-    const payload = await response.json();
-    const results = Array.isArray(payload.results) ? payload.results : [];
-    if (results.length > 0) {
-      return mergeRemoteResults(results.map((item) => mapSearchResult(item)));
-    }
-  } catch (error) {
-    primaryError = error;
+  const cached = getCachedSearchResults(keyword);
+  if (cached) return cached;
+
+  const existingRequest = searchInFlight.get(keyword);
+  if (existingRequest) {
+    return existingRequest.then((list) => [...list]);
   }
 
-  // 兼容旧版服务端或聚合搜索暂时为空时的逐源搜索。
+  const generation = searchCacheGeneration;
+  const request = (async () => {
+    let primaryError = null;
+
+    // 与 web 端保持一致：优先走聚合搜索接口。它会合并 Emby、私人影库、采集源，
+    // 并按服务端配置的 source weight 排序，详情页可直接沿用这个顺序做默认线路。
+    try {
+      const response = await apiFetch(`/api/search?q=${encodeURIComponent(keyword)}`);
+      const payload = await response.json();
+      const results = Array.isArray(payload.results) ? payload.results : [];
+      if (results.length > 0) {
+        const mapped = mergeRemoteResults(results.map((item) => mapSearchResult(item)));
+        setCachedSearchResults(keyword, mapped, generation);
+        return mapped;
+      }
+    } catch (error) {
+      primaryError = error;
+    }
+
+    // 兼容旧版服务端或聚合搜索暂时为空时的逐源搜索。
+    try {
+      const fallbackResults = await searchSourceVideos(keyword);
+      setCachedSearchResults(keyword, fallbackResults, generation);
+      return fallbackResults;
+    } catch (error) {
+      throw primaryError || error;
+    }
+  })();
+
+  searchInFlight.set(keyword, request);
   try {
-    return await searchSourceVideos(keyword);
-  } catch (error) {
-    throw primaryError || error;
+    const results = await request;
+    return [...results];
+  } finally {
+    if (searchInFlight.get(keyword) === request) {
+      searchInFlight.delete(keyword);
+    }
   }
 }
 
@@ -511,18 +863,22 @@ async function searchSourceVideos(keyword) {
   return mergeRemoteResults(...settled.map((result) => result.status === 'fulfilled' ? result.value : []));
 }
 
-export async function loadVideoDetail(source, id, title = '') {
+export async function loadVideoDetail(source, id, title = '', options = {}) {
   if (!source || !id) throw new Error('缺少视频详情参数');
   const params = new URLSearchParams({ source: String(source), id: String(id), title: title || '' });
-  const response = await apiFetch(`/api/source-detail?${params.toString()}`);
+  if (options?.line) params.set('line', String(options.line));
+  if (options?.fileName) params.set('fileName', String(options.fileName));
+  const fetchOptions = options?.signal ? { signal: options.signal } : undefined;
+  const response = await apiFetch(`/api/source-detail?${params.toString()}`, fetchOptions);
   const payload = await response.json();
   if (payload?.error) throw new Error(payload.error);
-  return mapSearchResult({
+  const mapped = mapSearchResult({
     ...payload,
     source: payload.source || source,
     id: payload.id ?? id,
     title: payload.title || title,
   });
+  return options?.line ? applySourceLine(mapped, options.line) : mapped;
 }
 
 export async function precheckLiveStream(url, source) {
@@ -533,12 +889,26 @@ export async function precheckLiveStream(url, source) {
   return response.json();
 }
 
-export async function resolvePlaybackUrl(value) {
+export async function resolvePlaybackInfo(value) {
   const absolute = toAbsoluteMediaUrl(value);
-  if (!absolute || !getServerUrl()) return absolute;
+  if (!absolute || !getServerUrl()) {
+    return {
+      url: normalizeServerMediaUrl(absolute),
+      mediaType: '',
+      isLive: false,
+      isBridge: false,
+    };
+  }
   const server = new URL(getServerUrl());
   const target = new URL(absolute, server);
-  if (!isConfiguredServerUrl(target.href)) return normalizeServerMediaUrl(absolute);
+  if (!isConfiguredServerUrl(target.href)) {
+    return {
+      url: normalizeServerMediaUrl(absolute),
+      mediaType: '',
+      isLive: false,
+      isBridge: false,
+    };
+  }
   const apiPath = target.pathname.replace(/^\/__moontvplus_proxy(?=\/)/, '');
 
   // A webOS <video> request cannot include the JSON login token. The Emby
@@ -548,7 +918,55 @@ export async function resolvePlaybackUrl(value) {
     const payload = await response.json();
     if (!payload.token) throw new Error('无法获取 Emby 播放凭据');
     const nextPath = apiPath.replace('/api/emby/play/proxy/', `/api/emby/play/${encodeURIComponent(payload.token)}/`);
-    return buildServerUrl(`${nextPath}${target.search}`);
+    return {
+      url: buildServerUrl(`${nextPath}${target.search}`),
+      mediaType: '',
+      isLive: false,
+      isBridge: false,
+    };
+  }
+
+  // TVBox bridge play endpoint: share short-lived 15s cache with batch probe.
+  if (/^\/api\/tvbox-bridge\/play$/i.test(apiPath)) {
+    const bridgeParams = parseTVBoxBridgePlayUrl(absolute);
+    const special = target.searchParams.get('special') === '1';
+    const cacheKey = tvboxBridgeCacheKey(bridgeParams, special);
+    const cached = getCachedTVBoxBridgePlayback(cacheKey);
+    if (cached) return { ...cached };
+
+    const pending = cacheKey ? tvboxBridgeInFlight.get(cacheKey) : null;
+    if (pending) return pending.then((info) => ({ ...info }));
+
+    const generation = tvboxBridgeCacheGeneration;
+    target.searchParams.set('format', 'json');
+    const request = (async () => {
+      const response = await apiFetch(`${apiPath}${target.search}`);
+      const payload = await response.json();
+      if (payload?.needsParse) {
+        throw new Error('该线路需要网页二次解析，请切换其他线路');
+      }
+      if (typeof payload?.url !== 'string' || !payload.url.trim()) {
+        throw new Error(payload?.error || '无法获取播放地址');
+      }
+      const resolved = {
+        url: normalizeServerMediaUrl(toAbsoluteMediaUrl(payload.url)),
+        mediaType: String(payload.mediaType || ''),
+        isLive: Boolean(payload.isLive),
+        isBridge: true,
+      };
+      setCachedTVBoxBridgePlayback(cacheKey, resolved, generation);
+      return resolved;
+    })();
+
+    if (cacheKey) tvboxBridgeInFlight.set(cacheKey, request);
+    try {
+      const info = await request;
+      return { ...info };
+    } finally {
+      if (cacheKey && tvboxBridgeInFlight.get(cacheKey) === request) {
+        tvboxBridgeInFlight.delete(cacheKey);
+      }
+    }
   }
 
   // These endpoints can return a direct media URL as JSON after an
@@ -559,37 +977,281 @@ export async function resolvePlaybackUrl(value) {
     const response = await apiFetch(`${apiPath}${target.search}`);
     const payload = await response.json();
     if (!payload.url) throw new Error(payload.error || '无法获取播放地址');
-    return normalizeServerMediaUrl(toAbsoluteMediaUrl(payload.url));
+    return {
+      url: normalizeServerMediaUrl(toAbsoluteMediaUrl(payload.url)),
+      mediaType: String(payload.mediaType || ''),
+      isLive: false,
+      isBridge: false,
+    };
   }
 
-  return normalizeServerMediaUrl(absolute);
+  return {
+    url: normalizeServerMediaUrl(absolute),
+    mediaType: '',
+    isLive: false,
+    isBridge: false,
+  };
+}
+
+export async function resolvePlaybackUrl(value) {
+  const info = await resolvePlaybackInfo(value);
+  return info.url;
+}
+
+export async function probeTVBoxBridgeLines(episodeUrls = [], signal, timeoutMs = 15000) {
+  const results = new Map();
+  if (!Array.isArray(episodeUrls) || episodeUrls.length === 0 || !getServerUrl()) {
+    return results;
+  }
+
+  const groups = new Map();
+  for (const rawUrl of episodeUrls) {
+    const parsed = parseTVBoxBridgePlayUrl(rawUrl);
+    if (!parsed) continue;
+    const special = isTVBoxBridgeSpecialUrl(rawUrl);
+    const cacheKey = tvboxBridgeCacheKey(parsed, special);
+    const cached = getCachedTVBoxBridgePlayback(cacheKey);
+    if (cached && cached.url) {
+      results.set(rawUrl, {
+        ok: true,
+        url: cached.url,
+        mediaType: cached.mediaType || '',
+      });
+      continue;
+    }
+    let group = groups.get(special);
+    if (!group) {
+      group = new Map();
+      groups.set(special, group);
+    }
+    let entry = group.get(cacheKey);
+    if (!entry) {
+      entry = {
+        cacheKey,
+        item: { key: parsed.siteKey, flag: parsed.flag, id: parsed.id },
+        urls: [],
+      };
+      group.set(cacheKey, entry);
+    }
+    entry.urls.push(rawUrl);
+  }
+
+  const generation = tvboxBridgeCacheGeneration;
+
+  for (const [special, group] of groups.entries()) {
+    const entries = Array.from(group.values());
+    for (let start = 0; start < entries.length; start += TVBOX_BRIDGE_PROBE_BATCH_SIZE) {
+      const batch = entries.slice(start, start + TVBOX_BRIDGE_PROBE_BATCH_SIZE);
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : null;
+      const onAbort = () => controller.abort();
+      if (signal) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      let probes;
+      try {
+        const response = await apiFetch(
+          `/api/tvbox-bridge/probe${special ? '?special=1' : ''}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: batch.map((entry) => entry.item) }),
+            signal: controller.signal,
+          },
+        );
+        const data = await response.json();
+        if (!Array.isArray(data?.results) || data.results.length !== batch.length) {
+          throw new Error(data?.error || '批量解析线路失败');
+        }
+        probes = data.results;
+      } catch (error) {
+        probes = batch.map(() => ({
+          ok: false,
+          error: timedOut
+            ? `线路解析超时（${timeoutMs}ms）`
+            : signal?.aborted
+              ? '线路解析已取消'
+              : (error instanceof Error ? error.message : String(error)),
+          errorType: timedOut ? 'timeout' : 'unreachable',
+        }));
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      }
+
+      batch.forEach((entry, index) => {
+        const rawProbe = probes[index] || { ok: false, error: '解析结果为空' };
+        let normalizedProbe = rawProbe;
+        if (rawProbe.ok && typeof rawProbe.url === 'string' && rawProbe.url.trim()) {
+          const normalizedUrl = normalizeServerMediaUrl(toAbsoluteMediaUrl(rawProbe.url));
+          const mediaType = String(rawProbe.mediaType || '');
+          normalizedProbe = {
+            ...rawProbe,
+            ok: true,
+            url: normalizedUrl,
+            mediaType,
+          };
+          setCachedTVBoxBridgePlayback(
+            entry.cacheKey,
+            {
+              url: normalizedUrl,
+              mediaType,
+              isLive: false,
+              isBridge: true,
+            },
+            generation,
+          );
+        }
+        entry.urls.forEach((rawUrl) => {
+          results.set(rawUrl, normalizedProbe);
+        });
+      });
+    }
+  }
+
+  return results;
+}
+
+function isPlaceholderDescription(text = '') {
+  const value = String(text || '').trim();
+  return !value
+    || value === '来自订阅源的内容'
+    || value === '来自 MoonTVPlus 的个人内容'
+    || value === '来自 MoonTVPlus 首页推荐';
+}
+
+function sourceRichness(item = {}) {
+  return (Array.isArray(item.episodes) ? item.episodes.length : 0) * 100
+    + getSourceLines(item).length * 20
+    + (Number(item.weight) || 0);
+}
+
+function mergePinnedSourceItem(existing, candidate) {
+  const existingLines = getSourceLines(existing);
+  const candLines = getSourceLines(candidate);
+  const existingEpisodes = Array.isArray(existing.episodes) ? existing.episodes : [];
+  const candEpisodes = Array.isArray(candidate.episodes) ? candidate.episodes : [];
+  const useCandidateEpisodes = candEpisodes.length > existingEpisodes.length;
+  const useCandidateLines = candLines.length > existingLines.length;
+  const mergedLines = useCandidateLines ? candLines : existingLines;
+  const mergedEpisodes = useCandidateEpisodes ? candEpisodes : existingEpisodes;
+  const mergedTitles = useCandidateEpisodes
+    ? (Array.isArray(candidate.episodes_titles) ? candidate.episodes_titles : [])
+    : (existing.episodes_titles?.length ? existing.episodes_titles : (candidate.episodes_titles || []));
+  const mergedPoster = existing.poster || candidate.poster || '';
+  const mergedHero = existing.hero || candidate.hero || mergedPoster;
+  const mergedDescription = !isPlaceholderDescription(existing.description)
+    ? existing.description
+    : !isPlaceholderDescription(candidate.description)
+      ? candidate.description
+      : (existing.description || candidate.description || '');
+  const mergedSourceName = (existing.source_name && existing.source_name !== existing.source)
+    ? existing.source_name
+    : (candidate.source_name || existing.source_name || existing.source);
+
+  return {
+    ...candidate,
+    ...existing,
+    source_name: mergedSourceName,
+    episodes: mergedEpisodes,
+    episodes_titles: mergedTitles,
+    lines: mergedLines,
+    activeLine: existing.activeLine || candidate.activeLine || (mergedLines[0]?.name || ''),
+    weight: Math.max(Number(existing.weight) || 0, Number(candidate.weight) || 0),
+    proxyMode: Boolean(existing.proxyMode || candidate.proxyMode),
+    poster: mergedPoster,
+    hero: mergedHero,
+    description: mergedDescription,
+    year: existing.year || candidate.year || '',
+    type_name: existing.type_name || candidate.type_name || '',
+    class: existing.class || candidate.class || '',
+    vod_total: Math.max(Number(existing.vod_total) || 0, Number(candidate.vod_total) || 0),
+    vod_remarks: existing.vod_remarks || candidate.vod_remarks || '',
+    kind: existing.kindKnown === false ? (candidate.kind || existing.kind) : (existing.kind || candidate.kind),
+    kindKnown: Boolean(existing.kindKnown || candidate.kindKnown),
+  };
+}
+
+function dedupeSourcesBySite(items = [], pinnedItem = null) {
+  const pinnedSource = String(pinnedItem?.source || '').trim();
+  const bySource = new Map();
+  const order = [];
+
+  for (const candidate of items) {
+    const source = String(candidate?.source || '').trim();
+    if (!source) continue;
+    if (!bySource.has(source)) {
+      bySource.set(source, candidate);
+      order.push(source);
+      continue;
+    }
+    const existing = bySource.get(source);
+    if (pinnedSource && source === pinnedSource) {
+      const sameId = !existing.remoteId
+        || !candidate.remoteId
+        || String(existing.remoteId) === String(candidate.remoteId);
+      const existingHasNoMedia = !(existing.episodes?.length) && getSourceLines(existing).length === 0;
+      if (sameId || existingHasNoMedia) {
+        bySource.set(source, mergePinnedSourceItem(existing, candidate));
+      }
+      continue;
+    }
+    if (sourceRichness(candidate) > sourceRichness(existing)) {
+      bySource.set(source, candidate);
+    }
+  }
+
+  return order.map((source) => bySource.get(source));
 }
 
 export async function loadRemoteVideoSources(item) {
-  if (!item?.remote || !item.title) return item ? [item] : [];
-  let candidates = await searchRemoteVideos(item.title);
-  let matching = candidates.filter((candidate) => isSameVideo(candidate, item));
+  if (!item) return [];
+  if (!item.remote) return [item];
+  if (!item.title) return String(item.source || '').trim() ? [item] : [];
 
-  // The aggregate endpoint can contain only the first matching source. Expand
-  // on the detail/playback path so the source picker still exposes every
-  // configured API site without delaying ordinary search results.
-  if (matching.length < 2) {
-    try {
-      candidates = mergeRemoteResults(candidates, await searchSourceVideos(item.title));
-      matching = candidates.filter((candidate) => isSameVideo(candidate, item));
-    } catch {
-      // Keep the aggregate result when a legacy source endpoint is unavailable.
+  const existingReal = Array.isArray(item.sourceOptions)
+    ? item.sourceOptions.filter((candidate) => Boolean(String(candidate?.source || '').trim()))
+    : [];
+
+  let searched = [];
+  try {
+    searched = await searchRemoteVideos(item.title);
+  } catch (error) {
+    if (existingReal.length === 0 && !String(item.source || '').trim()) {
+      throw error;
     }
   }
-  const pool = matching.length > 0 ? matching : candidates;
-  const merged = [item, ...pool];
-  const seen = new Set();
-  return merged.filter((candidate) => {
-    const key = sourceIdentity(candidate);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+
+  let candidates = mergeRemoteResults(existingReal, searched);
+  let matching = candidates.filter((candidate) => isSameVideo(candidate, item));
+
+  // Only fall back to per-source search if aggregate search yielded < 2 matches.
+  if (matching.length < 2) {
+    try {
+      const perSource = await searchSourceVideos(item.title);
+      candidates = mergeRemoteResults(candidates, perSource);
+      matching = candidates.filter((candidate) => isSameVideo(candidate, item));
+    } catch {
+      // Keep aggregate/existing results when legacy source endpoint is unavailable.
+    }
+  }
+
+  let pool = matching;
+  if (pool.length === 0) {
+    pool = candidates.filter((candidate) => isTightFuzzySameVideo(candidate, item));
+  }
+
+  const hasPinnedSource = Boolean(String(item.source || '').trim());
+  const merged = hasPinnedSource ? [item, ...pool] : [...pool];
+  return dedupeSourcesBySite(merged, hasPinnedSource ? item : null);
 }
 
 export function selectBestRemoteSource(sources = []) {
@@ -598,15 +1260,183 @@ export function selectBestRemoteSource(sources = []) {
 }
 
 export function rankRemoteSources(sources = []) {
-  return [...sources].sort((a, b) => {
-    const weightA = Number(a.weight) || 0;
-    const weightB = Number(b.weight) || 0;
-    if (weightA !== weightB) return weightB - weightA;
-    const playableA = a.episodes?.length ? 1 : 0;
-    const playableB = b.episodes?.length ? 1 : 0;
-    if (playableA !== playableB) return playableB - playableA;
-    return String(a.source_name || a.source).localeCompare(String(b.source_name || b.source));
-  });
+  if (!Array.isArray(sources) || sources.length === 0) return [];
+  const realSources = sources.filter((item) => Boolean(String(item?.source || '').trim()));
+  const pool = realSources.length > 0 ? realSources : [...sources];
+  return pool
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const weightA = Number(a.item?.weight) || 0;
+      const weightB = Number(b.item?.weight) || 0;
+      if (weightA !== weightB) return weightB - weightA;
+
+      const lazyA = isLazyDetailSource(a.item?.source);
+      const lazyB = isLazyDetailSource(b.item?.source);
+      const epA = effectiveEpisodeCount(a.item);
+      const epB = effectiveEpisodeCount(b.item);
+
+      // Do not demote lazy sources (emby/openlist/tvbox/source-script) with
+      // unloaded episodes behind CMS sites.
+      const compareEpisodes = (epA > 0 && epB > 0) || (!lazyA && !lazyB);
+      if (compareEpisodes && epA !== epB) {
+        return epB - epA;
+      }
+
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
+}
+
+function itemMatchesSearchQuery(item, normQuery, rawQuery) {
+  if (!normQuery && !rawQuery) return true;
+  const rawTitle = String(item?.title || item?.vod_name || '').toLowerCase();
+  const normTitle = normalizeSearchTitle(rawTitle);
+  if (normQuery && normTitle.includes(normQuery)) return true;
+  if (rawQuery && rawTitle.includes(rawQuery)) return true;
+  const rawDesc = String(item?.desc || item?.description || item?.vod_remarks || '').toLowerCase();
+  if (normQuery.length >= 2 && normalizeSearchTitle(rawDesc).includes(normQuery)) return true;
+  if (rawQuery.length >= 2 && rawDesc.includes(rawQuery)) return true;
+  return false;
+}
+
+export function groupSearchResults(items = [], query = '') {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const rawQuery = String(query || '').trim().toLowerCase();
+  const normQuery = normalizeSearchTitle(rawQuery);
+
+  // Filter out noisy spam dumps: a source returning >= 25 items where < 20%
+  // match the normalized query in title/desc only keeps its matching items.
+  let filteredItems = items;
+  if (normQuery) {
+    const bySource = new Map();
+    for (const item of items) {
+      const src = String(item?.source || '').trim();
+      if (!bySource.has(src)) bySource.set(src, []);
+      bySource.get(src).push(item);
+    }
+    const noisySources = new Set();
+    for (const [src, list] of bySource.entries()) {
+      if (!src || list.length < 25) continue;
+      let matchCount = 0;
+      for (const item of list) {
+        if (itemMatchesSearchQuery(item, normQuery, rawQuery)) matchCount += 1;
+      }
+      if (matchCount / list.length < 0.2) {
+        noisySources.add(src);
+      }
+    }
+    if (noisySources.size > 0) {
+      filteredItems = items.filter((item) => {
+        const src = String(item?.source || '').trim();
+        if (!noisySources.has(src)) return true;
+        return itemMatchesSearchQuery(item, normQuery, rawQuery);
+      });
+    }
+  }
+
+  // Track known coarse types per normalized title so lazy items with unknown
+  // metadata collapse into a movie group when that title is unambiguously movie.
+  const knownTypesByTitle = new Map();
+  for (const item of filteredItems) {
+    const normTitle = normalizeSearchTitle(item?.title || item?.vod_name || '');
+    const inferred = inferCoarseMediaType(item);
+    if (!normTitle || !inferred) continue;
+    if (!knownTypesByTitle.has(normTitle)) knownTypesByTitle.set(normTitle, new Set());
+    knownTypesByTitle.get(normTitle).add(inferred);
+  }
+
+  const baseGroups = new Map();
+  const baseOrder = [];
+  for (const item of filteredItems) {
+    const normTitle = normalizeSearchTitle(item?.title || item?.vod_name || '') || String(item?.id || '');
+    const inferred = inferCoarseMediaType(item);
+    const knownSet = knownTypesByTitle.get(normTitle);
+    const coarseType = inferred || (knownSet && knownSet.size === 1 && knownSet.has('movie') ? 'movie' : 'tv');
+    const yearBucket = extractYear4(item) || 'unknown';
+    const baseKey = `${normTitle}|${coarseType}`;
+    let yearMap = baseGroups.get(baseKey);
+    if (!yearMap) {
+      yearMap = new Map();
+      baseGroups.set(baseKey, yearMap);
+      baseOrder.push(baseKey);
+    }
+    if (!yearMap.has(yearBucket)) yearMap.set(yearBucket, []);
+    yearMap.get(yearBucket).push(item);
+  }
+
+  const collapsedGroups = [];
+  for (const baseKey of baseOrder) {
+    const yearMap = baseGroups.get(baseKey);
+    const concreteYears = Array.from(yearMap.keys()).filter((year) => year !== 'unknown');
+    if (concreteYears.length === 1 && yearMap.has('unknown')) {
+      yearMap.get(concreteYears[0]).push(...yearMap.get('unknown'));
+      yearMap.delete('unknown');
+    }
+    for (const groupItems of yearMap.values()) {
+      const groupedSources = rankRemoteSources(dedupeSourcesBySite(groupItems));
+      if (groupedSources.length === 0) continue;
+      const first = groupedSources[0];
+      const bestPoster = groupedSources.find((s) => s.poster)?.poster || first.poster || '';
+      const bestHero = groupedSources.find((s) => s.hero)?.hero || bestPoster;
+      const bestYear = groupedSources.find((s) => extractYear4(s))?.year || first.year || '';
+      const bestTypeName = groupedSources.find((s) => s.type_name || s.class)?.type_name
+        || groupedSources.find((s) => s.class)?.class
+        || first.type_name
+        || first.class
+        || '';
+      const bestDescription = groupedSources.find((s) => s.description && s.description !== '来自订阅源的内容')?.description
+        || first.description
+        || '';
+      const bestKindItem = groupedSources.find((s) => s.kindKnown) || first;
+      const maxEpisodes = groupedSources.reduce((max, s) => Math.max(max, effectiveEpisodeCount(s)), 0);
+      const episodeUnit = bestKindItem.kind === 'variety' ? '期' : '集';
+      const metaParts = [
+        bestYear,
+        bestTypeName,
+        maxEpisodes > 1 ? `${maxEpisodes}${episodeUnit}` : bestKindItem.kind === 'movie' && bestKindItem.kindKnown ? '电影' : '',
+        groupedSources.length > 1 ? `${groupedSources.length} 个源` : '',
+      ].filter(Boolean);
+
+      collapsedGroups.push({
+        item: {
+          ...first,
+          poster: bestPoster,
+          hero: bestHero,
+          year: bestYear,
+          description: bestDescription,
+          kind: bestKindItem.kind,
+          kindKnown: Boolean(bestKindItem.kindKnown),
+          meta: metaParts.join(' · ') || first.meta || first.source_name || first.source,
+          sourceOptions: groupedSources,
+          sourceCount: groupedSources.length,
+        },
+        index: collapsedGroups.length,
+        maxWeight: groupedSources.reduce((max, s) => Math.max(max, Number(s.weight) || 0), 0),
+      });
+    }
+  }
+
+  return collapsedGroups
+    .sort((a, b) => {
+      if (normQuery) {
+        const titleA = normalizeSearchTitle(a.item.title);
+        const titleB = normalizeSearchTitle(b.item.title);
+        const exactA = titleA === normQuery ? 1 : 0;
+        const exactB = titleB === normQuery ? 1 : 0;
+        if (exactA !== exactB) return exactB - exactA;
+
+        const incA = titleA.includes(normQuery) || String(a.item.title || '').toLowerCase().includes(rawQuery) ? 1 : 0;
+        const incB = titleB.includes(normQuery) || String(b.item.title || '').toLowerCase().includes(rawQuery) ? 1 : 0;
+        if (incA !== incB) return incB - incA;
+      }
+
+      const countDiff = (b.item.sourceCount || 0) - (a.item.sourceCount || 0);
+      if (countDiff !== 0) return countDiff;
+
+      if (b.maxWeight !== a.maxWeight) return b.maxWeight - a.maxWeight;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.item);
 }
 
 export function mediaKey(item = {}) {

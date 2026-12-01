@@ -1,41 +1,124 @@
 import { useEffect, useRef, useState } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, RefreshCw } from 'lucide-react';
 
 import {
+  applySourceLine,
   buildServerUrl,
   ensurePageFocus,
   focusWithoutScroll,
+  formatProbeSummary,
   getServerUrl,
+  getSourceLines,
   getToken,
+  isTVBoxBridgeSource,
   loadRemoteVideoSources,
   loadVideoDetail,
-  rankRemoteSources,
-  resolvePlaybackUrl,
+  probeRemoteSources,
+  resolvePlaybackInfo,
   savePlayRecord,
   setupRemoteKeys,
+  sortSourcesByProbe,
+  sourceIdentity,
 } from '../lib';
 import { isHlsPlaybackUrl, useMediaSource } from '../hooks/useMediaSource';
 import { posterFallback, useResolvedImage } from '../hooks/useResolvedImage';
 import { Icon, findFirstByPriority, formatTime } from '../components/Common';
 
+function getProbeTone(info) {
+  if (!info?.status || info.status === 'waiting') return 'muted';
+  if (info.status === 'ok') return 'ok';
+  if (info.status === 'testing') return 'testing';
+  return 'fail';
+}
+
+function mergeRemoteCandidate(prev, next) {
+  if (!prev) return next;
+  if (!next) return prev;
+  const prevEpisodes = Array.isArray(prev.episodes) ? prev.episodes : [];
+  const nextEpisodes = Array.isArray(next.episodes) ? next.episodes : [];
+  const prevLines = getSourceLines(prev);
+  const nextLines = getSourceLines(next);
+  const useNextEpisodes = nextEpisodes.length > prevEpisodes.length;
+  const useNextLines = nextLines.length > prevLines.length;
+  const prevDesc = String(prev.description || '').trim();
+  const nextDesc = String(next.description || '').trim();
+  const isGenericDesc = (value) => !value || value === '来自订阅源的内容' || value === '来自 MoonTVPlus 的个人内容' || value === '来自 MoonTVPlus 首页推荐';
+  const description = isGenericDesc(prevDesc) && !isGenericDesc(nextDesc)
+    ? nextDesc
+    : (prevDesc || nextDesc);
+  const episodes = useNextEpisodes ? nextEpisodes : prevEpisodes;
+  const episodesTitles = useNextEpisodes
+    ? (Array.isArray(next.episodes_titles) && next.episodes_titles.length ? next.episodes_titles : prev.episodes_titles)
+    : (Array.isArray(prev.episodes_titles) && prev.episodes_titles.length ? prev.episodes_titles : next.episodes_titles);
+  const lines = useNextLines ? nextLines : prevLines;
+  const activeLine = useNextLines
+    ? (next.activeLine || prev.activeLine || '')
+    : (prev.activeLine || next.activeLine || '');
+  return {
+    ...prev,
+    ...next,
+    episodes,
+    episodes_titles: episodesTitles,
+    lines: lines.length ? lines : (next.lines || prev.lines),
+    activeLine: activeLine || undefined,
+    source_name: prev.source_name && prev.source_name !== prev.source ? prev.source_name : (next.source_name || prev.source_name),
+    weight: Number(prev.weight) > 0 ? prev.weight : (next.weight ?? prev.weight),
+    proxyMode: prev.proxyMode || next.proxyMode,
+    poster: prev.poster || next.poster || '',
+    hero: prev.hero || next.hero || prev.poster || next.poster || '',
+    description,
+    record: prev.record || next.record,
+    favorite: prev.favorite || next.favorite,
+    libraryKey: prev.libraryKey || next.libraryKey,
+    play_time: Number(prev.play_time || next.play_time || 0),
+    total_time: Number(prev.total_time || next.total_time || 0),
+    progress: Number(prev.progress || next.progress || 0),
+    index: prev.index ?? next.index,
+    total_episodes: episodes.length || prev.total_episodes || next.total_episodes,
+  };
+}
+
+function realRemoteSources(list) {
+  const merged = new Map();
+  for (const candidate of (Array.isArray(list) ? list : [])) {
+    if (!candidate?.source) continue;
+    const key = sourceIdentity(candidate);
+    if (!key) continue;
+    const existing = merged.get(key);
+    merged.set(key, existing ? mergeRemoteCandidate(existing, candidate) : candidate);
+  }
+  return [...merged.values()];
+}
+
+function attemptKey(source, lineName = source?.activeLine) {
+  return `${sourceIdentity(source)}|${lineName || ''}`;
+}
+
 export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpisodeChange, registerBackHandler }) {
   const [activeItem, setActiveItem] = useState(item);
+  const [sourceTests, setSourceTests] = useState(() => (
+    item?.sourceTests && typeof item.sourceTests === 'object' ? item.sourceTests : {}
+  ));
+  const [retestingSources, setRetestingSources] = useState(false);
+  const [switchingSource, setSwitchingSource] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [progress, setProgress] = useState((Number(item.progress) || 0) * 100);
   const [timeInfo, setTimeInfo] = useState({ currentTime: Number(item.play_time) || 0, duration: Number(item.total_time) || 0 });
   const [seekToast, setSeekToast] = useState('');
   const [mediaError, setMediaError] = useState('');
-  const [resolvedSource, setResolvedSource] = useState({ original: '', url: '' });
+  const [resolvedSource, setResolvedSource] = useState({ original: '', url: '', mediaType: '', isLive: false, isBridge: false });
   const [sourceOpen, setSourceOpen] = useState(false);
   const [episodeOpen, setEpisodeOpen] = useState(false);
   const [nextEpisodeCountdown, setNextEpisodeCountdown] = useState(null);
   const [routeState, setRouteState] = useState({ status: 'idle', message: '' });
   const videoRef = useRef(null);
   const timerRef = useRef(null);
+  const probeControllerRef = useRef(null);
   const attemptedSourcesRef = useRef(new Set());
   const switchingSourceRef = useRef(false);
   const activeItemRef = useRef(item);
+  const sourceTestsRef = useRef(sourceTests);
   const lastItemRef = useRef(item);
   const episodeRef = useRef(episode);
   const progressRef = useRef({ seconds: Number(item.play_time) || 0, duration: Number(item.total_time) || 0 });
@@ -50,34 +133,53 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
   const lastEpisodeRef = useRef(episode);
   const remoteActionsRef = useRef(null);
   const backActionRef = useRef(null);
-  const sourceOptions = activeItem.remote && Array.isArray(activeItem.sourceOptions)
+  const rawSourceOptions = activeItem.remote && Array.isArray(activeItem.sourceOptions)
     ? activeItem.sourceOptions
     : activeItem.remote
       ? [activeItem]
       : [];
-  const sourceIdentity = (source) => `${source.source}:${source.remoteId || source.id}`;
-  const hasPlayableEpisode = (source) => Boolean(source?.episodes?.[episode - 1]);
+  const sourceOptions = realRemoteSources(rawSourceOptions);
+  const hasPlayableEpisode = (source, targetEpisode = episode) => Boolean(source?.episodes?.[targetEpisode - 1]);
   const hasEpisode = Boolean(activeItem.remote && activeItem.episodes?.[episode - 1]);
   const sourceUrl = hasEpisode ? activeItem.episodes[episode - 1] : '';
-  const playbackUrl = resolvedSource.original === sourceUrl ? resolvedSource.url : '';
+  const isCurrentResolved = resolvedSource.original === sourceUrl;
+  const playbackUrl = isCurrentResolved ? resolvedSource.url : '';
+  const resolvedMediaType = isCurrentResolved ? String(resolvedSource.mediaType || '').toLowerCase() : '';
+  const isBridgePlayback = isCurrentResolved && Boolean(resolvedSource.isBridge);
+  const isLivePlayback = isCurrentResolved && Boolean(resolvedSource.isLive);
   const sourceLabel = activeItem.source_name || activeItem.source || '当前线路';
+  const sourceDisplayLabel = activeItem.activeLine ? `${sourceLabel} [${activeItem.activeLine}]` : sourceLabel;
   const episodeUnit = activeItem.kind === 'variety' ? '期' : '集';
   const episodeCount = Math.max(0, Number(activeItem.episodes?.length || activeItem.total_episodes) || 0);
-  const isHlsSource = isHlsPlaybackUrl(playbackUrl);
+  const isHlsSource = (resolvedMediaType === 'hls' || resolvedMediaType === 'm3u8')
+    ? true
+    : (resolvedMediaType === 'mp4' || resolvedMediaType === 'file' || resolvedMediaType === 'flv')
+      ? false
+      : isHlsPlaybackUrl(playbackUrl);
   const alreadyProxied = /\/api\/proxy(?:-m3u8|\/vod|\/m3u8)/i.test(playbackUrl);
-  const vodSourceProxyUrl = activeItem.remote && getServerUrl() && activeItem.proxyMode && activeItem.source && isHlsSource && !alreadyProxied
+  const vodSourceProxyUrl = activeItem.remote && getServerUrl() && activeItem.proxyMode && activeItem.source && isHlsSource && !isBridgePlayback && !alreadyProxied
     ? buildServerUrl(`/api/proxy/vod/m3u8?url=${encodeURIComponent(playbackUrl)}&source=${encodeURIComponent(activeItem.source)}`)
     : '';
-  const directPlayProxyUrl = activeItem.remote && getServerUrl() && isHlsSource && !alreadyProxied
+  const directPlayProxyUrl = activeItem.remote && getServerUrl() && isHlsSource && !isBridgePlayback && !alreadyProxied
     ? buildServerUrl(`/api/proxy-m3u8?url=${encodeURIComponent(playbackUrl)}&source=directplay&proxySegments=true`)
     : '';
   const effectivePlaybackUrl = vodSourceProxyUrl || playbackUrl;
   const fallbackPlaybackUrl = vodSourceProxyUrl ? (directPlayProxyUrl || playbackUrl) : directPlayProxyUrl;
+  const currentSourceKey = sourceIdentity(activeItem);
+  const currentSourceInfo = currentSourceKey ? sourceTests[currentSourceKey] : null;
+  const currentProbeSummary = currentSourceInfo ? formatProbeSummary(currentSourceInfo) : '';
+  const currentProbeTone = getProbeTone(currentSourceInfo);
 
   useEffect(() => {
     activeItemRef.current = activeItem;
     episodeRef.current = episode;
-  }, [activeItem, episode]);
+    sourceTestsRef.current = sourceTests;
+  }, [activeItem, episode, sourceTests]);
+
+  useEffect(() => () => {
+    probeControllerRef.current?.abort();
+    probeControllerRef.current = null;
+  }, []);
 
   useEffect(() => {
     const isNewItem = lastItemRef.current !== item;
@@ -86,7 +188,10 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     if (isNewItem) {
       attemptedSourcesRef.current.clear();
       switchingSourceRef.current = false;
+      setSwitchingSource(false);
+      setRetestingSources(false);
       setActiveItem(item);
+      setSourceTests(item?.sourceTests && typeof item.sourceTests === 'object' ? item.sourceTests : {});
       setPlaying(false);
       setMediaError('');
       setProgress((Number(item.progress) || 0) * 100);
@@ -96,45 +201,136 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
       setTimeInfo({ currentTime: initialSeconds, duration: initialDuration });
       resumeAppliedRef.current = false;
     }
+    probeControllerRef.current?.abort();
+    probeControllerRef.current = null;
     setRouteState({ status: 'idle', message: '' });
     if (!startingItem.remote || startingItem.episodes?.[episode - 1]) return undefined;
-    let cancelled = false;
-    setRouteState({ status: 'loading', message: '正在选择默认线路…' });
+
+    const controller = new AbortController();
+    probeControllerRef.current = controller;
+    const { signal } = controller;
+    setRouteState({ status: 'loading', message: '正在测速优选播放线路…' });
     (async () => {
       try {
-        const candidates = startingItem.sourceOptions?.length ? startingItem.sourceOptions : await loadRemoteVideoSources(startingItem);
-        const ranked = rankRemoteSources([...candidates, startingItem].filter((candidate, index, all) =>
-          all.findIndex((other) => sourceIdentity(other) === sourceIdentity(candidate)) === index));
-        let playable = null;
+        const existingReal = realRemoteSources(startingItem.sourceOptions);
+        const rawCandidates = existingReal.length > 0
+          ? existingReal
+          : await loadRemoteVideoSources(startingItem);
+        if (signal.aborted) return;
+
+        const candidates = realRemoteSources(
+          startingItem.source
+            ? [startingItem, ...(Array.isArray(rawCandidates) ? rawCandidates : [])]
+            : rawCandidates,
+        );
+        if (!candidates.some((candidate) => Boolean(candidate?.source))) {
+          setRouteState({ status: 'error', message: '当前订阅源暂未收录该影片' });
+          setMediaError('当前订阅源暂未收录该影片');
+          return;
+        }
+
+        const hasSavedRecordSource = Boolean(startingItem.record && startingItem.source);
+        const preferredKey = hasSavedRecordSource ? sourceIdentity(startingItem) : '';
+        const probeResult = await probeRemoteSources(candidates, {
+          concurrency: 3,
+          maxProbeCount: 8,
+          targetEpisode: episode,
+          preferredKey,
+          pinPreferred: hasSavedRecordSource,
+          fastStart: true,
+          fastStartWaitMs: 1600,
+          signal,
+          onUpdate: ({ testMap, completedCount, totalCount }) => {
+            if (signal.aborted) return;
+            setSourceTests(testMap || {});
+            setRouteState({ status: 'loading', message: `正在测速优选播放线路（${completedCount}/${totalCount}）…` });
+          },
+        });
+        if (signal.aborted) return;
+
+        const testMap = probeResult?.testMap || {};
+        setSourceTests(testMap);
+        const ranked = realRemoteSources(
+          probeResult?.rankedSources?.length
+            ? probeResult.rankedSources
+            : sortSourcesByProbe(candidates, testMap, { preferredKey, pinPreferred: hasSavedRecordSource }),
+        );
         const options = [...ranked];
-        for (const candidate of ranked) {
-          let resolved = candidate;
-          if (!hasPlayableEpisode(resolved) && candidate.source) {
-            try {
-              const loaded = await loadVideoDetail(candidate.source, candidate.remoteId || candidate.id, candidate.title || startingItem.title);
-              resolved = { ...candidate, ...loaded, kind: startingItem.kindKnown === false ? loaded.kind : startingItem.kind || candidate.kind || loaded.kind, weight: candidate.weight ?? loaded.weight };
-            } catch {
-              // 继续尝试下一条线路；失败线路仍保留在换源列表中。
+        let playable = probeResult?.bestSource && hasPlayableEpisode(probeResult.bestSource, episode)
+          ? probeResult.bestSource
+          : null;
+
+        if (playable) {
+          const playableKey = sourceIdentity(playable);
+          const idx = options.findIndex((option) => sourceIdentity(option) === playableKey);
+          if (idx >= 0) options[idx] = playable;
+          else options.unshift(playable);
+        } else {
+          for (let index = 0; index < options.length; index += 1) {
+            const candidate = options[index];
+            let resolved = candidate;
+            if (!hasPlayableEpisode(resolved, episode) && candidate.source) {
+              try {
+                const loaded = await loadVideoDetail(candidate.source, candidate.remoteId || candidate.id, candidate.title || startingItem.title);
+                resolved = {
+                  ...candidate,
+                  ...loaded,
+                  poster: loaded.poster || candidate.poster || startingItem.poster,
+                  hero: loaded.hero || candidate.hero || startingItem.hero || startingItem.poster,
+                  kind: startingItem.kindKnown === false ? loaded.kind : startingItem.kind || candidate.kind || loaded.kind,
+                  weight: candidate.weight ?? loaded.weight,
+                };
+              } catch {
+                // 继续尝试下一条线路；失败线路仍保留在换源列表中。
+              }
+            }
+            if (signal.aborted) return;
+            options[index] = resolved;
+            if (hasPlayableEpisode(resolved, episode)) {
+              playable = resolved;
+              break;
             }
           }
-          if (cancelled) return;
-          const optionIndex = options.findIndex((option) => sourceIdentity(option) === sourceIdentity(candidate));
-          options[optionIndex] = resolved;
-          if (hasPlayableEpisode(resolved)) {
-            playable = resolved;
-            break;
-          }
         }
-        if (cancelled) return;
-        setActiveItem({ ...(playable || startingItem), sourceOptions: options });
-        setRouteState(playable
-          ? { status: 'success', message: `当前线路：${playable.source_name || playable.source || '可用线路'}` }
-          : { status: 'error', message: `第 ${episode} ${startingItem.kind === 'variety' ? '期' : '集'}没有可用播放地址，请切换线路` });
+        if (signal.aborted) return;
+
+        const chosen = playable
+          ? {
+              ...playable,
+              poster: playable.poster || startingItem.poster,
+              hero: playable.hero || startingItem.hero || startingItem.poster,
+              play_time: Number(startingItem.play_time) || 0,
+              total_time: Number(startingItem.total_time) || 0,
+              progress: Number(startingItem.progress) || 0,
+              record: startingItem.record,
+              sourceOptions: options,
+            }
+          : { ...startingItem, sourceOptions: options };
+        setActiveItem(chosen);
+        if (playable) {
+          const bestInfo = testMap[sourceIdentity(playable)];
+          const summary = bestInfo?.status === 'ok' ? ` · ${formatProbeSummary(bestInfo)}` : '';
+          const lineSuffix = playable.activeLine ? ` [${playable.activeLine}]` : '';
+          setRouteState({
+            status: 'success',
+            message: `已优选线路：${playable.source_name || playable.source || '可用线路'}${lineSuffix}${summary}`,
+          });
+        } else {
+          setRouteState({
+            status: 'error',
+            message: `第 ${episode} ${startingItem.kind === 'variety' ? '期' : '集'}没有可用播放地址，请切换线路`,
+          });
+        }
       } catch (error) {
-        if (!cancelled) setRouteState({ status: 'error', message: error instanceof Error ? error.message : '默认线路获取失败' });
+        if (!signal.aborted) setRouteState({ status: 'error', message: error instanceof Error ? error.message : '默认线路获取失败' });
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      controller.abort();
+      if (probeControllerRef.current === controller) {
+        probeControllerRef.current = null;
+      }
+    };
   }, [item, episode]);
 
   useEffect(() => {
@@ -218,7 +414,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     if (currentModal) {
       const frame = window.requestAnimationFrame(() => {
         const selectors = currentModal === 'source'
-          ? ['.modal-scrim .source-option.is-selected', '.modal-scrim .source-option', '.modal-scrim .modal-close']
+          ? ['.modal-scrim .source-option.is-selected', '.modal-scrim .source-option', '.modal-scrim .source-retest-button', '.modal-scrim .modal-close']
           : ['.modal-scrim .episode-button.is-selected', '.modal-scrim .episode-button', '.modal-scrim .modal-close'];
         const target = findFirstByPriority(selectors);
         if (target) {
@@ -281,45 +477,189 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     };
   }, []);
 
-  const chooseSource = async (candidate, { automatic = false } = {}) => {
-    if (!automatic) attemptedSourcesRef.current.delete(sourceIdentity(candidate));
-    setRouteState({ status: 'loading', message: `正在切换到：${candidate.source_name || candidate.source || '线路'}…` });
-    let next = candidate;
-    if (!hasPlayableEpisode(candidate)) {
-      try {
-        const loaded = await loadVideoDetail(candidate.source, candidate.remoteId || candidate.id, candidate.title || activeItem.title);
-        next = { ...candidate, ...loaded, kind: activeItem.kindKnown === false ? loaded.kind : activeItem.kind || candidate.kind || loaded.kind, weight: candidate.weight ?? loaded.weight };
-        if (!hasPlayableEpisode(next)) {
-          setRouteState({ status: 'error', message: `该线路没有第 ${episode} ${episodeUnit}的播放地址` });
-          return false;
+  const chooseSource = async (candidate, { automatic = false, lineName = '' } = {}) => {
+    if (!candidate?.source) return false;
+    const current = activeItemRef.current;
+    const ep = episodeRef.current;
+    const unit = current?.kind === 'variety' ? '期' : '集';
+    if (!automatic) {
+      probeControllerRef.current?.abort();
+      probeControllerRef.current = null;
+      setRetestingSources(false);
+    }
+
+    let next = lineName ? applySourceLine(candidate, lineName) : candidate;
+    if (!automatic) {
+      attemptedSourcesRef.current.delete(attemptKey(next, lineName || next.activeLine));
+    }
+
+    const targetLabel = `${candidate.source_name || candidate.source || '线路'}${lineName ? ` [${lineName}]` : ''}`;
+    setSwitchingSource(true);
+    setRouteState({ status: 'loading', message: `正在切换到：${targetLabel}…` });
+    try {
+      const missingEpisode = !hasPlayableEpisode(next, ep);
+      const needsLineExpand = isTVBoxBridgeSource(next.source) && getSourceLines(next).length === 0;
+      if (missingEpisode || needsLineExpand) {
+        try {
+          const loaded = await loadVideoDetail(
+            next.source,
+            next.remoteId || next.id,
+            next.title || current?.title || '',
+            lineName ? { line: lineName } : {},
+          );
+          next = {
+            ...next,
+            ...loaded,
+            poster: loaded.poster || next.poster || current?.poster || '',
+            hero: loaded.hero || next.hero || current?.hero || current?.poster || '',
+            kind: current?.kindKnown === false ? loaded.kind : current?.kind || next.kind || loaded.kind,
+            weight: next.weight ?? loaded.weight,
+          };
+          if (lineName) {
+            next = applySourceLine(next, lineName);
+          }
+        } catch (error) {
+          if (!hasPlayableEpisode(next, ep)) {
+            setRouteState({ status: 'error', message: error instanceof Error ? error.message : '线路详情获取失败' });
+            return false;
+          }
         }
-      } catch (error) {
-        setRouteState({ status: 'error', message: error instanceof Error ? error.message : '线路详情获取失败' });
+      }
+
+      if (!hasPlayableEpisode(next, ep)) {
+        setRouteState({ status: 'error', message: `该线路没有第 ${ep} ${unit}的播放地址` });
         return false;
       }
+
+      const baseOptions = realRemoteSources(current?.sourceOptions?.length ? current.sourceOptions : sourceOptions);
+      const candidateKey = sourceIdentity(candidate);
+      const nextOptions = baseOptions.some((source) => sourceIdentity(source) === candidateKey)
+        ? baseOptions.map((source) => (sourceIdentity(source) === candidateKey ? next : source))
+        : [next, ...baseOptions];
+
+      setActiveItem({
+        ...next,
+        poster: next.poster || current?.poster || '',
+        hero: next.hero || current?.hero || current?.poster || '',
+        sourceOptions: nextOptions,
+      });
+      setPlaying(false);
+      setMediaError('');
+      setProgress(0);
+      setTimeInfo({ currentTime: 0, duration: 0 });
+      progressRef.current = { seconds: 0, duration: 0 };
+      resumeAppliedRef.current = false;
+      setSourceOpen(false);
+      const lineSuffix = next.activeLine ? ` [${next.activeLine}]` : '';
+      setRouteState({ status: 'success', message: `当前线路：${next.source_name || next.source || '可用线路'}${lineSuffix}` });
+      return true;
+    } finally {
+      setSwitchingSource(false);
     }
-    const nextOptions = sourceOptions.map((source) => sourceIdentity(source) === sourceIdentity(candidate) ? next : source);
-    setActiveItem({ ...next, sourceOptions: nextOptions });
-    setPlaying(false);
-    setMediaError('');
-    setProgress(0);
-    setTimeInfo({ currentTime: 0, duration: 0 });
-    progressRef.current = { seconds: 0, duration: 0 };
-    resumeAppliedRef.current = false;
-    setSourceOpen(false);
-    setRouteState({ status: 'success', message: `当前线路：${next.source_name || next.source || '可用线路'}` });
-    return true;
+  };
+
+  const handleRetestSources = async () => {
+    if (retestingSources || sourceOptions.length === 0) return;
+    probeControllerRef.current?.abort();
+    const controller = new AbortController();
+    probeControllerRef.current = controller;
+    const { signal } = controller;
+    setRetestingSources(true);
+    setRouteState({ status: 'loading', message: '正在重新测速所有线路…' });
+    try {
+      const result = await probeRemoteSources(sourceOptions, {
+        concurrency: 3,
+        maxProbeCount: 10,
+        targetEpisode: episodeRef.current,
+        force: true,
+        signal,
+        onUpdate: ({ testMap, rankedSources, completedCount, totalCount }) => {
+          if (signal.aborted) return;
+          setSourceTests(testMap || {});
+          const realRanked = realRemoteSources(rankedSources);
+          if (realRanked.length > 0) {
+            setActiveItem((prev) => ({ ...prev, sourceOptions: realRanked }));
+          }
+          setRouteState({ status: 'loading', message: `正在重新测速线路（${completedCount}/${totalCount}）…` });
+        },
+      });
+      if (signal.aborted) return;
+      const finalTestMap = result?.testMap || {};
+      setSourceTests(finalTestMap);
+      const realRanked = realRemoteSources(result?.rankedSources?.length ? result.rankedSources : sourceOptions);
+      if (realRanked.length > 0) {
+        setActiveItem((prev) => ({ ...prev, sourceOptions: realRanked }));
+      }
+      const okCount = realRanked.filter((source) => finalTestMap[sourceIdentity(source)]?.status === 'ok').length;
+      setRouteState({
+        status: okCount > 0 ? 'success' : 'idle',
+        message: okCount > 0
+          ? `重新测速完成（共 ${okCount}/${Math.min(realRanked.length, 10) || realRanked.length} 条可用）`
+          : '重新测速完成，暂未检测到高速可用线路',
+      });
+    } catch (error) {
+      if (!signal.aborted) {
+        setRouteState({ status: 'error', message: error instanceof Error ? error.message : '重新测速失败' });
+      }
+    } finally {
+      if (probeControllerRef.current === controller) {
+        probeControllerRef.current = null;
+      }
+      if (!signal.aborted) setRetestingSources(false);
+    }
   };
 
   const handlePlaybackFailure = (message) => {
     if (switchingSourceRef.current) return true;
-    if (!activeItem.remote || sourceOptions.length < 2) return false;
+    const current = activeItemRef.current;
+    const ep = episodeRef.current;
+    if (!current?.remote) return false;
 
-    const currentKey = sourceIdentity(activeItem);
-    attemptedSourcesRef.current.add(currentKey);
-    const next = rankRemoteSources(sourceOptions).find((candidate) => {
-      const key = sourceIdentity(candidate);
-      return key !== currentKey && !attemptedSourcesRef.current.has(key);
+    const currentAttempt = attemptKey(current);
+    attemptedSourcesRef.current.add(currentAttempt);
+
+    if (isTVBoxBridgeSource(current.source)) {
+      const lines = getSourceLines(current);
+      const currentUrl = current.episodes?.[ep - 1] || '';
+      const nextLine = lines.find((line) => {
+        if (!line?.name || !line.episodes?.[ep - 1]) return false;
+        if (line.name === current.activeLine) return false;
+        if (currentUrl && line.episodes[ep - 1] === currentUrl && !current.activeLine) return false;
+        const key = attemptKey(current, line.name);
+        return key !== currentAttempt && !attemptedSourcesRef.current.has(key);
+      });
+      if (nextLine) {
+        attemptedSourcesRef.current.add(attemptKey(current, nextLine.name));
+        switchingSourceRef.current = true;
+        setMediaError('');
+        setRouteState({
+          status: 'loading',
+          message: `当前线路不可用，正在尝试：${current.source_name || current.source} [${nextLine.name}]…`,
+        });
+        chooseSource(current, { automatic: true, lineName: nextLine.name }).then((success) => {
+          switchingSourceRef.current = false;
+          if (!success) handlePlaybackFailureRef.current?.('线路详情获取失败，请继续尝试其他线路');
+        }).catch(() => {
+          switchingSourceRef.current = false;
+          handlePlaybackFailureRef.current?.('线路切换失败，请继续尝试其他线路');
+        });
+        return true;
+      }
+    }
+
+    const realOptions = realRemoteSources(current.sourceOptions?.length ? current.sourceOptions : sourceOptions);
+    if (realOptions.length < 2) {
+      if (attemptedSourcesRef.current.size > 1) {
+        setRouteState({ status: 'error', message: '所有候选线路均无法播放，请手动选择线路' });
+        setMediaError(message || '当前线路无法播放，请返回播放器切换线路');
+      }
+      return false;
+    }
+
+    const next = sortSourcesByProbe(realOptions, sourceTestsRef.current).find((candidate) => {
+      if (!candidate?.source) return false;
+      const key = attemptKey(candidate);
+      return key !== currentAttempt && !attemptedSourcesRef.current.has(key);
     });
     if (!next) {
       setRouteState({ status: 'error', message: '所有候选线路均无法播放，请手动选择线路' });
@@ -327,17 +667,17 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
       return false;
     }
 
-    const nextKey = sourceIdentity(next);
+    const nextKey = attemptKey(next);
     attemptedSourcesRef.current.add(nextKey);
     switchingSourceRef.current = true;
     setMediaError('');
     setRouteState({ status: 'loading', message: `当前线路不可用，正在尝试：${next.source_name || next.source || '下一条线路'}…` });
     chooseSource(next, { automatic: true }).then((success) => {
       switchingSourceRef.current = false;
-      if (!success) handlePlaybackFailure('线路详情获取失败，请继续尝试其他线路');
+      if (!success) handlePlaybackFailureRef.current?.('线路详情获取失败，请继续尝试其他线路');
     }).catch(() => {
       switchingSourceRef.current = false;
-      handlePlaybackFailure('线路切换失败，请继续尝试其他线路');
+      handlePlaybackFailureRef.current?.('线路切换失败，请继续尝试其他线路');
     });
     return true;
   };
@@ -347,12 +687,24 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
 
   useEffect(() => {
     if (!sourceUrl) {
-      setResolvedSource({ original: '', url: '' });
+      setResolvedSource({ original: '', url: '', mediaType: '', isLive: false, isBridge: false });
       return undefined;
     }
     let cancelled = false;
-    resolvePlaybackUrl(sourceUrl)
-      .then((url) => { if (!cancelled) setResolvedSource({ original: sourceUrl, url }); })
+    resolvePlaybackInfo(sourceUrl)
+      .then((info) => {
+        if (cancelled) return;
+        const resolved = typeof info === 'string'
+          ? { url: info, mediaType: '', isLive: false, isBridge: false }
+          : (info || {});
+        setResolvedSource({
+          original: sourceUrl,
+          url: resolved.url || '',
+          mediaType: String(resolved.mediaType || '').toLowerCase(),
+          isLive: Boolean(resolved.isLive),
+          isBridge: Boolean(resolved.isBridge),
+        });
+      })
       .catch((error) => {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : '播放地址解析失败';
@@ -361,7 +713,7 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
     return () => { cancelled = true; };
   }, [sourceUrl]);
 
-  useMediaSource(videoRef, effectivePlaybackUrl, setMediaError, '', fallbackPlaybackUrl, handlePlaybackFailure, 0, { forceHls: isHlsSource });
+  useMediaSource(videoRef, effectivePlaybackUrl, setMediaError, '', fallbackPlaybackUrl, handlePlaybackFailure, 0, { forceHls: isHlsSource, isLive: isLivePlayback });
 
   const togglePlayback = () => {
     if (activeItem.remote && !effectivePlaybackUrl) return;
@@ -568,7 +920,10 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
         <div className="player-top-actions">
           {sourceOptions.length > 0 && (
             <button type="button" className="player-source-trigger tv-focusable" onClick={() => setSourceOpen(true)}>
-              线路：{sourceLabel}
+              <span>线路：{sourceDisplayLabel}</span>
+              {currentProbeSummary && (
+                <span className={`source-badge is-${currentProbeTone}`}>{currentProbeSummary}</span>
+              )}
               <Icon name="ChevronDown" size={18} />
             </button>
           )}
@@ -721,26 +1076,73 @@ export function PlayerPage({ item, episode = 1, onBack, onProgressSaved, onEpiso
             <button type="button" className="modal-close tv-focusable" onClick={() => setSourceOpen(false)}>
               <Icon name="X" />
             </button>
-            <span className="eyebrow">播放源</span>
-            <h2>选择线路</h2>
-            <p className="source-modal-note">默认线路沿用 web 端的源权重排序，也可以手动切换。</p>
+            <div className="source-modal-header">
+              <div>
+                <span className="eyebrow">播放源</span>
+                <h2>选择线路</h2>
+              </div>
+              <button
+                type="button"
+                className="source-retest-button tv-focusable"
+                onClick={handleRetestSources}
+                disabled={retestingSources || sourceOptions.length === 0}
+              >
+                {retestingSources ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}
+                <span>{retestingSources ? '测速中…' : '重新测速'}</span>
+              </button>
+            </div>
+            <p className="source-modal-note">已按画质、测速与可用性自动优选线路，也可以手动切换。</p>
             {sourceOptions.map((source) => {
-              const selected = sourceIdentity(source) === sourceIdentity(activeItem);
-              const count = source.episodes?.length || 0;
+              const key = sourceIdentity(source);
+              const selected = Boolean(key && key === currentSourceKey);
+              const info = sourceTests[key];
+              const tone = getProbeTone(info);
+              const summary = formatProbeSummary(info);
+              const count = Number(source.episodes?.length || info?.episodeCount || 0);
+              const lines = isTVBoxBridgeSource(source.source) ? getSourceLines(source) : [];
               return (
-                <button
-                  key={sourceIdentity(source)}
-                  type="button"
-                  className={`source-option tv-focusable ${selected ? 'is-selected' : ''}`}
-                  onClick={() => chooseSource(source)}
-                  disabled={routeState.status === 'loading'}
-                >
-                  <span>
-                    <strong>{source.source_name || source.source || '未知线路'}</strong>
-                    <small>{count ? `${count} ${episodeUnit} · 已有播放地址` : '需要进入详情解析播放地址'}{source.weight ? ` · 权重 ${source.weight}` : ''}</small>
-                  </span>
-                  {selected && <Icon name="Check" size={20} />}
-                </button>
+                <div key={key} className="source-option-group">
+                  <button
+                    type="button"
+                    className={`source-option tv-focusable ${selected ? 'is-selected' : ''}`}
+                    onClick={() => chooseSource(source)}
+                    disabled={switchingSource}
+                  >
+                    <span>
+                      <strong>
+                        {source.source_name || source.source || '未知线路'}
+                        {source.activeLine ? ` · ${source.activeLine}` : ''}
+                      </strong>
+                      <small>
+                        {count ? `${count} ${episodeUnit}` : '需要进入详情解析播放地址'}
+                        {Number(source.weight) > 0 ? ` · 权重 ${source.weight}` : ''}
+                      </small>
+                    </span>
+                    <span className="source-option-right">
+                      <span className={`source-badge is-${tone}`}>{summary}</span>
+                      {selected && <Icon name="Check" size={20} />}
+                    </span>
+                  </button>
+                  {lines.length > 1 && (
+                    <div className="source-line-list" data-tv-focus-row="horizontal">
+                      {lines.map((line) => {
+                        const lineSelected = selected && (activeItem.activeLine || '') === line.name;
+                        return (
+                          <button
+                            key={`${key}:${line.name}`}
+                            type="button"
+                            className={`source-line-chip tv-focusable ${lineSelected ? 'is-selected' : ''}`}
+                            onClick={() => chooseSource(source, { lineName: line.name })}
+                            disabled={switchingSource}
+                          >
+                            {line.name}
+                            {line.episodes?.length ? ` (${line.episodes.length})` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

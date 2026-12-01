@@ -2,36 +2,20 @@ import { useEffect, useRef } from 'react';
 import Hls, { XhrLoader } from 'hls.js';
 
 import {
+  DIRECT_VIDEO_EXTENSION_RE,
   getServerUrl,
   getToken,
   isConfiguredServerUrl,
-  normalizeServerMediaUrl,
+  isHlsPlaybackUrl,
+  normalizeHlsRequestUrl,
   refreshAuthToken,
 } from '../lib';
 
-export const DIRECT_VIDEO_EXTENSION_RE = /\.(?:mp4|m4v|mkv|webm|mov|avi|flv|ogv|ogg)(?:\?|$)/i;
-
-export function normalizeHlsRequestUrl(value) {
-  return normalizeServerMediaUrl(value);
-}
-
-export function isHlsPlaybackUrl(value) {
-  if (!value) return false;
-  try {
-    const base = typeof window !== 'undefined' && /^https?:/i.test(window.location.protocol)
-      ? window.location.href
-      : (getServerUrl() || 'https://localhost/');
-    const parsed = new URL(value, base);
-    const path = parsed.pathname.toLowerCase().replace(/^\/__moontvplus_proxy(?=\/)/, '');
-    if (/\.m3u8?$|^\/api\/(?:proxy-m3u8|proxy\/m3u8|proxy\/vod\/m3u8)$|\/m3u8$/.test(path)) {
-      return true;
-    }
-    if (DIRECT_VIDEO_EXTENSION_RE.test(path)) return false;
-    return /\.m3u8?(?:\?|$|&)/i.test(parsed.search);
-  } catch {
-    return /\.m3u8?(?:\?|$)|\/api\/(?:proxy-m3u8|proxy\/m3u8|proxy\/vod\/m3u8)(?:\?|$)|\/m3u8(?:\?|$)/i.test(value);
-  }
-}
+export {
+  DIRECT_VIDEO_EXTENSION_RE,
+  isHlsPlaybackUrl,
+  normalizeHlsRequestUrl,
+};
 
 export function isAuthRequiredProxyUrl(value) {
   if (!value || !isConfiguredServerUrl(value)) return false;
