@@ -1,6 +1,6 @@
 {
   "id": "com.moontvplus.webos",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "vendor": "MoonTVPlus",
   "type": "web",
   "main": "index.html",

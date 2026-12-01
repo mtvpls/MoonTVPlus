@@ -31,6 +31,7 @@ import {
 
 import { navigation } from './data';
 import { acquireAuthImage, buildImageProxyUrl, buildServerUrl, deleteFavorite, ensurePageFocus, focusPageEntry, focusWithoutScroll, getServerUrl, getToken, getWebOSInfo, isAuthImageUrl, isConfiguredServerUrl, loadHomeRecommendations, loadLiveChannels, loadLiveSources, loadRemoteVideoSources, loadTvBrowseSections, loadUserLibrary, loadVideoDetail, login, logout, mediaKey, normalizeServerMediaUrl, peekCachedAuthImage, precheckLiveStream, probeServer, rankRemoteSources, refreshAuthToken, releaseAuthImage, resolvePlaybackUrl, saveFavorite, savePlayRecord, searchRemoteVideos, selectBestRemoteSource, setServerUrl, setToken, setupBackButton, setupRemoteKeys, setupSpatialNavigation, subscribeAuthToken } from './lib';
+import { scrollWindowToTop } from './lib/platform';
 
 const posterFallback = './logo.png';
 const SEARCH_HISTORY_KEY = 'moontvplus.webos.search.history';
@@ -571,6 +572,7 @@ function useMediaSource(videoRef, url, setError, userAgent = '', fallbackUrl = '
 }
 
 function Poster({ item, active = false, onClick, onFocus, focusId, wide = false, showProgress = false }) {
+  const subtitleText = [item.episode, item.remaining].filter(Boolean).join(' · ');
   return (
     <button
       type="button"
@@ -585,15 +587,20 @@ function Poster({ item, active = false, onClick, onFocus, focusId, wide = false,
         {showProgress && <span className="progress-track"><span style={{ width: `${Math.round(item.progress * 100)}%` }} /></span>}
       </div>
       <span className="poster-title">{item.title}</span>
-      {showProgress && <span className="poster-subtitle">{item.episode} · {item.remaining}</span>}
+      {showProgress && subtitleText && <span className="poster-subtitle">{subtitleText}</span>}
     </button>
   );
 }
 
 function TopNav({ active, onNavigate }) {
   const configured = Boolean(getServerUrl());
+  const handleTopbarFocus = () => {
+    if (active === 'home' && typeof window !== 'undefined' && window.scrollY > 0) {
+      scrollWindowToTop({ smooth: true });
+    }
+  };
   return (
-    <header className="topbar">
+    <header className="topbar" onFocus={handleTopbarFocus}>
       <button type="button" className="brand-button tv-focusable" onClick={() => onNavigate('home')} aria-label="回到首页">
       <span className="brand-wordmark">MoonTV+</span>
       </button>
@@ -615,20 +622,26 @@ function PrimaryButton({ children, icon = 'Play', onClick, secondary = false }) 
 }
 
 function Hero({ item, onPlay, onDetail }) {
+  const resumeText = [item.episode, item.remaining].filter(Boolean).join(' · ');
+  const handleHeroFocus = () => {
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      scrollWindowToTop({ smooth: true });
+    }
+  };
   return (
-    <section className="hero" aria-label="精选内容">
+    <section className="hero" aria-label="精选内容" onFocus={handleHeroFocus}>
       <CoverImage className="hero-image" src={item.hero || item.poster} fallback={posterFallback} alt="" />
       <div className="hero-overlay" />
       <div className="hero-copy">
         <span className="eyebrow">MoonTVPlus 推荐</span>
         <h1>{item.title}</h1>
-        <p className="hero-meta">{item.meta}</p>
-        <p className="hero-description">{item.description}</p>
+        {item.meta && <p className="hero-meta">{item.meta}</p>}
+        {item.description && <p className="hero-description">{item.description}</p>}
         <div className="hero-actions" data-tv-focus-row="horizontal">
           <PrimaryButton onClick={() => onPlay(item)}>继续观看</PrimaryButton>
           <PrimaryButton icon="Info" secondary onClick={() => onDetail(item)}>详情</PrimaryButton>
         </div>
-        <p className="resume-line"><Icon name="Clock3" size={17} />{item.episode} · {item.remaining}</p>
+        {resumeText && <p className="resume-line"><Icon name="Clock3" size={17} />{resumeText}</p>}
       </div>
     </section>
   );
@@ -2040,11 +2053,28 @@ function LivePage({ onBack, library, onLibraryChanged, registerBackHandler }) {
 
   const liveChannelPoster = useResolvedImage(channel?.logo, '');
 
+  const handleChannelCardClick = (item) => {
+    if (channel && String(channel.id) === String(item.id) && channel.url && !isFullscreen) {
+      void toggleFullscreen();
+      return;
+    }
+    selectChannel(item);
+  };
+
   return (
     <div className="live-page page-shell">
-      <div className="page-heading">
-        <div><span className="eyebrow">实时频道</span><h1>直播</h1></div>
+      <div className="live-header">
+        <div className="live-header-title">
+          <h1>直播</h1>
+          <span className="live-now">
+            <span className="live-dot" />
+            <span className="live-now-text">{channel ? channel.title : '请选择频道'}</span>
+          </span>
+        </div>
         <div className="live-heading-actions">
+          <span className="live-remote-tip">
+            {filteredChannels.length > 0 ? `${filteredChannels.length} 个频道 · ` : ''}OK 选台 · 再按 OK 全屏
+          </span>
           {remote && (
             <button
               type="button"
@@ -2056,7 +2086,6 @@ function LivePage({ onBack, library, onLibraryChanged, registerBackHandler }) {
               <Icon name="ChevronDown" size={18} />
             </button>
           )}
-          <span className="live-now"><span className="live-dot" />{channel ? '正在播放' : '请选择频道'}</span>
         </div>
       </div>
       {status.error && <div className="inline-error"><Icon name="Info" size={19} />{status.error}</div>}
@@ -2073,9 +2102,16 @@ function LivePage({ onBack, library, onLibraryChanged, registerBackHandler }) {
           {channel?.url ? <video ref={liveVideoRef} className="live-video" poster={liveChannelPoster.src || undefined} autoPlay playsInline onCanPlay={(event) => { const media = event.currentTarget; if (media.paused) media.play().catch(() => {}); }} onPlay={() => { setPlaying(true); setLiveError(''); }} onPause={() => setPlaying(false)} /> : <div className="live-stage-art"><Radio size={46} /><strong>{status.loading ? '正在加载频道…' : channel?.title || '请选择频道'}</strong><span>{channel?.subtitle || '确认频道后开始播放'}</span><small>{remote ? '方向键浏览频道，确认键切换' : '请先在“我的”中配置服务器'}</small></div>}
           {channelOsd && <div className="live-channel-osd" role="status" aria-live="polite"><strong>#{channelOsd.number} {channelOsd.title}</strong><span>{channelOsd.group}</span></div>}
           <div className="live-stage-controls" data-tv-focus-row={isFullscreen ? 'horizontal' : undefined}>
-            <button type="button" className="primary-action tv-focusable" onClick={toggleLivePlayback} disabled={!channel?.url}>{channel?.url ? <Icon name={playing ? 'Pause' : 'Play'} /> : <Icon name="Play" />}{playing ? '暂停' : '播放'}</button>
-            <span><span className="live-dot" /> {channel?.title || '未选择频道'}{channel?.subtitle ? ` · ${channel.subtitle}` : ''}</span>
-            <button type="button" className="live-fullscreen-button tv-focusable" onClick={toggleFullscreen} aria-label={isFullscreen ? '退出全屏' : '进入全屏'}><Icon name={isFullscreen ? 'Minimize2' : 'Maximize2'} size={19} /></button>
+            <button type="button" className="primary-action tv-focusable" onClick={toggleLivePlayback} disabled={!channel?.url}>{channel?.url ? <Icon name={playing ? 'Pause' : 'Play'} /> : <Icon name="Play" />}<span>{playing ? '暂停' : '播放'}</span></button>
+            <span className="live-stage-meta">
+              <span className="live-dot" />
+              <span className="live-stage-channel-name">{channel?.title || '未选择频道'}</span>
+              {channel?.subtitle ? <small>{channel.subtitle}</small> : null}
+            </span>
+            <button type="button" className="live-fullscreen-button tv-focusable" onClick={toggleFullscreen} aria-label={isFullscreen ? '退出全屏' : '进入全屏'}>
+              <Icon name={isFullscreen ? 'Minimize2' : 'Maximize2'} size={18} />
+              <span>{isFullscreen ? '退出全屏' : '全屏'}</span>
+            </button>
           </div>
           {isFullscreen && showFullscreenChannels && (
             <div className="live-fullscreen-channel-panel" role="dialog" aria-label="全屏频道列表">
@@ -2101,11 +2137,10 @@ function LivePage({ onBack, library, onLibraryChanged, registerBackHandler }) {
           <div className="section-heading"><h2>频道</h2><span>{filteredChannels.length} 个</span></div>
           {quickChannels.length > 0 && <div className="live-quick"><span className="channel-tool-label">最近与收藏</span><div className="live-quick-row" data-tv-focus-row="horizontal">{quickChannels.map((item) => <button type="button" key={item.libraryKey} className="quick-channel tv-focusable" onClick={() => activateQuickChannel(item)}>{item.title}</button>)}</div></div>}
           <div className="live-channel-tools"><div className="live-groups" data-tv-focus-row="horizontal" aria-label="频道分组">{groups.map((group) => <button key={group} type="button" className={`group-chip tv-focusable ${selectedGroup === group ? 'is-selected' : ''}`} onClick={() => { setSelectedGroup(group); setVisibleCount(120); }}>{group}</button>)}</div><label className="live-search"><Search size={17} /><input value={query} onChange={(event) => { setQuery(event.target.value); setVisibleCount(120); }} placeholder="搜索频道" aria-label="搜索频道" /></label></div>
-          {visibleChannels.map((item) => <div className={`channel-card-wrap ${channel?.id === item.id ? 'is-selected' : ''}`} key={item.id}><button type="button" className={`channel-card tv-focusable ${channel?.id === item.id ? 'is-selected' : ''}`} onClick={() => selectChannel(item)}><span className="channel-mark" style={{ backgroundColor: item.accent }} /> <span><strong>{item.title}</strong><small>{item.subtitle}</small></span><Icon name={channel?.id === item.id ? 'Check' : 'ChevronRight'} size={20} /></button><button type="button" className="channel-favorite tv-focusable" onClick={(event) => toggleLiveFavorite(event, item)} aria-label={library?.favorites?.[liveLibraryKey(source, item.id)] ? `取消收藏 ${item.title}` : `收藏 ${item.title}`}><Icon name="Heart" size={18} /></button></div>)}
+          {visibleChannels.map((item) => <div className={`channel-card-wrap ${channel?.id === item.id ? 'is-selected' : ''}`} key={item.id}><button type="button" className={`channel-card tv-focusable ${channel?.id === item.id ? 'is-selected' : ''}`} onClick={() => handleChannelCardClick(item)}><span className="channel-mark" style={{ backgroundColor: item.accent }} /> <span className="channel-card-text"><strong>{item.title}</strong><small>{item.subtitle}</small></span><Icon name={channel?.id === item.id ? 'Check' : 'ChevronRight'} size={20} /></button><button type="button" className="channel-favorite tv-focusable" onClick={(event) => toggleLiveFavorite(event, item)} aria-label={library?.favorites?.[liveLibraryKey(source, item.id)] ? `取消收藏 ${item.title}` : `收藏 ${item.title}`}><Icon name="Heart" size={18} /></button></div>)}
           {visibleCount < filteredChannels.length && <button type="button" className="text-action tv-focusable channel-more" onClick={() => setVisibleCount((value) => value + 120)}>加载更多频道<Icon name="ChevronDown" size={17} /></button>}
         </aside>
       </div>
-      <button type="button" className="back-link tv-focusable live-back" onClick={onBack}><Icon name="ArrowLeft" size={20} />返回首页</button>
       {liveSourceOpen && (
         <div className="modal-scrim" role="dialog" aria-modal="true" aria-label="选择直播源">
           <div className="source-modal">
@@ -2353,9 +2388,25 @@ export function App() {
   };
 
   const navigate = (next) => {
+    if (next === page && !player) {
+      if (next === 'home') {
+        scrollWindowToTop({ smooth: true });
+        window.requestAnimationFrame(() => {
+          const heroPrimary = document.querySelector('.hero-actions .primary-action');
+          if (heroPrimary instanceof HTMLElement && !heroPrimary.disabled) {
+            focusWithoutScroll(heroPrimary);
+          } else {
+            focusPageEntry('home');
+          }
+        });
+      }
+      return;
+    }
+    delete lastFocusedItemIdRef.current[next];
     setPlayer(null);
     setPage(next);
     setHistory((items) => items[items.length - 1] === next ? items : [...items.slice(-5), next]);
+    scrollWindowToTop({ smooth: false });
   };
   const openDetail = (item) => {
     if (!item) return;
@@ -2364,6 +2415,7 @@ export function App() {
     setPlayer(null);
     setPage('detail');
     setHistory((items) => [...items.slice(-5), 'detail']);
+    scrollWindowToTop({ smooth: false });
   };
   const openPlayer = (item = selected, episode = 1) => {
     if (!item) return;

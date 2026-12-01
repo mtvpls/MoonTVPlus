@@ -1,6 +1,6 @@
 const FOCUSABLE_SELECTOR = 'button, input, select, [role="button"], [role="slider"], [tabindex]:not([tabindex="-1"])';
 const HIDDEN_CONTROLS_SELECTOR = '.controls-hidden .player-topbar, .controls-hidden .player-controls, .controls-hidden .player-center, .controls-hidden .live-stage-controls';
-const OVERLAY_SCOPE_SELECTOR = '.modal-scrim, .player-page, .live-stage.is-fullscreen, .live-fullscreen-channel-panel, .topbar';
+const OVERLAY_SCOPE_SELECTOR = '.modal-scrim, .player-page, .live-stage.is-fullscreen, .live-fullscreen-channel-panel';
 const TOPBAR_SAFE_TOP = 112;
 const VIEWPORT_SAFE_BOTTOM = 36;
 
@@ -151,13 +151,73 @@ export function focusableElements(scope = getActiveFocusScope()) {
   return [...scope.querySelectorAll(FOCUSABLE_SELECTOR)].filter(isFocusable);
 }
 
+export function scrollWindowToTop({ smooth = true } = {}) {
+  if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') return;
+  if (smooth) {
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    } catch {
+      // Fallback for older webOS engines that reject ScrollToOptions.
+    }
+  }
+  window.scrollTo(0, 0);
+}
+
+function scrollHorizontalRowIfNeeded(element) {
+  const row = element.closest?.('[data-tv-focus-row="horizontal"]');
+  if (!row || row.scrollWidth <= row.clientWidth) return;
+  const rowRect = row.getBoundingClientRect();
+  const elRect = element.getBoundingClientRect();
+  const pad = 48;
+  if (elRect.left < rowRect.left + pad) {
+    row.scrollLeft += elRect.left - (rowRect.left + pad);
+  } else if (elRect.right > rowRect.right - pad) {
+    row.scrollLeft += elRect.right - (rowRect.right - pad);
+  }
+}
+
 export function scrollElementIntoTvView(element) {
   if (!isHtmlElement(element)) return;
+  const hasWindow = typeof window !== 'undefined' && typeof element.getBoundingClientRect === 'function';
+  const isHomePage = typeof document !== 'undefined' && Boolean(document.querySelector('.home-page'));
+
+  if (element.closest?.('.hero')) {
+    if (hasWindow && window.scrollY > 0) {
+      scrollWindowToTop({ smooth: true });
+    }
+    return;
+  }
+
+  if (element.closest?.('.topbar')) {
+    if (hasWindow && isHomePage && window.scrollY > 0) {
+      scrollWindowToTop({ smooth: true });
+    }
+    return;
+  }
+
+  if (element.closest?.(OVERLAY_SCOPE_SELECTOR) || element.closest?.('.channel-list')) {
+    if (typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    return;
+  }
+
+  if (hasWindow && isHomePage && window.scrollY > 0 && element.closest?.('.home-content > .shelf:first-child')) {
+    const viewportHeight = window.innerHeight
+      || (typeof document !== 'undefined' ? document.documentElement?.clientHeight || 0 : 0);
+    const docBottom = element.getBoundingClientRect().bottom + window.scrollY;
+    if (viewportHeight > 0 && docBottom <= viewportHeight) {
+      scrollHorizontalRowIfNeeded(element);
+      scrollWindowToTop({ smooth: true });
+      return;
+    }
+  }
+
   if (typeof element.scrollIntoView === 'function') {
     element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-  if (typeof window === 'undefined' || typeof element.getBoundingClientRect !== 'function') return;
-  if (element.closest?.(OVERLAY_SCOPE_SELECTOR)) return;
+  if (!hasWindow) return;
 
   const rect = element.getBoundingClientRect();
   const viewportHeight = window.innerHeight
@@ -168,6 +228,10 @@ export function scrollElementIntoTvView(element) {
     window.scrollBy?.(0, rect.top - TOPBAR_SAFE_TOP);
   } else if (rect.bottom > viewportHeight - VIEWPORT_SAFE_BOTTOM) {
     window.scrollBy?.(0, rect.bottom - (viewportHeight - VIEWPORT_SAFE_BOTTOM));
+  }
+
+  if (isHomePage && window.scrollY > 0 && window.scrollY < 160) {
+    scrollWindowToTop({ smooth: true });
   }
 }
 
@@ -381,8 +445,37 @@ export function setupSpatialNavigation() {
         return;
       }
 
+      const activeInTopbar = Boolean(active.closest?.('.topbar'));
+      const isHomePage = Boolean(document.querySelector('.home-page'));
+
+      if (activeInTopbar && direction === 'down' && isHomePage) {
+        const heroEntry = findFirstFocusableBySelector(scope, '.hero-actions .primary-action');
+        if (heroEntry) {
+          focusWithoutScroll(heroEntry);
+          scrollElementIntoTvView(heroEntry);
+          event.preventDefault?.();
+          return;
+        }
+      }
+
       const candidates = focusableElements(scope).filter((element) => element !== active);
-      const best = findBestCandidate(active, candidates, direction);
+      const isHorizontal = direction === 'left' || direction === 'right';
+      const preferContentOverFixedTopbar = !activeInTopbar && (
+        isHorizontal
+        || (
+          direction === 'up'
+          && (window.scrollY > 0 || Boolean(active.closest?.('.home-content > .shelf:first-child')))
+        )
+      );
+
+      let best = null;
+      if (preferContentOverFixedTopbar) {
+        const nonTopbarCandidates = candidates.filter((element) => !element.closest?.('.topbar'));
+        best = findBestCandidate(active, nonTopbarCandidates, direction);
+      }
+      if (!best && (!isHorizontal || activeInTopbar)) {
+        best = findBestCandidate(active, candidates, direction);
+      }
       if (best) {
         focusWithoutScroll(best);
         scrollElementIntoTvView(best);
