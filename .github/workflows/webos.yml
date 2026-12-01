@@ -1,0 +1,200 @@
+name: Build webOS IPK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_title:
+        description: 'webOS 应用显示名称'
+        required: false
+        default: 'MoonTV+'
+        type: string
+      app_id:
+        description: 'webOS 应用 ID（反向域名格式，例如 com.moontvplus.webos）'
+        required: false
+        default: 'com.moontvplus.webos'
+        type: string
+      version:
+        description: '应用版本号（留空则沿用 apps/webos/appinfo.json 中的版本，例如 0.1.5）'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    name: Build webOS IPK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/webos/package-lock.json
+
+      - name: Install webOS app dependencies
+        working-directory: apps/webos
+        run: npm ci
+
+      - name: Install LG webOS CLI
+        run: |
+          npm install -g @webos-tools/cli
+          ares-package --version
+
+      - name: Apply optional app metadata overrides
+        working-directory: apps/webos
+        env:
+          INPUT_APP_TITLE: ${{ inputs.app_title }}
+          INPUT_APP_ID: ${{ inputs.app_id }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+
+          const appinfoPath = 'appinfo.json';
+          const pkgPath = 'package.json';
+
+          const appinfo = JSON.parse(fs.readFileSync(appinfoPath, 'utf8'));
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+
+          const appTitle = (process.env.INPUT_APP_TITLE ?? '').trim();
+          const appId = (process.env.INPUT_APP_ID ?? '').trim();
+          const version = (process.env.INPUT_VERSION ?? '').trim();
+
+          if (appTitle) {
+            if (/[\r\n]/.test(appTitle)) {
+              console.error('::error::app_title must be a single-line string.');
+              process.exit(1);
+            }
+            appinfo.title = appTitle;
+          }
+
+          if (appId) {
+            const appIdPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+            if (!appIdPattern.test(appId)) {
+              console.error(
+                `::error::Invalid app_id "${appId}". Expected lowercase reverse-domain format (e.g. com.moontvplus.webos).`
+              );
+              process.exit(1);
+            }
+            appinfo.id = appId;
+          }
+
+          if (version) {
+            const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+            if (!versionPattern.test(version)) {
+              console.error(
+                `::error::Invalid version "${version}". Expected webOS semantic version MAJOR.MINOR.PATCH (e.g. 0.1.5).`
+              );
+              process.exit(1);
+            }
+            appinfo.version = version;
+            pkg.version = version;
+          }
+
+          fs.writeFileSync(appinfoPath, `${JSON.stringify(appinfo, null, 2)}\n`, 'utf8');
+          fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+
+          console.log(
+            `Resolved webOS metadata: id=${appinfo.id}, version=${appinfo.version}, title=${appinfo.title}`
+          );
+          EOF
+
+      - name: Build and package webOS IPK
+        working-directory: apps/webos
+        run: |
+          rm -f *.ipk
+          npm run package:ipk
+
+      - name: Verify bundle and IPK integrity
+        working-directory: apps/webos
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          bundles=(dist/assets/index-*.js)
+          if [ "${#bundles[@]}" -eq 0 ]; then
+            echo "::error::No built JS bundle found matching dist/assets/index-*.js"
+            exit 1
+          fi
+
+          for bundle in "${bundles[@]}"; do
+            echo "Checking syntax: $bundle"
+            node --check "$bundle"
+          done
+
+          for asset in dist/assets/*.js; do
+            if grep -q 'import\.meta' "$asset"; then
+              echo "::error::Found unsupported import.meta in $asset"
+              exit 1
+            fi
+          done
+
+          if grep -q 'type="module"' dist/index.html; then
+            echo "::error::dist/index.html still contains type=\"module\" script tag"
+            exit 1
+          fi
+
+          if [ ! -f dist/appinfo.json ]; then
+            echo "::error::Missing staged dist/appinfo.json"
+            exit 1
+          fi
+
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+
+          const appinfo = JSON.parse(fs.readFileSync('appinfo.json', 'utf8'));
+          const ipkName = `${appinfo.id}_${appinfo.version}_all.ipk`;
+
+          if (!fs.existsSync(ipkName)) {
+            console.error(`::error::Expected IPK package not found: apps/webos/${ipkName}`);
+            process.exit(1);
+          }
+
+          const stats = fs.statSync(ipkName);
+          if (stats.size <= 0) {
+            console.error(`::error::IPK package is empty: apps/webos/${ipkName}`);
+            process.exit(1);
+          }
+
+          const sizeKiB = (stats.size / 1024).toFixed(1);
+          const sizeMiB = (stats.size / (1024 * 1024)).toFixed(2);
+          console.log(`Verified IPK: ${ipkName} (${stats.size} bytes / ${sizeKiB} KiB)`);
+
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          if (summaryPath) {
+            const esc = (value) => String(value).replace(/\|/g, '\\|').replace(/`/g, "'");
+            const summary = [
+              '## LG webOS IPK Build Summary',
+              '',
+              '| Field | Value |',
+              '| --- | --- |',
+              `| App Title | \`${esc(appinfo.title)}\` |`,
+              `| App ID | \`${esc(appinfo.id)}\` |`,
+              `| Version | \`${esc(appinfo.version)}\` |`,
+              `| IPK File | \`${esc(ipkName)}\` |`,
+              `| Size | ${sizeKiB} KiB (${sizeMiB} MiB, ${stats.size} bytes) |`,
+              '',
+            ].join('\n');
+            fs.appendFileSync(summaryPath, summary, 'utf8');
+          }
+          EOF
+
+      - name: Upload webOS IPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moontvplus-webos-ipk
+          path: apps/webos/*.ipk
+          if-no-files-found: error
+          retention-days: 30

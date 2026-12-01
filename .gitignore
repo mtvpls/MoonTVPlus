@@ -75,6 +75,3 @@ scripts/test
 
 .agents/
 skills-lock.json
-
-# Local-only webOS design documents and concept images
-/apps/webos/design/
