@@ -4,8 +4,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
 import {
-  isAnimeScheduleDataSource,
-  resolveAnimeScheduleDataSource,
+  isAnimeScheduleDataSourceSetting,
+  resolveAnimeScheduleDataSourceSetting,
 } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
@@ -215,7 +215,7 @@ export async function POST(request: NextRequest) {
         typeof BangumiImageBaseUrl !== 'string') ||
       (BangumiProxy !== undefined && typeof BangumiProxy !== 'string') ||
       (AnimeScheduleDataSource !== undefined &&
-        !isAnimeScheduleDataSource(AnimeScheduleDataSource)) ||
+        !isAnimeScheduleDataSourceSetting(AnimeScheduleDataSource)) ||
       (LiveChartProxy !== undefined && typeof LiveChartProxy !== 'string') ||
       (BannerDataSource !== undefined &&
         typeof BannerDataSource !== 'string') ||
@@ -324,7 +324,7 @@ export async function POST(request: NextRequest) {
       BangumiProxy: normalizeApiBaseUrl(BangumiProxy),
       AnimeScheduleDataSource:
         AnimeScheduleDataSource ??
-        resolveAnimeScheduleDataSource(
+        resolveAnimeScheduleDataSourceSetting(
           adminConfig.SiteConfig.AnimeScheduleDataSource
         ),
       LiveChartProxy: normalizeApiBaseUrl(LiveChartProxy),

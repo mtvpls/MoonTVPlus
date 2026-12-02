@@ -1,13 +1,18 @@
-import type { AnimeScheduleDataSource } from './admin.types';
+import type { AnimeScheduleDataSourceSetting } from './admin.types';
 
-export function isAnimeScheduleDataSource(
+export function isAnimeScheduleDataSourceSetting(
   value: unknown
-): value is AnimeScheduleDataSource {
-  return value === 'anilist' || value === 'bangumi' || value === 'yuc';
+): value is AnimeScheduleDataSourceSetting {
+  return (
+    value === 'anilist' ||
+    value === 'bangumi' ||
+    value === 'yuc' ||
+    value === 'auto'
+  );
 }
 
-export function resolveAnimeScheduleDataSource(
+export function resolveAnimeScheduleDataSourceSetting(
   value?: unknown
-): AnimeScheduleDataSource {
-  return isAnimeScheduleDataSource(value) ? value : 'anilist';
+): AnimeScheduleDataSourceSetting {
+  return isAnimeScheduleDataSourceSetting(value) ? value : 'anilist';
 }

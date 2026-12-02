@@ -79,7 +79,7 @@ import {
   OpenListExtraSource,
 } from '@/lib/admin.types';
 import { getAdminVideoSources } from '@/lib/admin-video-sources';
-import { resolveAnimeScheduleDataSource } from '@/lib/anime-schedule-source';
+import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { BookSource } from '@/lib/book.types';
 import {
@@ -11513,7 +11513,7 @@ const SiteConfigComponent = ({
     BangumiApiBaseUrl: 'https://api.bgm.tv',
     BangumiImageBaseUrl: '',
     BangumiProxy: '',
-    AnimeScheduleDataSource: resolveAnimeScheduleDataSource(),
+    AnimeScheduleDataSource: resolveAnimeScheduleDataSourceSetting(),
     LiveChartProxy: '',
     BannerDataSource: 'Douban',
     RecommendationDataSource: 'Mixed',
@@ -11645,7 +11645,7 @@ const SiteConfigComponent = ({
           config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv',
         BangumiImageBaseUrl: config.SiteConfig.BangumiImageBaseUrl || '',
         BangumiProxy: config.SiteConfig.BangumiProxy || '',
-        AnimeScheduleDataSource: resolveAnimeScheduleDataSource(
+        AnimeScheduleDataSource: resolveAnimeScheduleDataSourceSetting(
           config.SiteConfig.AnimeScheduleDataSource
         ),
         LiveChartProxy: config.SiteConfig.LiveChartProxy || '',
@@ -12707,19 +12707,21 @@ const SiteConfigComponent = ({
             </label>
             <select
               id='anime-schedule-data-source'
-              value={resolveAnimeScheduleDataSource(
+              value={resolveAnimeScheduleDataSourceSetting(
                 siteSettings.AnimeScheduleDataSource
               )}
               onChange={(event) => {
                 const value = event.target.value;
                 setSiteSettings((prev) => ({
                   ...prev,
-                  AnimeScheduleDataSource: resolveAnimeScheduleDataSource(value),
+                  AnimeScheduleDataSource:
+                    resolveAnimeScheduleDataSourceSetting(value),
                 }));
               }}
               className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
             >
               <option value='anilist'>AniList（默认）</option>
+              <option value='auto'>自动</option>
               <option value='bangumi'>Bangumi + LiveChart</option>
               <option value='yuc'>YUC（長門番堂）</option>
             </select>

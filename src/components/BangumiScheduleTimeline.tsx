@@ -9,7 +9,7 @@ import {
   GetAniListScheduleData,
   indexBangumiTitles,
 } from '@/lib/anilist-schedule.client';
-import { resolveAnimeScheduleDataSource } from '@/lib/anime-schedule-source';
+import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import {
   BangumiScheduleData,
   BangumiScheduleItem,
@@ -118,6 +118,11 @@ function TimelineVideoCard({
 
 /** 与星期选择器的 value 保持一致：'Mon'..'Sun'，索引即 BGM 星期（0=周一） */
 const WEEKDAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const AUTO_SOURCES: readonly AnimeScheduleDataSource[] = [
+  'anilist',
+  'bangumi',
+  'yuc',
+];
 
 interface BangumiScheduleTimelineProps {
   /** 当前选中的星期，如 'Mon'；只展示这一天的时刻表 */
@@ -131,8 +136,11 @@ function BangumiScheduleTimeline({
     typeof window === 'undefined'
       ? undefined
       : window.RUNTIME_CONFIG?.ANIME_SCHEDULE_DATA_SOURCE;
-  const source = resolveAnimeScheduleDataSource(runtimeSource);
-  const [data, setData] = useState<BangumiScheduleData | null>(null);
+  const sourceSetting = resolveAnimeScheduleDataSourceSetting(runtimeSource);
+  const [schedule, setSchedule] = useState<{
+    source: AnimeScheduleDataSource;
+    data: BangumiScheduleData;
+  } | null>(null);
   const [bangumiTitles, setBangumiTitles] = useState<BangumiTitleIndex>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -144,7 +152,7 @@ function BangumiScheduleTimeline({
     setLoading(true);
     setError('');
 
-    if (source !== 'bangumi') {
+    if (sourceSetting !== 'bangumi') {
       GetBangumiCalendarData()
         .then((calendar) => {
           if (active) setBangumiTitles(indexBangumiTitles(calendar));
@@ -152,37 +160,57 @@ function BangumiScheduleTimeline({
         .catch(() => undefined);
     }
 
-    const result =
-      source === 'anilist'
-        ? GetAniListScheduleData()
-        : GetBangumiScheduleData(source).then((data) => ({
-            data,
-            expiresAt: undefined,
-          }));
-    result
-      .then(({ data, expiresAt }) => {
-        if (!active) return;
-        setData(data);
-        setLoading(false);
-        if (expiresAt !== undefined) {
-          refreshTimer = window.setTimeout(
-            () => setRequest((previous) => previous + 1),
-            Math.max(0, expiresAt - Date.now())
-          );
+    async function loadSchedule() {
+      const sources = sourceSetting === 'auto' ? AUTO_SOURCES : [sourceSetting];
+      let lastError: unknown;
+
+      for (const source of sources) {
+        try {
+          const { data, expiresAt } =
+            source === 'anilist'
+              ? await GetAniListScheduleData()
+              : {
+                  data: await GetBangumiScheduleData(source),
+                  expiresAt: undefined,
+                };
+          if (!active) return;
+          if (
+            sourceSetting === 'auto' &&
+            !data.online?.length &&
+            !data.days.some((day) =>
+              day.slots.some((slot) => slot.items.length > 0)
+            )
+          ) {
+            throw new Error(`${source} 没有可用的放送时刻`);
+          }
+
+          setSchedule({ source, data });
+          setLoading(false);
+          if (expiresAt !== undefined) {
+            refreshTimer = window.setTimeout(
+              () => setRequest((previous) => previous + 1),
+              Math.max(0, expiresAt - Date.now())
+            );
+          }
+          return;
+        } catch (err) {
+          if (!active) return;
+          lastError = err;
         }
-      })
-      .catch((err) => {
-        if (!active) return;
-        console.error('获取时刻表失败:', err);
-        setError('时刻表加载失败，请稍后重试');
-        setLoading(false);
-      });
+      }
+
+      console.error('获取时刻表失败:', lastError);
+      setError('时刻表加载失败，请稍后重试');
+      setLoading(false);
+    }
+
+    void loadSchedule();
 
     return () => {
       active = false;
       window.clearTimeout(refreshTimer);
     };
-  }, [request, source]);
+  }, [request, sourceSetting]);
 
   if (loading) {
     return <TimelineSkeleton />;
@@ -202,7 +230,9 @@ function BangumiScheduleTimeline({
     );
   }
 
-  if (!data) return null;
+  if (!schedule) return null;
+
+  const { source, data } = schedule;
 
   const dayIndex = WEEKDAY_ORDER.indexOf(weekday);
   const day = data.days[dayIndex] ?? data.days[0];
