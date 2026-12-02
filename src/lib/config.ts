@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, no-console, @typescript-eslint/no-non-null-assertion */
 
 import { getAdminVideoSourceKeys } from '@/lib/admin-video-sources';
+import { resolveAnimeScheduleDataSource } from '@/lib/anime-schedule-source';
 import { db } from '@/lib/db';
 import { normalizeApiBaseUrl } from '@/lib/url';
 
@@ -347,6 +348,7 @@ async function getInitConfig(
         process.env.NEXT_PUBLIC_BANGUMI_IMAGE_BASE_URL ||
         '',
       BangumiProxy: process.env.BANGUMI_PROXY || '',
+      AnimeScheduleDataSource: resolveAnimeScheduleDataSource(),
       LiveChartProxy: process.env.LIVECHART_PROXY || '',
       // 本地设置云同步模式（全局）：off=关闭 manual=手动 auto=自动
       LocalSettingsSyncMode: 'off',
@@ -605,6 +607,9 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   if (adminConfig.SiteConfig.DanmakuAutoLoadDefault === undefined) {
     adminConfig.SiteConfig.DanmakuAutoLoadDefault = true;
   }
+  adminConfig.SiteConfig.AnimeScheduleDataSource = resolveAnimeScheduleDataSource(
+    adminConfig.SiteConfig.AnimeScheduleDataSource
+  );
   if (adminConfig.SiteConfig.LiveChartProxy === undefined) {
     adminConfig.SiteConfig.LiveChartProxy = process.env.LIVECHART_PROXY || '';
   }

@@ -79,6 +79,7 @@ import {
   OpenListExtraSource,
 } from '@/lib/admin.types';
 import { getAdminVideoSources } from '@/lib/admin-video-sources';
+import { resolveAnimeScheduleDataSource } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { BookSource } from '@/lib/book.types';
 import {
@@ -424,6 +425,7 @@ interface SiteConfig {
   BangumiApiBaseUrl?: string;
   BangumiImageBaseUrl?: string;
   BangumiProxy?: string;
+  AnimeScheduleDataSource?: AdminConfig['SiteConfig']['AnimeScheduleDataSource'];
   LiveChartProxy?: string;
   BannerDataSource?: string;
   RecommendationDataSource?: string;
@@ -11511,6 +11513,7 @@ const SiteConfigComponent = ({
     BangumiApiBaseUrl: 'https://api.bgm.tv',
     BangumiImageBaseUrl: '',
     BangumiProxy: '',
+    AnimeScheduleDataSource: resolveAnimeScheduleDataSource(),
     LiveChartProxy: '',
     BannerDataSource: 'Douban',
     RecommendationDataSource: 'Mixed',
@@ -11642,6 +11645,9 @@ const SiteConfigComponent = ({
           config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv',
         BangumiImageBaseUrl: config.SiteConfig.BangumiImageBaseUrl || '',
         BangumiProxy: config.SiteConfig.BangumiProxy || '',
+        AnimeScheduleDataSource: resolveAnimeScheduleDataSource(
+          config.SiteConfig.AnimeScheduleDataSource
+        ),
         LiveChartProxy: config.SiteConfig.LiveChartProxy || '',
         BannerDataSource: config.SiteConfig.BannerDataSource || 'Douban',
         RecommendationDataSource:
@@ -12689,6 +12695,36 @@ const SiteConfigComponent = ({
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
               用于服务器代理访问 Bangumi API。Cloudflare
               部署环境下不会使用该代理。
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor='anime-schedule-data-source'
+              className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+            >
+              时刻表数据源
+            </label>
+            <select
+              id='anime-schedule-data-source'
+              value={resolveAnimeScheduleDataSource(
+                siteSettings.AnimeScheduleDataSource
+              )}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSiteSettings((prev) => ({
+                  ...prev,
+                  AnimeScheduleDataSource: resolveAnimeScheduleDataSource(value),
+                }));
+              }}
+              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+            >
+              <option value='anilist'>AniList（默认）</option>
+              <option value='bangumi'>Bangumi + LiveChart</option>
+              <option value='yuc'>YUC（長門番堂）</option>
+            </select>
+            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+              仅影响动漫时刻表，不影响每日放送卡片。保存后刷新页面生效。
             </p>
           </div>
 

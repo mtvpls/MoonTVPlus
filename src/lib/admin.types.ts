@@ -1,3 +1,5 @@
+export type AnimeScheduleDataSource = 'anilist' | 'bangumi' | 'yuc';
+
 /** 备用 OpenList 源（可添加无限条，路径用「源名@路径」指定） */
 export interface OpenListExtraSource {
   name: string; // 源名字，唯一、非空、不含 @
@@ -51,6 +53,7 @@ export interface AdminConfig {
     BangumiApiBaseUrl?: string;
     BangumiImageBaseUrl?: string;
     BangumiProxy?: string;
+    AnimeScheduleDataSource?: AnimeScheduleDataSource;
     LiveChartProxy?: string;
     BannerDataSource?: string; // 轮播图数据源：TMDB、TX 或 Douban
     RecommendationDataSource?: string; // 更多推荐数据源：Douban、TMDB、Mixed

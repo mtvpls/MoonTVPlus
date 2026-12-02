@@ -2,6 +2,11 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
+import type { AdminConfig } from '@/lib/admin.types';
+import {
+  isAnimeScheduleDataSource,
+  resolveAnimeScheduleDataSource,
+} from '@/lib/anime-schedule-source';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
@@ -55,6 +60,7 @@ export async function POST(request: NextRequest) {
       BangumiApiBaseUrl,
       BangumiImageBaseUrl,
       BangumiProxy,
+      AnimeScheduleDataSource,
       LiveChartProxy,
       BannerDataSource,
       RecommendationDataSource,
@@ -124,6 +130,7 @@ export async function POST(request: NextRequest) {
       BangumiApiBaseUrl?: string;
       BangumiImageBaseUrl?: string;
       BangumiProxy?: string;
+      AnimeScheduleDataSource?: AdminConfig['SiteConfig']['AnimeScheduleDataSource'];
       LiveChartProxy?: string;
       BannerDataSource?: string;
       RecommendationDataSource?: string;
@@ -207,6 +214,8 @@ export async function POST(request: NextRequest) {
       (BangumiImageBaseUrl !== undefined &&
         typeof BangumiImageBaseUrl !== 'string') ||
       (BangumiProxy !== undefined && typeof BangumiProxy !== 'string') ||
+      (AnimeScheduleDataSource !== undefined &&
+        !isAnimeScheduleDataSource(AnimeScheduleDataSource)) ||
       (LiveChartProxy !== undefined && typeof LiveChartProxy !== 'string') ||
       (BannerDataSource !== undefined &&
         typeof BannerDataSource !== 'string') ||
@@ -313,6 +322,11 @@ export async function POST(request: NextRequest) {
       BangumiApiBaseUrl: normalizeApiBaseUrl(BangumiApiBaseUrl),
       BangumiImageBaseUrl: normalizeApiBaseUrl(BangumiImageBaseUrl),
       BangumiProxy: normalizeApiBaseUrl(BangumiProxy),
+      AnimeScheduleDataSource:
+        AnimeScheduleDataSource ??
+        resolveAnimeScheduleDataSource(
+          adminConfig.SiteConfig.AnimeScheduleDataSource
+        ),
       LiveChartProxy: normalizeApiBaseUrl(LiveChartProxy),
       BannerDataSource,
       RecommendationDataSource,
