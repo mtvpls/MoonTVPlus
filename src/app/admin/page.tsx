@@ -89,6 +89,7 @@ import {
 import { MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { getWebSearchProvider } from '@/lib/web-search-config';
+import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import AnimeSubscriptionComponent from '@/components/AnimeSubscriptionComponent';
 import CorrectDialog from '@/components/CorrectDialog';
@@ -11484,9 +11485,12 @@ const SiteConfigComponent = ({
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
   const [showEnableCommentsModal, setShowEnableCommentsModal] = useState(false);
-  const [bangumiProxyScript, setBangumiProxyScript] = useState('');
-  const [bangumiProxyScriptCopied, setBangumiProxyScriptCopied] =
-    useState(false);
+  const {
+    preview: bangumiProxyScriptPreview,
+    handleToggle: handleBangumiProxyScriptToggle,
+    copyScript: copyBangumiProxyScript,
+    copyLabel: bangumiProxyScriptCopyLabel,
+  } = useBangumiProxyScript();
   const [siteSettings, setSiteSettings] = useState<SiteConfig>({
     SiteName: '',
     Announcement: '',
@@ -11604,15 +11608,6 @@ const SiteConfigComponent = ({
         return null;
     }
   };
-
-  useEffect(() => {
-    fetch('/scripts/bangumi-proxy.worker.js')
-      .then((response) => (response.ok ? response.text() : ''))
-      .then(setBangumiProxyScript)
-      .catch((error) => {
-        console.error('加载 Bangumi Workers 脚本失败:', error);
-      });
-  }, []);
 
   useEffect(() => {
     if (config?.SiteConfig) {
@@ -11748,12 +11743,10 @@ const SiteConfigComponent = ({
   };
 
   const handleCopyBangumiProxyScript = async () => {
-    if (!bangumiProxyScript) return;
     try {
-      await navigator.clipboard.writeText(bangumiProxyScript);
-      setBangumiProxyScriptCopied(true);
-      showSuccess('已复制 Bangumi Workers 脚本', showAlert);
-      setTimeout(() => setBangumiProxyScriptCopied(false), 2000);
+      if (await copyBangumiProxyScript()) {
+        showSuccess('已复制 Bangumi Workers 脚本', showAlert);
+      }
     } catch (error) {
       console.error('复制 Bangumi Workers 脚本失败:', error);
       showError('复制失败', showAlert);
@@ -12751,7 +12744,10 @@ const SiteConfigComponent = ({
             </p>
           </div>
 
-          <details className='group rounded-lg border border-green-200 bg-green-50/60 p-4 dark:border-green-900/50 dark:bg-green-900/10'>
+          <details
+            onToggle={handleBangumiProxyScriptToggle}
+            className='group rounded-lg border border-green-200 bg-green-50/60 p-4 dark:border-green-900/50 dark:bg-green-900/10'
+          >
             <summary className='flex cursor-pointer list-none items-start justify-between gap-3'>
               <div className='min-w-0'>
                 <label className='block text-sm font-medium text-gray-700 dark:text-gray-300'>
@@ -12770,20 +12766,16 @@ const SiteConfigComponent = ({
                     e.stopPropagation();
                     handleCopyBangumiProxyScript();
                   }}
-                  disabled={!bangumiProxyScript}
-                  className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-700'
                 >
                   <Copy className='h-3.5 w-3.5' />
-                  {bangumiProxyScriptCopied ? '已复制' : '复制脚本'}
+                  {bangumiProxyScriptCopyLabel}
                 </button>
                 <ChevronDown className='h-4 w-4 text-green-600 transition-transform group-open:rotate-180 dark:text-green-400' />
               </div>
             </summary>
             <pre className='mt-3 max-h-48 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-300'>
-              <code>
-                {bangumiProxyScript ||
-                  '正在加载 /scripts/bangumi-proxy.worker.js ...'}
-              </code>
+              <code>{bangumiProxyScriptPreview}</code>
             </pre>
           </details>
         </div>
