@@ -2,6 +2,7 @@
 
 'use client';
 
+import type ArtplayerInstance from 'artplayer';
 import { AlertCircle, ArrowLeft, Cloud, FileText, Heart, Keyboard, Link2, Loader2, Play, RefreshCw, Router, Search, Sparkles, Star, Users, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -301,6 +302,17 @@ const VIDEO_LOAD_STEPS: LoadingStep[] = [
 function printLinePreferenceLog(event: string, data: Record<string, unknown>) {
   // 电视浏览器和部分日志面板会把额外的对象参数转成 [object Object]。
   console.log(`[线路优选] ${event} ${JSON.stringify(data)}`);
+}
+
+function syncAnime4KCanvasAspectRatio(
+  player: ArtplayerInstance,
+  canvas: HTMLCanvasElement
+) {
+  const { width, height, margin } = player.video.style;
+  canvas.style.width = width || '100%';
+  canvas.style.height = height || '100%';
+  canvas.style.margin = margin;
+  canvas.style.objectFit = player.aspectRatio === 'default' ? 'contain' : 'fill';
 }
 
 function PlayPageClient() {
@@ -2590,6 +2602,7 @@ function PlayPageClient() {
 
   const artPlayerRef = useRef<any>(null);
   const artRef = useRef<HTMLDivElement | null>(null);
+  const videoAspectRatioRef = useRef<ArtplayerInstance['aspectRatio']>('default');
   // 换集重建播放器前记住网页全屏状态，新播放器 ready 后恢复
   const restoreWebFullscreenOnReadyRef = useRef(false);
 
@@ -5314,7 +5327,8 @@ function PlayPageClient() {
 
   // 初始化Anime4K超分
   const initAnime4K = async () => {
-    if (!artPlayerRef.current?.video) return;
+    const player = artPlayerRef.current as ArtplayerInstance | null;
+    if (!player) return;
 
     let outputCanvas: HTMLCanvasElement | null = null; // 在外层声明，以便错误处理中清理
 
@@ -5326,7 +5340,7 @@ function PlayPageClient() {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
 
-      const video = artPlayerRef.current.video as HTMLVideoElement;
+      const { video } = player;
 
       // 等待视频元数据加载完成
       if (!video.videoWidth || !video.videoHeight) {
@@ -5355,7 +5369,7 @@ function PlayPageClient() {
 
       // 创建输出canvas（显示给用户的）
       outputCanvas = document.createElement('canvas');
-      const container = artPlayerRef.current.template.$video.parentElement;
+      const container = player.template.$player;
 
       outputCanvas.width = Math.floor(video.videoWidth * scale); // 确保是整数
       outputCanvas.height = Math.floor(video.videoHeight * scale);
@@ -5368,11 +5382,8 @@ function PlayPageClient() {
       }
 
       outputCanvas.style.position = 'absolute';
-      outputCanvas.style.top = '0';
-      outputCanvas.style.left = '0';
-      outputCanvas.style.width = '100%';
-      outputCanvas.style.height = '100%';
-      outputCanvas.style.objectFit = 'contain';
+      outputCanvas.style.inset = '0';
+      syncAnime4KCanvasAspectRatio(player, outputCanvas);
       outputCanvas.style.cursor = 'pointer';
       outputCanvas.style.zIndex = '1';
       // 确保canvas背景透明，避免Firefox中的渲染问题
@@ -5446,6 +5457,7 @@ function PlayPageClient() {
         controller,
         canvas: outputCanvas,
       };
+      syncAnime4KCanvasAspectRatio(player, outputCanvas);
       syncAnime4KCanvasFlip();
 
       console.log('Anime4K超分已启用，模式:', anime4kModeRef.current, '倍数:', scale);
@@ -8369,6 +8381,7 @@ function PlayPageClient() {
 
         // 创建新的播放器实例
         Artplayer.PLAYBACK_RATE = PLAYBACK_RATE_OPTIONS;
+        Artplayer.ASPECT_RATIO = ['default', '21:9', '16:9', '16:10', '4:3', '1:1', '9:16'];
         Artplayer.USE_RAF = true;
 
         // 获取当前集的字幕
@@ -8378,7 +8391,7 @@ function PlayPageClient() {
         const savedSubtitleSize = typeof window !== 'undefined' ? localStorage.getItem('subtitleSize') || '2em' : '2em';
         currentSubtitleLabelRef.current = defaultSubtitle?.label || '关闭';
 
-        artPlayerRef.current = new Artplayer({
+        const player = new Artplayer({
           container: artRef.current!,
           url: videoUrl,
           ...(getVideoType(videoUrl) ? { type: getVideoType(videoUrl) } : {}),
@@ -8396,7 +8409,7 @@ function PlayPageClient() {
           flip: true,
           // 观影室房员隐藏倍速设置，由房主同步控制
           playbackRate: !playSync.shouldDisableControls,
-          aspectRatio: false,
+          aspectRatio: true,
           fullscreen: !isIOS,  // iOS 禁用原生全屏按钮，避免触发系统播放器
           fullscreenWeb: true,  // 保留网页全屏按钮（所有平台）
           ...(shouldUseNativeInitialSubtitle ? {
@@ -9654,7 +9667,29 @@ function PlayPageClient() {
           ],
         });
 
-        artPlayerRef.current.on('destroy', () => {
+        artPlayerRef.current = player;
+
+        player.on('aspectRatio', (ratio) => {
+          videoAspectRatioRef.current = ratio;
+          const canvas = anime4kRef.current?.canvas;
+          if (canvas) syncAnime4KCanvasAspectRatio(player, canvas);
+        });
+
+        if (videoAspectRatioRef.current !== 'default') {
+          player.aspectRatio = videoAspectRatioRef.current;
+          player.notice.show = '';
+        }
+
+        // 选集面板展开或收起时，播放器会变宽或变窄，此时窗口尺寸不变。
+        const aspectRatioResizeObserver = typeof ResizeObserver === 'undefined'
+          ? null
+          : new ResizeObserver(() => {
+            if (player.aspectRatio !== 'default') player.emit('resize');
+          });
+        aspectRatioResizeObserver?.observe(player.template.$player);
+
+        player.on('destroy', () => {
+          aspectRatioResizeObserver?.disconnect();
           clearPlayerTimeouts();
         });
 
