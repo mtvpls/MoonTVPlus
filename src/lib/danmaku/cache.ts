@@ -24,9 +24,13 @@ export interface DanmakuCacheData {
 }
 
 // 生成缓存键（title + episodeIndex）
-export function generateCacheKey(title: string, episodeIndex: number): string {
-  // 使用 | 分隔符连接 title 和 episodeIndex
-  return `${title}|${episodeIndex}`;
+export function generateCacheKey(
+  title: string,
+  episodeIndex: number,
+  episodeOffset = 0
+): string {
+  const key = `${title}|${episodeIndex}`;
+  return episodeOffset ? `${key}|offset=${episodeOffset}` : key;
 }
 
 // 获取弹幕缓存失效时间（毫秒）
@@ -88,7 +92,8 @@ export async function saveDanmakuToCache(
     episodeTitle?: string;
     searchKeyword?: string;
     danmakuCount?: number;
-  }
+  },
+  episodeOffset = 0
 ): Promise<void> {
   // 验证参数
   if (!title || title.trim() === '') {
@@ -112,7 +117,7 @@ export async function saveDanmakuToCache(
     const transaction = db.transaction([STORE_NAME], 'readwrite');
     const objectStore = transaction.objectStore(STORE_NAME);
 
-    const cacheKey = generateCacheKey(title, episodeIndex);
+    const cacheKey = generateCacheKey(title, episodeIndex, episodeOffset);
     const cacheData: DanmakuCacheData = {
       cacheKey,
       comments,
@@ -162,7 +167,8 @@ export async function saveDanmakuToCache(
 // 从缓存获取弹幕
 export async function getDanmakuFromCache(
   title: string,
-  episodeIndex: number
+  episodeIndex: number,
+  episodeOffset = 0
 ): Promise<{
   comments: DanmakuComment[];
   metadata?: {
@@ -186,7 +192,7 @@ export async function getDanmakuFromCache(
     const transaction = db.transaction([STORE_NAME], 'readonly');
     const objectStore = transaction.objectStore(STORE_NAME);
 
-    const cacheKey = generateCacheKey(title, episodeIndex);
+    const cacheKey = generateCacheKey(title, episodeIndex, episodeOffset);
 
     return new Promise((resolve, reject) => {
       const request = objectStore.get(cacheKey);

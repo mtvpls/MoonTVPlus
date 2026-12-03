@@ -20,6 +20,7 @@ import React, {
   useState,
 } from 'react';
 
+import type { DanmakuOffsets } from '@/lib/danmaku/offsets';
 import type { DanmakuComment,DanmakuEpisode,DanmakuSelection } from '@/lib/danmaku/types';
 import { generateStorageKey, getCachedPlayRecordsSnapshot } from '@/lib/db.client';
 import { isEpisodeHiddenByFilter } from '@/lib/episode-filter';
@@ -315,6 +316,8 @@ interface EpisodeSelectorProps {
   /** 弹幕相关 */
   onDanmakuSelect?: (selection: DanmakuSelection) => void;
   currentDanmakuSelection?: DanmakuSelection | null;
+  danmakuOffsets?: DanmakuOffsets;
+  onDanmakuOffsetChange?: (field: keyof DanmakuOffsets, value: number) => void;
   onUploadDanmaku?: (comments: DanmakuComment[]) => void;
   /** 手动选集弹幕时回传该源的完整分集列表，供刷新分集标题 */
   onDanmakuEpisodesLoaded?: (episodes: DanmakuEpisode[]) => void;
@@ -354,6 +357,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onSmartSourceCandidatesChange,
   onDanmakuSelect,
   currentDanmakuSelection,
+  danmakuOffsets,
+  onDanmakuOffsetChange,
   onUploadDanmaku,
   onDanmakuEpisodesLoaded,
   isRoomMember = false,
@@ -1614,6 +1619,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             currentEpisodeIndex={value - 1}
             onDanmakuSelect={onDanmakuSelect}
             currentSelection={currentDanmakuSelection || null}
+            offsets={danmakuOffsets}
+            onOffsetChange={onDanmakuOffsetChange}
             onUploadDanmaku={onUploadDanmaku}
             onEpisodesLoaded={onDanmakuEpisodesLoaded}
           />
