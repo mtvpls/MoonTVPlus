@@ -232,6 +232,7 @@ interface JassubSubtitleInstance {
 }
 
 const PLAYBACK_RATE_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const AUTO_PLAY_NEXT_STORAGE_KEY = 'autoPlayNextEpisode';
 const HARMONY_HLS_PLAYBACK_MODE_KEY = 'harmony_hls_playback_mode';
 const NETDISK_HLS_PLAYBACK_MODE_KEY = 'netdisk_hls_playback_mode';
 const JASSUB_ASSET_BASE = '/assets/jassub';
@@ -620,6 +621,16 @@ function PlayPageClient() {
     skipConfig.intro_time,
     skipConfig.outro_time,
   ]);
+
+  const autoPlayNextRef = useRef(true);
+  useEffect(() => {
+    try {
+      autoPlayNextRef.current =
+        localStorage.getItem(AUTO_PLAY_NEXT_STORAGE_KEY) !== 'false';
+    } catch {
+      // 无法读取本地设置时保持默认开启。
+    }
+  }, []);
 
   // 快捷快进（P 键和控制栏按钮，默认 90 秒）
   const [quickForwardSeconds, setQuickForwardSeconds] = useState(() =>
@@ -2848,6 +2859,16 @@ function PlayPageClient() {
   playSyncRef.current = playSync;
 
   useEffect(() => {
+    const setting = artPlayerRef.current?.setting.find('auto-play-next');
+    if (!setting) return;
+
+    const isRoomMember = playSync.shouldDisableControls;
+    setting.switch = !isRoomMember && autoPlayNextRef.current;
+    setting.tooltip = isRoomMember ? '等待房主同步' : '';
+    setting.$item.setAttribute('aria-disabled', String(isRoomMember));
+  }, [playSync.shouldDisableControls]);
+
+  useEffect(() => {
     return () => smartSourceCheckRef.current?.abort();
   }, [detail, currentEpisodeIndex, playSync.shouldDisableControls]);
 
@@ -3230,6 +3251,7 @@ function PlayPageClient() {
     artPlayerRef.current.setting.add({
       name: 'subtitle-selector',
       html: '字幕',
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 9.17a3 3 0 1 0 0 5.66"/><path d="M17 9.17a3 3 0 1 0 0 5.66"/><rect x="2" y="5" width="20" height="14" rx="2"/></svg>',
       selector: subtitleOptions,
       onSelect: function (item: any) {
         if (!artPlayerRef.current) {
@@ -8675,6 +8697,7 @@ function PlayPageClient() {
         const shouldUseNativeInitialSubtitle = !!defaultSubtitle && !isCustomRendererSourceSubtitle(defaultSubtitle);
         const savedSubtitleSize = typeof window !== 'undefined' ? localStorage.getItem('subtitleSize') || '2em' : '2em';
         currentSubtitleLabelRef.current = defaultSubtitle?.label || '关闭';
+        const isRoomMember = playSyncRef.current?.shouldDisableControls ?? false;
 
         const player = new Artplayer({
           container: artRef.current!,
@@ -9058,6 +9081,34 @@ function PlayPageClient() {
               '<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MCIgaGVpZ2h0PSI1MCIgdmlld0JveD0iMCAwIDUwIDUwIj48cGF0aCBkPSJNMjUuMjUxIDYuNDYxYy0xMC4zMTggMC0xOC42ODMgOC4zNjUtMTguNjgzIDE4LjY4M2g0LjA2OGMwLTguMDcgNi41NDUtMTQuNjE1IDE0LjYxNS0xNC42MTVWNi40NjF6IiBmaWxsPSIjMDA5Njg4Ij48YW5pbWF0ZVRyYW5zZm9ybSBhdHRyaWJ1dGVOYW1lPSJ0cmFuc2Zvcm0iIGF0dHJpYnV0ZVR5cGU9IlhNTCIgZHVyPSIxcyIgZnJvbT0iMCAyNSAyNSIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIHRvPSIzNjAgMjUgMjUiIHR5cGU9InJvdGF0ZSIvPjwvcGF0aD48L3N2Zz4=">',
           },
           settings: [
+            {
+              name: 'auto-play-next',
+              html: '自动连播',
+              icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 15 3-3-3-3"/><path d="m8 15 3-3-3-3"/><circle cx="12" cy="12" r="10"/></svg>',
+              switch: !isRoomMember && autoPlayNextRef.current,
+              tooltip: isRoomMember ? '等待房主同步' : '',
+              mounted(element) {
+                element.setAttribute(
+                  'aria-disabled',
+                  String(playSyncRef.current?.shouldDisableControls ?? false)
+                );
+              },
+              onSwitch() {
+                if (playSyncRef.current?.shouldDisableControls) return false;
+
+                const enabled = !autoPlayNextRef.current;
+                autoPlayNextRef.current = enabled;
+                try {
+                  localStorage.setItem(
+                    AUTO_PLAY_NEXT_STORAGE_KEY,
+                    String(enabled)
+                  );
+                } catch {
+                  // 无法写入本地设置时，本次切换仍然生效。
+                }
+                return enabled;
+              },
+            },
             {
               html: '去广告',
               icon: '<text x="50%" y="50%" font-size="20" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#ffffff">AD</text>',
@@ -10103,6 +10154,7 @@ function PlayPageClient() {
 
             artPlayerRef.current.setting.add({
               html: '字幕大小',
+              icon: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>',
               selector: [
                 { html: '小', size: '1em' },
                 { html: '中', size: '2em' },
@@ -11203,12 +11255,14 @@ function PlayPageClient() {
 
           // 跳过片尾
           if (
+            !playSyncRef.current?.shouldDisableControls &&
             skipConfigRef.current.outro_time < 0 &&
             duration > 0 &&
             currentTime >
             artPlayerRef.current.duration + skipConfigRef.current.outro_time
           ) {
             if (
+              autoPlayNextRef.current &&
               currentEpisodeIndexRef.current <
               (detailRef.current?.episodes?.length || 1) - 1
             ) {
@@ -11286,14 +11340,11 @@ function PlayPageClient() {
 
         // 监听视频播放结束事件，自动播放下一集（房员禁用）
         artPlayerRef.current.on('video:ended', () => {
-          // 房员禁用自动播放下一集
-          if (playSync.shouldDisableControls) {
-            console.log('[PlayPage] Member cannot auto-play next episode');
-            if (artPlayerRef.current) {
-              artPlayerRef.current.notice.show = '等待房主切换下一集';
-            }
+          if (playSyncRef.current?.shouldDisableControls) {
+            player.notice.show = '等待房主切换下一集';
             return;
           }
+          if (!autoPlayNextRef.current) return;
 
           const d = detailRef.current;
           const idx = currentEpisodeIndexRef.current;
@@ -11309,8 +11360,16 @@ function PlayPageClient() {
             const isFiltered = episodeTitle && isEpisodeFilteredByTitle(episodeTitle);
 
             if (!isFiltered) {
-              setTimeout(() => {
-                setCurrentEpisodeIndex(nextIdx);
+              schedulePlayerTimeout(() => {
+                if (
+                  autoPlayNextRef.current &&
+                  !playSyncRef.current?.shouldDisableControls &&
+                  artPlayerRef.current === player &&
+                  currentEpisodeIndexRef.current === idx &&
+                  player.video.ended
+                ) {
+                  setCurrentEpisodeIndex(nextIdx);
+                }
               }, 1000);
               return;
             }
