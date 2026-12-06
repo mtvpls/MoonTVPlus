@@ -1,7 +1,6 @@
 'use client';
 
 import { Clock3, Heart, ImageOff } from 'lucide-react';
-import { useState } from 'react';
 
 import { addMusicSongToPlaylist, playMusicLater, playMusicSong } from '@/lib/music/actions';
 import { cn } from '@/lib/cn';
@@ -9,6 +8,7 @@ import { songKey, useNowPlaying } from '@/lib/music/now-playing';
 import { musicSources } from '@/lib/music/shared';
 import type { Song } from '@/lib/music/types';
 
+import MusicCover from './MusicCover';
 import {
   MUSIC_ART_BROKEN,
   MUSIC_ICON_BUTTON,
@@ -60,10 +60,7 @@ function SongRow({
   /** 行尾追加的动作（"我的歌单"里的移除）。渲染在同一格里，不改列数。 */
   extraActions?: React.ReactNode;
 }) {
-  const [coverFailed, setCoverFailed] = useState(false);
-
   const playing = nowPlaying !== null && nowPlaying === songKey(song);
-  const cover = song.pic && !coverFailed ? song.pic : '';
   const duration = formatDuration(song);
   const label = sourceLabel(song.platform);
 
@@ -84,22 +81,17 @@ function SongRow({
       <span className={MUSIC_ROW_INDEX}>{String(index + 1).padStart(2, '0')}</span>
 
       <span className={MUSIC_ROW_ART}>
-        {cover ? (
-          <img
-            src={cover}
-            alt=''
-            loading='lazy'
-            referrerPolicy='no-referrer'
-            onError={() => setCoverFailed(true)}
-            className='h-full w-full object-cover'
-          />
-        ) : (
-          // 歌曲的封面和歌单一样是实打实给的，走到这儿只有一个原因：图挂了。
-          // 所以是一个破图记号，不是"这个位置该有张图"的留白（那是热榜套面的事）。
-          <span className={MUSIC_ART_BROKEN}>
-            <ImageOff className='h-3.5 w-3.5' strokeWidth={1.6} />
-          </span>
-        )}
+        <MusicCover
+          cover={song.pic}
+          alt=''
+          loading='lazy'
+          className='h-full w-full object-cover'
+          fallback={(
+            <span className={MUSIC_ART_BROKEN}>
+              <ImageOff className='h-3.5 w-3.5' strokeWidth={1.6} />
+            </span>
+          )}
+        />
       </span>
 
       <span className={MUSIC_ROW_TEXT}>

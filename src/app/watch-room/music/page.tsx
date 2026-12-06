@@ -1,9 +1,14 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import MusicCover from '@/components/music/MusicCover';
+import { toPlaybackSong } from '@/lib/music/playback';
+import { createMusicPlayback } from '@/lib/music/player';
 
 import { useWatchRoomContext } from '@/components/WatchRoomProvider';
+
 import type { MusicQueueItem, MusicSyncState } from '@/types/watch-room';
 
 interface LyricLine {
@@ -18,20 +23,6 @@ const SPECTRUM_REFERENCE_VOLUME = 10;
 const SPECTRUM_MIN_VOLUME = 5;
 const SPECTRUM_MAX_REFERENCE_VOLUME = 15;
 const SPECTRUM_IDLE_LEVEL = 0.04;
-
-function buildStreamUrl(song: MusicQueueItem, quality: string) {
-  const params = new URLSearchParams({
-    songId: song.id,
-    source: song.platform,
-    quality,
-    songmid: song.songmid || song.id.split('_').slice(1).join('_'),
-    name: song.name,
-    artist: song.artist,
-  });
-
-  if (song.durationText) params.set('durationText', song.durationText);
-  return `/api/music/v2/stream?${params.toString()}`;
-}
 
 function parseLyricText(text: string) {
   const map = new Map<number, string>();
@@ -76,6 +67,10 @@ function parseLyric(lyricText = '', tlyricText = ''): LyricLine[] {
 function adjustedTime(state: Pick<MusicSyncState, 'currentTime' | 'updatedAt'>, playing: boolean) {
   if (!playing) return state.currentTime;
   return Math.max(0, state.currentTime + (Date.now() - state.updatedAt) / 1000);
+}
+
+function playbackKey(state: MusicSyncState) {
+  return `${state.song.platform}:${state.song.id}:${state.quality}`;
 }
 
 function formatTime(time: number) {
@@ -176,7 +171,7 @@ function AudioSpectrumCanvas({
 
 const VINYL_NEEDLE_SVG = `url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 130"><path d="M21,21 C21,65 86,70 86,100" fill="none" stroke="rgba(0,0,0,0.28)" stroke-width="6" stroke-linecap="round"/><path d="M20,20 C20,65 85,70 85,100" fill="none" stroke="%23e0e0e0" stroke-width="4.5" stroke-linecap="round"/><path d="M19,20 C19,65 84,70 84,100" fill="none" stroke="%23fff" stroke-width="1.5" stroke-linecap="round"/><g transform="translate(85, 100) rotate(25)"><rect x="-6" y="0" width="12" height="18" rx="2" fill="%23ccc"/><rect x="-4" y="5" width="8" height="14" rx="1" fill="%23333"/><rect x="-2" y="16" width="4" height="5" rx="1" fill="%23d43c33"/></g><circle cx="20" cy="20" r="10" fill="%23f0f0f0" stroke="%23ccc" stroke-width="1"/><circle cx="20" cy="20" r="4" fill="%23fff"/><circle cx="20" cy="20" r="1.5" fill="%23999"/></svg>')`;
 
-function VinylTurntable({ song, isPlaying }: { song: MusicQueueItem; isPlaying: boolean }) {
+function VinylTurntable({ song, cover, isPlaying }: { song: MusicQueueItem; cover?: string; isPlaying: boolean }) {
   return (
     <div className="relative mx-auto mt-12 mb-5 flex h-[280px] w-[280px] items-center justify-center md:mt-16 md:mb-8 md:h-[340px] md:w-[340px]">
       <div
@@ -207,11 +202,13 @@ function VinylTurntable({ song, isPlaying }: { song: MusicQueueItem; isPlaying: 
         />
         <div className="pointer-events-none absolute left-[18%] top-[10%] h-[42%] w-[22%] rotate-[-28deg] rounded-full bg-white/10 blur-md" />
         <div className="relative z-10 flex h-[158px] w-[158px] items-center justify-center overflow-hidden rounded-full border-[5px] border-black bg-zinc-800 md:h-[192px] md:w-[192px]">
-          {song.pic ? (
-            <img src={song.pic} alt={song.name} className="h-full w-full rounded-full object-cover" />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-4xl text-zinc-500">♪</div>
-          )}
+          <MusicCover
+            cover={cover}
+            originalCover={song.pic}
+            alt={song.name}
+            className="h-full w-full rounded-full object-cover"
+            fallback={<div className="flex h-full w-full items-center justify-center text-4xl text-zinc-500">♪</div>}
+          />
         </div>
         <div className="absolute z-20 h-3 w-3 rounded-full bg-zinc-950 ring-1 ring-white/30" />
       </div>
@@ -224,14 +221,13 @@ export default function WatchRoomMusicPage() {
   const watchRoom = useWatchRoomContext();
   const { currentRoom, isOwner, socket } = watchRoom;
   const audioRef = useRef<HTMLAudioElement>(null);
+  const playbackRef = useRef<ReturnType<typeof createMusicPlayback> | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const frameRef = useRef<number | null>(null);
   const lastSongKeyRef = useRef('');
   const volumeRef = useRef(100);
-  const playbackRequestIdRef = useRef(0);
-  const lyricRequestIdRef = useRef(0);
   const mobileLyricsContainerRef = useRef<HTMLDivElement>(null);
   const desktopLyricsContainerRef = useRef<HTMLDivElement>(null);
   const mobileVolumeControlRef = useRef<HTMLDivElement>(null);
@@ -240,30 +236,30 @@ export default function WatchRoomMusicPage() {
   const [state, setState] = useState<MusicSyncState | null>(() => (
     currentRoom?.currentState?.type === 'music' ? currentRoom.currentState : null
   ));
+  const [playbackCover, setPlaybackCover] = useState<string>();
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [needsActivation, setNeedsActivation] = useState(true);
+  const [playbackError, setPlaybackError] = useState('');
   const [volume, setVolume] = useState(100);
   const [isDark, setIsDark] = useState(true);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'cover' | 'lyrics'>('cover');
   const [bars, setBars] = useState<number[]>(() => Array.from({ length: SPECTRUM_BIN_COUNT }, () => SPECTRUM_IDLE_LEVEL));
 
-  useEffect(() => {
-    const nextState =
-      currentRoom?.roomType === 'music' && currentRoom.currentState?.type === 'music'
-        ? currentRoom.currentState
-        : null;
-
-    setState((prev) => {
-      if (prev === nextState) return prev;
-      return nextState;
-    });
-
-    if (!nextState) {
-      playbackRequestIdRef.current += 1;
+  const syncRoomState = useCallback((nextState: MusicSyncState | null) => {
+    if (!nextState || playbackKey(nextState) !== lastSongKeyRef.current) {
+      playbackRef.current?.dispose();
+      playbackRef.current = null;
+      lastSongKeyRef.current = '';
       audioRef.current?.pause();
+      setPlaybackError('');
+      setPlaybackCover(undefined);
+    }
+
+    setState(nextState);
+    if (!nextState) {
       setCurrentTime(0);
       setDuration(0);
       return;
@@ -273,7 +269,15 @@ export default function WatchRoomMusicPage() {
     if (Number.isFinite(nextState.song.duration) && nextState.song.duration) {
       setDuration(nextState.song.duration);
     }
-  }, [currentRoom?.currentState, currentRoom?.id, currentRoom?.roomType]);
+  }, []);
+
+  useEffect(() => {
+    syncRoomState(
+      currentRoom?.roomType === 'music' && currentRoom.currentState?.type === 'music'
+        ? currentRoom.currentState
+        : null
+    );
+  }, [currentRoom?.currentState, currentRoom?.id, currentRoom?.roomType, syncRoomState]);
 
   const currentLyricIndex = useMemo(() => {
     let index = -1;
@@ -356,123 +360,80 @@ export default function WatchRoomMusicPage() {
     if (audioContextRef.current.state === 'suspended') await audioContextRef.current.resume();
   };
 
-  const applyPlaybackState = async (nextState: MusicSyncState) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    const requestId = ++playbackRequestIdRef.current;
-
-    const key = `${nextState.song.platform}:${nextState.song.id}:${nextState.quality}`;
-    if (key !== lastSongKeyRef.current) {
-      lastSongKeyRef.current = key;
-      const lyricRequestId = ++lyricRequestIdRef.current;
-      audio.src = buildStreamUrl(nextState.song, nextState.quality);
-      audio.load();
-      setLyrics([]);
-
-      fetch('/api/music/v2/lyric', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          song: {
-            songId: nextState.song.id,
-            source: nextState.song.platform,
-            name: nextState.song.name,
-            singer: nextState.song.artist,
-            songmid: nextState.song.songmid,
-          },
-        }),
-      })
-        .then((res) => res.json())
-        .then((data) => {
-          if (lyricRequestId !== lyricRequestIdRef.current) return;
-          if (!data.success) return;
-          const lyricText = typeof data.data?.lyric === 'string' ? data.data.lyric : data.data?.lyric?.lyric ?? '';
-          const tlyricText = typeof data.data?.tlyric === 'string' ? data.data.tlyric : data.data?.lyric?.tlyric ?? '';
-          setLyrics(parseLyric(lyricText, tlyricText));
-        })
-        .catch(() => undefined);
-    }
-
-    if (requestId !== playbackRequestIdRef.current) return;
-
-    const targetTime = adjustedTime(nextState, nextState.isPlaying);
-    const seek = () => {
-      if (requestId !== playbackRequestIdRef.current) return;
-      if (Number.isFinite(targetTime) && Math.abs(audio.currentTime - targetTime) > 0.8) {
-        audio.currentTime = Math.min(targetTime, Number.isFinite(audio.duration) ? Math.max(0, audio.duration - 0.25) : targetTime);
-      }
-    };
-
-    if (audio.readyState >= 1) seek();
-    else audio.addEventListener('loadedmetadata', seek, { once: true });
-
-    if (requestId !== playbackRequestIdRef.current) return;
-
-    if (nextState.isPlaying && !needsActivation) {
-      await ensureAnalyser();
-      if (requestId !== playbackRequestIdRef.current) return;
-      try {
-        await audio.play();
-      } catch {
-        if (requestId === playbackRequestIdRef.current) {
-          setNeedsActivation(true);
-        }
-      }
-      if (requestId !== playbackRequestIdRef.current || !nextState.isPlaying) {
-        audio.pause();
-      }
-    } else {
-      audio.pause();
-    }
-  };
-
   useEffect(() => {
-    if (!state) return;
-    void applyPlaybackState(state);
+    const audio = audioRef.current;
+    if (!state || !audio) return;
+
+    const key = playbackKey(state);
+    const position = () => adjustedTime(state, state.isPlaying);
+    const playing = state.isPlaying && !needsActivation;
+    if (playbackRef.current && lastSongKeyRef.current === key) {
+      playbackRef.current.seek(position, 0.8);
+      playbackRef.current.setPlaying(playing);
+      return;
+    }
+
+    playbackRef.current?.dispose();
+    lastSongKeyRef.current = key;
+    const playback = createMusicPlayback(audio, {
+      song: toPlaybackSong(state.song),
+      quality: state.quality,
+      proxy: true,
+      position,
+      playing,
+      onMetadata: ({ song, play, lyric }) => {
+        setPlaybackCover(play?.cover || song.cover);
+        setLyrics(parseLyric(lyric.lyric, lyric.tlyric));
+      },
+      onAutoplayBlocked: () => setNeedsActivation(true),
+      onError: setPlaybackError,
+    });
+    playbackRef.current = playback;
+    setLyrics([]);
+    void playback.start();
   }, [state, needsActivation]);
 
   useEffect(() => {
     if (!socket) return;
 
-    const handleState = (nextState: MusicSyncState) => {
-      setState(nextState);
-      setCurrentTime(adjustedTime(nextState, nextState.isPlaying));
-      if (Number.isFinite(nextState.song.duration) && nextState.song.duration) {
-        setDuration(nextState.song.duration);
-      }
-    };
-    socket.on('music:change', handleState);
-    socket.on('music:update', handleState);
-    socket.on('music:queue', handleState);
-    socket.on('music:play', handleState);
-    socket.on('music:pause', handleState);
-    socket.on('music:seek', handleState);
+    socket.on('music:change', syncRoomState);
+    socket.on('music:update', syncRoomState);
+    socket.on('music:queue', syncRoomState);
+    socket.on('music:play', syncRoomState);
+    socket.on('music:pause', syncRoomState);
+    socket.on('music:seek', syncRoomState);
 
     return () => {
-      socket.off('music:change', handleState);
-      socket.off('music:update', handleState);
-      socket.off('music:queue', handleState);
-      socket.off('music:play', handleState);
-      socket.off('music:pause', handleState);
-      socket.off('music:seek', handleState);
+      socket.off('music:change', syncRoomState);
+      socket.off('music:update', syncRoomState);
+      socket.off('music:queue', syncRoomState);
+      socket.off('music:play', syncRoomState);
+      socket.off('music:pause', syncRoomState);
+      socket.off('music:seek', syncRoomState);
     };
-  }, [socket]);
+  }, [socket, syncRoomState]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
-    const onDuration = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+    const onTimeUpdate = () => {
+      if (playbackRef.current) setCurrentTime(playbackRef.current.getPosition());
+    };
+    const onDuration = () => {
+      if (Number.isFinite(audio.duration)) setDuration(audio.duration);
+    };
+    const onEnded = () => playbackRef.current?.setPlaying(false);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('durationchange', onDuration);
     audio.addEventListener('loadedmetadata', onDuration);
-    audio.addEventListener('ended', () => audio.pause());
+    audio.addEventListener('ended', onEnded);
 
     return () => {
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('durationchange', onDuration);
       audio.removeEventListener('loadedmetadata', onDuration);
+      audio.removeEventListener('ended', onEnded);
     };
   }, []);
 
@@ -495,17 +456,17 @@ export default function WatchRoomMusicPage() {
 
     frameRef.current = window.requestAnimationFrame(tick);
     return () => {
+      playbackRef.current?.dispose();
+      playbackRef.current = null;
       if (frameRef.current) window.cancelAnimationFrame(frameRef.current);
       audioContextRef.current?.close().catch(() => undefined);
     };
   }, []);
 
-  const activate = async () => {
+  const activate = () => {
     setNeedsActivation(false);
-    await ensureAnalyser();
-    if (state?.isPlaying) {
-      audioRef.current?.play().catch(() => setNeedsActivation(true));
-    }
+    playbackRef.current?.setPlaying(Boolean(state?.isPlaying));
+    void ensureAnalyser().catch(() => undefined);
   };
 
   const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
@@ -531,9 +492,12 @@ export default function WatchRoomMusicPage() {
       `}</style>
       <audio ref={audioRef} className="hidden" />
 
-      {song?.pic && (
-        <img src={song.pic} alt="" className={`absolute inset-0 h-full w-full object-cover blur-3xl ${isDark ? 'opacity-20' : 'opacity-12'}`} />
-      )}
+      <MusicCover
+        cover={playbackCover}
+        originalCover={song?.pic}
+        alt=""
+        className={`absolute inset-0 h-full w-full object-cover blur-3xl ${isDark ? 'opacity-20' : 'opacity-12'}`}
+      />
       <div className={`absolute inset-0 ${isDark ? 'bg-zinc-950/80' : 'bg-white/75'}`} />
 
       <section className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-6">
@@ -559,11 +523,13 @@ export default function WatchRoomMusicPage() {
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-zinc-800">
-                        {song.pic ? (
-                          <img src={song.pic} alt={song.name} className="h-full w-full object-cover" />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-base text-zinc-500">♪</div>
-                        )}
+                        <MusicCover
+                          cover={playbackCover}
+                          originalCover={song.pic}
+                          alt={song.name}
+                          className="h-full w-full object-cover"
+                          fallback={<div className="flex h-full w-full items-center justify-center text-base text-zinc-500">♪</div>}
+                        />
                       </div>
                       <div className="min-w-0">
                         <div className="truncate text-sm font-semibold">{song.name}</div>
@@ -602,7 +568,7 @@ export default function WatchRoomMusicPage() {
                 {showCoverPanel ? (
                   <div className={`rounded-2xl border px-4 py-4 ${isDark ? 'border-white/10 bg-black/20' : 'border-zinc-200 bg-white/80 shadow-sm'}`}>
                     <div className="flex flex-col gap-4">
-                      <VinylTurntable song={song} isPlaying={Boolean(state?.isPlaying)} />
+                      <VinylTurntable song={song} cover={playbackCover} isPlaying={Boolean(state?.isPlaying)} />
                       <AudioSpectrumCanvas bars={bars} compact volume={volume} />
                       <div className="flex items-center gap-2 text-xs tabular-nums">
                         <span className={`w-10 ${isDark ? 'text-zinc-500' : 'text-zinc-600'}`}>{formatTime(currentTime)}</span>
@@ -688,7 +654,7 @@ export default function WatchRoomMusicPage() {
                       </div>
                     </div>
                   </div>
-                  <VinylTurntable song={song} isPlaying={Boolean(state?.isPlaying)} />
+                  <VinylTurntable song={song} cover={playbackCover} isPlaying={Boolean(state?.isPlaying)} />
                   <AudioSpectrumCanvas bars={bars} compact volume={volume} />
                   <div className="mt-4 text-center">
                     <h1 className="truncate text-xl font-bold md:text-3xl">{song.name}</h1>
@@ -739,6 +705,12 @@ export default function WatchRoomMusicPage() {
           <div className={`flex flex-1 items-center justify-center ${isDark ? 'text-zinc-400' : 'text-zinc-500'}`}>等待房主播放音乐</div>
         )}
       </section>
+
+      {playbackError && song && (
+        <p role="status" className="fixed bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-lg bg-zinc-900/90 px-4 py-2 text-center text-sm text-white">
+          {playbackError}
+        </p>
+      )}
 
       {needsActivation && song && (
         <div className={`absolute inset-0 z-20 flex items-center justify-center backdrop-blur ${isDark ? 'bg-black/70' : 'bg-white/60'}`}>

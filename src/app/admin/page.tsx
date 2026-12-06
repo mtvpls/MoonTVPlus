@@ -17680,6 +17680,7 @@ const MusicConfigComponent = ({
   const [baseUrl, setBaseUrl] = useState('');
   const [token, setToken] = useState('');
   const [proxyEnabled, setProxyEnabled] = useState(true);
+  const [crossPlatformFallback, setCrossPlatformFallback] = useState(false);
   const [showMusicDisclaimer, setShowMusicDisclaimer] = useState(false);
   const [musicCountdown, setMusicCountdown] = useState(10);
 
@@ -17689,6 +17690,7 @@ const MusicConfigComponent = ({
       setBaseUrl(config.MusicConfig.BaseUrl || '');
       setToken(config.MusicConfig.Token || '');
       setProxyEnabled(config.MusicConfig.ProxyEnabled ?? true);
+      setCrossPlatformFallback(config.MusicConfig.CrossPlatformFallback === true);
     }
   }, [config]);
 
@@ -17717,6 +17719,7 @@ const MusicConfigComponent = ({
             BaseUrl: normalizedBaseUrl,
             Token: token.trim(),
             ProxyEnabled: proxyEnabled,
+            CrossPlatformFallback: crossPlatformFallback,
           }),
         });
 
@@ -17867,10 +17870,10 @@ const MusicConfigComponent = ({
         <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
           <div>
             <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-              启用播放代理
+              音乐页播放代理
             </h3>
             <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              开启后走服务器代理并设置浏览器永久缓存，关闭后将每次都解析播放链接
+              开启后，本站音乐页通过服务器转发音频。关闭后，音乐页直接连接音源。
             </p>
           </div>
           <label className='relative inline-flex items-center cursor-pointer'>
@@ -17878,6 +17881,27 @@ const MusicConfigComponent = ({
               type='checkbox'
               checked={proxyEnabled}
               onChange={(e) => setProxyEnabled(e.target.checked)}
+              className='sr-only peer'
+            />
+            <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
+          </label>
+        </div>
+
+        <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
+          <div>
+            <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
+              播放失败时自动跨平台换源
+            </h3>
+            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
+              开启后，播放失败时会在其他音乐平台查找同一首歌并尝试播放
+            </p>
+          </div>
+          <label className='relative inline-flex shrink-0 items-center cursor-pointer'>
+            <input
+              type='checkbox'
+              aria-label='播放失败时自动跨平台换源'
+              checked={crossPlatformFallback}
+              onChange={(e) => setCrossPlatformFallback(e.target.checked)}
               className='sr-only peer'
             />
             <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>

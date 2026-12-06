@@ -1131,9 +1131,11 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       BaseUrl: '',
       Token: '',
       ProxyEnabled: true,
+      CrossPlatformFallback: false,
     };
-  } else if (adminConfig.MusicConfig.ProxyEnabled === undefined) {
-    adminConfig.MusicConfig.ProxyEnabled = true;
+  } else {
+    adminConfig.MusicConfig.ProxyEnabled ??= true;
+    adminConfig.MusicConfig.CrossPlatformFallback ??= false;
   }
 
   if (!adminConfig.OPDSConfig) {
