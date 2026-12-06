@@ -449,12 +449,6 @@ export interface AdminConfig {
     Token?: string; // lxserver x-user-token
     ProxyEnabled?: boolean; // 是否走 stream 代理
     CrossPlatformFallback?: boolean;
-    OpenListCacheEnabled?: boolean;
-    OpenListCacheURL?: string;
-    OpenListCacheUsername?: string;
-    OpenListCachePassword?: string;
-    OpenListCachePath?: string;
-    OpenListCacheProxyEnabled?: boolean;
   };
   AnimeSubscriptionConfig?: {
     Enabled: boolean; // 是否启用追番功能
