@@ -2195,7 +2195,7 @@ function LivePageClient() {
           container: artRef.current,
           url: targetUrl,
           poster: currentChannel.logo,
-          volume: 0.7,
+          volume: 1,
           isLive: true, // 设置为直播模式
           muted: false,
           autoplay: true,

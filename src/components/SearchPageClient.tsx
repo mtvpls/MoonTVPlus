@@ -33,6 +33,7 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { inferPlayType, normalizePlayTitle } from '@/lib/play-source-search';
 import { SearchResult } from '@/lib/types';
 import {
   appendSpecialSourceParam,
@@ -379,59 +380,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     return order === 'asc' ? aNum - bNum : bNum - aNum;
   };
 
-  // 规范化标题用于聚合（去除特殊符号、括号、空格和全角空格）
-  const normalizeTitle = (title: string) => {
-    return title
-      .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
-      .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
-      .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
-  };
-
-  // 辅助函数：获取视频类型
-  const getType = (item: SearchResult): 'movie' | 'tv' => {
-    // 1. Emby 和 OpenList 源：使用 type_name（基于 TMDB，最可靠）
-    if (
-      item.source === 'emby' ||
-      item.source?.startsWith('emby_') ||
-      item.source === 'openlist'
-    ) {
-      return item.type_name === '电影' ? 'movie' : 'tv';
-    }
-
-    // 2. API 采集源：综合判断
-    const typeName = item.type_name?.toLowerCase() || '';
-
-    // 2.1 明确包含"电影"或"movie"或"片"的，判断为电影
-    if (
-      typeName.includes('电影') ||
-      typeName.includes('movie') ||
-      (typeName.endsWith('片') && !typeName.includes('动漫'))
-    ) {
-      return 'movie';
-    }
-
-    // 2.2 包含"剧"、"动漫"、"综艺"等关键词的，判断为剧集
-    if (
-      typeName.includes('剧') ||
-      typeName.includes('动漫') ||
-      typeName.includes('综艺') ||
-      typeName.includes('anime')
-    ) {
-      return 'tv';
-    }
-
-    // 2.3 检查 episodes_titles：如果包含"第X集"，判断为剧集
-    if (item.episodes_titles && item.episodes_titles.length > 0) {
-      const firstTitle = item.episodes_titles[0] || '';
-      if (/第\d+集|第\d+话|EP?\d+/i.test(firstTitle)) {
-        return 'tv';
-      }
-    }
-
-    // 2.4 兜底：使用集数（最不可靠；懒详情源用备注里解析出的集数）
-    return getEpisodeCount(item) === 1 ? 'movie' : 'tv';
-  };
-
   // 辅助函数：检查标题是否包含搜索词（用于精确搜索）
   const titleContainsQuery = (title: string, query: string): boolean => {
     if (!exactSearch) return true; // 如果未开启精确搜索，不过滤
@@ -457,9 +405,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const preliminaryMap = new Map<string, SearchResult[]>();
 
     allExactSearchResults.forEach((item) => {
-      const normalizedTitle = normalizeTitle(item.title);
-      const type = getType(item);
-      const preliminaryKey = `${normalizedTitle}-${type}`;
+      const normalizedTitle = normalizePlayTitle(item.title);
+      const type = inferPlayType(item);
+      const preliminaryKey = `${normalizedTitle}-${type ?? 'unknown'}`;
 
       const arr = preliminaryMap.get(preliminaryKey) || [];
       arr.push(item);
@@ -922,7 +870,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     title: string;
     poster: string;
     year?: string;
-    type: 'movie' | 'tv';
+    type?: 'movie' | 'tv';
     episodes?: number;
     sourceName?: string;
     sourceNames?: string[];
@@ -994,7 +942,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   {item.title}
                 </h3>
                 <div className='mt-2 flex flex-wrap gap-2'>
-                  {renderTag(
+                  {item.type && renderTag(
                     item.type === 'movie' ? '电影' : '剧集',
                     'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300'
                   )}
@@ -2314,20 +2262,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                               const { episodes, source_names, douban_id } =
                                 computeGroupStats(group);
 
-                              const lastDashIndex = mapKey.lastIndexOf('-');
-                              const secondLastDashIndex = mapKey.lastIndexOf(
-                                '-',
-                                lastDashIndex - 1
-                              );
-                              const type =
-                                secondLastDashIndex > 0
-                                  ? (mapKey.substring(
-                                      secondLastDashIndex + 1,
-                                      lastDashIndex
-                                    ) as 'movie' | 'tv')
-                                  : episodes === 1
-                                  ? 'movie'
-                                  : 'tv';
+                              const type = inferPlayType(group[0]);
 
                               if (!groupStatsRef.current.has(mapKey)) {
                                 groupStatsRef.current.set(mapKey, {
@@ -2391,8 +2326,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                               );
                             })
                           : filteredAllResults.map((item) => {
-                              const type =
-                                getEpisodeCount(item) > 1 ? 'tv' : 'movie';
+                              const type = inferPlayType(item);
                               const itemIsAnime = isAnimeCategoryText(
                                 item.type_name,
                                 item.class

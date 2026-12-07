@@ -114,7 +114,7 @@ import {
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
-import { streamPlaySources } from '@/lib/play-source-search';
+import { createPlaySourceMatcher, inferPlayType, matchesPlayTitleAndYear, normalizePlayTitle, streamPlaySources } from '@/lib/play-source-search';
 import { collectQuickSamples } from '@/lib/quick-source-preference';
 import { base58Decode, getVideoResolutionFromM3u8, processImageUrl, SpeedTestError } from '@/lib/utils';
 import {
@@ -178,6 +178,26 @@ interface PlayFallbackRecommendation {
   episodes?: number;
   sourceNames: string[];
   doubanId?: number;
+}
+
+async function loadBridgeDetail(source: SearchResult, requestSignal: AbortSignal) {
+  const params = new URLSearchParams({ source: source.source, id: source.id, title: source.title });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  requestSignal.addEventListener('abort', abort, { once: true });
+  if (requestSignal.aborted) abort();
+  const timeout = setTimeout(abort, 15000);
+  try {
+    const response = await fetch(appendSpecialSourceParam(`/api/source-detail?${params}`), {
+      signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const detail = await response.json() as SearchResult;
+    if (getTVBoxBridgeLines(detail).some((line) => line.episodes.length)) return { ...source, ...detail };
+  } finally {
+    clearTimeout(timeout);
+    requestSignal.removeEventListener('abort', abort);
+  }
 }
 
 type PlaybackSelection = { source: SearchResult; testedLine?: string };
@@ -2379,8 +2399,7 @@ function PlayPageClient() {
   const playRecordJumpDismissedRef = useRef(false); // 记录用户是否已经关闭过跳转按钮
   const playRecordJumpLayerRef = useRef<any>(null); // 保存跳转按钮层的引用
   const playRecordJumpInitialCheckRef = useRef(true); // 记录是否是首次检查播放记录
-  // 上次使用的音量，默认 0.7
-  const lastVolumeRef = useRef<number>(0.7);
+  const lastVolumeRef = useRef<number | null>(null);
   // 上次使用的播放速率，默认 1.0
   const lastPlaybackRateRef = useRef<number>(loadSavedPlaybackRate());
   // 目标集地址挂载后，才处理就绪事件和续播，避免旧视频事件覆盖新进度。
@@ -3412,26 +3431,6 @@ function PlayPageClient() {
           getTVBoxBridgeLines(source).length === 0
       )
       .slice(0, TVBOX_BRIDGE_MAX_SEARCH_SOURCES);
-
-    const loadBridgeDetail = async (source: SearchResult, requestSignal: AbortSignal) => {
-      const params = new URLSearchParams({ source: source.source, id: source.id, title: source.title });
-      const controller = new AbortController();
-      const abort = () => controller.abort();
-      requestSignal.addEventListener('abort', abort, { once: true });
-      if (requestSignal.aborted) abort();
-      const timeout = setTimeout(abort, 15000);
-      try {
-        const response = await fetch(appendSpecialSourceParam(`/api/source-detail?${params}`), {
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const detail = await response.json() as SearchResult;
-        if (getTVBoxBridgeLines(detail).length) return { ...source, ...detail };
-      } finally {
-        clearTimeout(timeout);
-        requestSignal.removeEventListener('abort', abort);
-      }
-    };
 
     if (!quick && bridgeSourcesNeedingDetail.length > 0) {
       const detailByKey = new Map<string, SearchResult>();
@@ -5685,56 +5684,12 @@ function PlayPageClient() {
       }
     };
 
-    // 规范化标题用于聚合（去除特殊符号、括号、空格和全角空格）
-    const normalizeTitle = (title: string) => {
-      return title
-        .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
-        .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
-        .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
-    };
-
-    // 辅助函数：获取视频类型
-    const getType = (item: SearchResult): 'movie' | 'tv' => {
-      // 1. Emby 和 OpenList 源：使用 type_name（基于 TMDB，最可靠）
-      if (item.source === 'emby' || item.source?.startsWith('emby_') || item.source === 'openlist') {
-        return item.type_name === '电影' ? 'movie' : 'tv';
-      }
-
-      // 2. API 采集源：综合判断
-      const typeName = item.type_name?.toLowerCase() || '';
-
-      // 2.1 明确包含"电影"或"movie"或"片"的，判断为电影
-      if (typeName.includes('电影') || typeName.includes('movie') ||
-        typeName.endsWith('片') && !typeName.includes('动漫')) {
-        return 'movie';
-      }
-
-      // 2.2 包含"剧"、"动漫"、"综艺"等关键词的，判断为剧集
-      if (typeName.includes('剧') || typeName.includes('动漫') ||
-        typeName.includes('综艺') || typeName.includes('anime')) {
-        return 'tv';
-      }
-
-      // 2.3 检查 episodes_titles：如果包含"第X集"，判断为剧集
-      if (item.episodes_titles && item.episodes_titles.length > 0) {
-        const firstTitle = item.episodes_titles[0] || '';
-        if (/第\d+集|第\d+话|EP?\d+/i.test(firstTitle)) {
-          return 'tv';
-        }
-      }
-
-      // 2.4 兜底：使用集数（最不可靠；懒详情源 episodes 为空，退回 vod_total）
-      const episodeCount = item.episodes?.length || item.vod_total || 0;
-      return episodeCount === 1 ? 'movie' : 'tv';
-    };
-
-
     const buildFallbackRecommendations = (items: SearchResult[], query: string): PlayFallbackRecommendation[] => {
-      const typedItems = searchType ? items.filter((item) => getType(item) === searchType) : items;
+      const typedItems = searchType ? items.filter((item) => inferPlayType(item) === searchType) : items;
       const preliminaryMap = new Map<string, SearchResult[]>();
 
       typedItems.forEach((item) => {
-        const preliminaryKey = `${normalizeTitle(item.title).toLowerCase()}-${getType(item)}`;
+        const preliminaryKey = `${normalizePlayTitle(item.title).toLowerCase()}-${inferPlayType(item)}`;
         const group = preliminaryMap.get(preliminaryKey) || [];
         group.push(item);
         preliminaryMap.set(preliminaryKey, group);
@@ -5814,12 +5769,12 @@ function PlayPageClient() {
         }
       });
 
-      const normalizedQuery = normalizeTitle(query).toLowerCase();
+      const normalizedQuery = normalizePlayTitle(query).toLowerCase();
 
       return finalRecommendations
         .sort((a, b) => {
-          const aContains = normalizeTitle(a.item.title).toLowerCase().includes(normalizedQuery) ? 1 : 0;
-          const bContains = normalizeTitle(b.item.title).toLowerCase().includes(normalizedQuery) ? 1 : 0;
+          const aContains = normalizePlayTitle(a.item.title).toLowerCase().includes(normalizedQuery) ? 1 : 0;
+          const bContains = normalizePlayTitle(b.item.title).toLowerCase().includes(normalizedQuery) ? 1 : 0;
           if (bContains !== aContains) return bContains - aContains;
           if (b.sourceNames.length !== a.sourceNames.length) return b.sourceNames.length - a.sourceNames.length;
           return (b.item.weight ?? 0) - (a.item.weight ?? 0);
@@ -5867,48 +5822,52 @@ function PlayPageClient() {
       }
     };
 
-    const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] => {
-      return items.filter(
-        (result: SearchResult) =>
-          normalizeTitle(result.title).toLowerCase() ===
-          normalizeTitle(videoTitleRef.current).toLowerCase() &&
-          (videoYearRef.current
-            ? result.year?.toLowerCase() === videoYearRef.current.toLowerCase() ||
-              !result.year ||
-              result.year.trim() === '' ||
-              result.year === 'unknown' ||
-              !/^\d{4}$/.test(result.year)
-            : true) &&
-          (searchType
-            ? getType(result) === searchType
-            : true)
-      );
-    };
-
     const fetchSourcesData = async (query: string, onBatch?: SourceBatch): Promise<SearchResult[]> => {
       // 根据搜索词获取全部源信息
       setHasCompletedSearchRequest(false);
       setFallbackRecommendations([]);
 
-      let fallbackCachedResults: SearchResult[] = [];
+      const confirmed = new Map<string, SearchResult>();
+      let finished = false;
+      let flushTimer: ReturnType<typeof setTimeout> | undefined;
+      const publish = (items: SearchResult[]) => {
+        if (signal.aborted || finished) return;
+        const fresh = items.filter((item) => {
+          const key = buildSourceTestKey(item.source, item.id);
+          if (confirmed.has(key)) return false;
+          confirmed.set(key, item);
+          return true;
+        });
+        if (!fresh.length) return;
+        onBatch?.(fresh);
+        if (!flushTimer) {
+          flushTimer = setTimeout(() => {
+            flushTimer = undefined;
+            if (!signal.aborted) setSearchedSources(applyCorrectionsToSources(Array.from(confirmed.values())));
+          }, 100);
+        }
+      };
+      const matchBatch = createPlaySourceMatcher(
+        { title: videoTitleRef.current, year: videoYearRef.current, type: searchType },
+        (item) => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
+        publish
+      );
 
+      const streamed = new Map<string, SearchResult>();
+      let cachedMatches: Promise<SearchResult[]> | undefined;
       try {
         setSourceSearchError(null);
         setSourceSearchLoading(true);
         const cachedPayload = readSearchCache(query);
         if (cachedPayload) {
-          console.log(`[Play] 使用 sessionStorage ${cachedPayload.status === 'partial' ? '临时' : '完整'}缓存的搜索结果`);
           setFallbackRecommendations(buildFallbackRecommendations(cachedPayload.results, query));
-
-          const cachedResults = filterSourcesForCurrentVideo(cachedPayload.results);
-          fallbackCachedResults = cachedResults;
-          onBatch?.(cachedResults);
-          setSearchedSources(applyCorrectionsToSources(cachedResults));
-
+          cachedMatches = matchBatch(cachedPayload.results);
           if (cachedPayload.status === 'complete') {
+            const results = await cachedMatches;
+            if (signal.aborted) return [];
             setHasCompletedSearchRequest(true);
-            setSourceSearchLoading(false);
-            return cachedResults;
+            setSearchedSources(applyCorrectionsToSources(results));
+            return results;
           }
         }
 
@@ -5919,36 +5878,19 @@ function PlayPageClient() {
           ? (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false
           : fluidSetting === 'true';
         if (onBatch && fluidSearch) {
-          const streamed = new Map<string, SearchResult>();
-          const matchesByKey = new Map(
-            fallbackCachedResults.map((item) => [buildSourceTestKey(item.source, item.id), item])
-          );
-          let flushTimer: ReturnType<typeof setTimeout> | undefined;
           try {
             await streamPlaySources(
               appendSpecialSourceParam(`/api/search/ws?${searchParams}`),
               (batch) => {
                 for (const item of batch) streamed.set(buildSourceTestKey(item.source, item.id), item);
-                const matches = filterSourcesForCurrentVideo(batch);
-                if (!matches.length) return;
-                onBatch(matches);
-                for (const item of matches) matchesByKey.set(buildSourceTestKey(item.source, item.id), item);
-                if (!flushTimer) {
-                  flushTimer = setTimeout(() => {
-                    flushTimer = undefined;
-                    if (!signal.aborted) setSearchedSources(applyCorrectionsToSources(Array.from(matchesByKey.values())));
-                  }, 100);
-                }
+                void matchBatch(batch);
               },
               signal
             );
             allResults = Array.from(streamed.values()).sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
           } catch (error) {
             if (signal.aborted) return [];
-            fallbackCachedResults = Array.from(matchesByKey.values());
             console.warn('[Play] 流式搜索中断，使用完整搜索', error);
-          } finally {
-            clearTimeout(flushTimer);
           }
         }
         if (!allResults) {
@@ -5956,27 +5898,28 @@ function PlayPageClient() {
           if (!response.ok) throw new Error('搜索失败');
           const data = await response.json();
           allResults = (data.results || []) as SearchResult[];
-          onBatch?.(filterSourcesForCurrentVideo(allResults));
         }
+        const results = await matchBatch(allResults);
         if (signal.aborted) return [];
         writeCompleteSearchCache(query, allResults);
         setHasCompletedSearchRequest(true);
         setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
 
-        const results = filterSourcesForCurrentVideo(allResults);
         setSearchedSources(applyCorrectionsToSources(results));
         return results;
       } catch (err) {
         if (signal.aborted) return [];
         setSourceSearchError(err instanceof Error ? err.message : '搜索失败');
-        // 已经有源列表就保留它（重搜失败时也是）：静默失败，面板上给一行重试提示
-        if (fallbackCachedResults.length > 0) {
-          return fallbackCachedResults;
-        }
-        setAvailableSources((prev) => (prev.length > 0 ? prev : []));
-        return [];
+        await cachedMatches;
+        await matchBatch(Array.from(streamed.values()));
+        if (signal.aborted) return [];
+        const results = Array.from(confirmed.values());
+        if (results.length) setSearchedSources(applyCorrectionsToSources(results));
+        return results;
       } finally {
-        setSourceSearchLoading(false);
+        finished = true;
+        clearTimeout(flushTimer);
+        if (!signal.aborted) setSourceSearchLoading(false);
       }
     };
 
@@ -5989,7 +5932,10 @@ function PlayPageClient() {
       }
 
       return applyCorrectionsToSources(
-        filterSourcesForCurrentVideo(cachedPayload.results)
+        cachedPayload.results.filter((item) =>
+          matchesPlayTitleAndYear(item, videoTitleRef.current, videoYearRef.current) &&
+          (!searchType || inferPlayType(item) === searchType)
+        )
       );
     };
 
@@ -8445,7 +8391,7 @@ function PlayPageClient() {
           url: videoUrl,
           ...(getVideoType(videoUrl) ? { type: getVideoType(videoUrl) } : {}),
           poster: videoCover,
-          volume: 0.7,
+          volume: 1,
           isLive: false,
           muted: false,
           autoplay: true,
@@ -9716,6 +9662,12 @@ function PlayPageClient() {
           ],
         });
 
+        // 首次创建沿用 Artplayer 加载的个人音量，重建时恢复当前会话的音量。
+        if (lastVolumeRef.current !== null) {
+          artPlayerRef.current.volume = lastVolumeRef.current;
+        }
+        lastVolumeRef.current = artPlayerRef.current.volume;
+
         artPlayerRef.current.on('destroy', () => {
           clearPlayerTimeouts();
         });
@@ -10653,12 +10605,6 @@ function PlayPageClient() {
               restoringPlaybackRateRef.current = false;
             };
 
-            if (
-              Math.abs(artPlayerRef.current.volume - lastVolumeRef.current) > 0.01
-            ) {
-              artPlayerRef.current.volume = lastVolumeRef.current;
-            }
-
             // Safari 在 seek 刚发生时立刻恢复 3x，容易卡进持续 seeking 状态。
             // 这里等 seek 稳定后再恢复倍速，避免恢复进度和变速互相打架。
             if (restoredResumeTime && isWebkit && artPlayerRef.current?.video) {
@@ -11380,7 +11326,9 @@ function PlayPageClient() {
                   </p>
                 </div>
                 <p className='text-sm text-gray-500 dark:text-gray-400'>
-                  请检查网络连接或尝试刷新页面
+                  {error === '未找到匹配结果' && hasCompletedSearchRequest
+                    ? '当前来源没有与片名、年份和类型匹配的结果，可以返回搜索查看其他来源。'
+                    : '请检查网络连接或尝试刷新页面'}
                 </p>
               </div>
 

@@ -1,3 +1,5 @@
+import { inferTVSearchType } from './tv-search';
+import { isTVBoxBridgeSource } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
 
 /** The search page and player consume the same per-site SSE protocol. */
@@ -37,4 +39,115 @@ export function streamPlaySources(
       }
     };
   });
+}
+
+export function normalizePlayTitle(title: string) {
+  return title
+    .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
+    .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
+    .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
+}
+
+export function inferPlayType(item: SearchResult): 'movie' | 'tv' | undefined {
+  if (isTVBoxBridgeSource(item.source)) return inferTVSearchType(item);
+  // 1. Emby 和 OpenList 源：使用 type_name（基于 TMDB，最可靠）
+  if (item.source === 'emby' || item.source?.startsWith('emby_') || item.source === 'openlist') {
+    return item.type_name === '电影' ? 'movie' : 'tv';
+  }
+
+  // 2. API 采集源：综合判断
+  const typeName = item.type_name?.toLowerCase() || '';
+
+  // 2.1 明确包含"电影"或"movie"或"片"的，判断为电影
+  if (typeName.includes('电影') || typeName.includes('movie') ||
+    typeName.endsWith('片') && !typeName.includes('动漫')) {
+    return 'movie';
+  }
+
+  // 2.2 包含"剧"、"动漫"、"综艺"等关键词的，判断为剧集
+  if (typeName.includes('剧') || typeName.includes('动漫') ||
+    typeName.includes('综艺') || typeName.includes('anime')) {
+    return 'tv';
+  }
+
+  // 2.3 检查 episodes_titles：如果包含"第X集"，判断为剧集
+  if (item.episodes_titles && item.episodes_titles.length > 0) {
+    const firstTitle = item.episodes_titles[0] || '';
+    if (/第\d+集|第\d+话|EP?\d+/i.test(firstTitle)) {
+      return 'tv';
+    }
+  }
+
+  // 2.4 兜底：使用集数（最不可靠；懒详情源 episodes 为空，退回 vod_total）
+  const episodeCount = item.episodes?.length || item.vod_total || 0;
+  return episodeCount === 1 ? 'movie' : 'tv';
+}
+
+/** Limit concurrent detail requests and reuse each lookup across cached and streamed batches. */
+function createPlayDetailLookup(load: (item: SearchResult) => Promise<SearchResult | undefined>) {
+  const requests = new Map<string, Promise<SearchResult | undefined>>();
+  const queue: Array<() => void> = [];
+  let active = 0;
+  return (item: SearchResult) => {
+    const key = JSON.stringify([item.source, item.id]);
+    const existing = requests.get(key);
+    if (existing) return existing;
+    const request = new Promise<SearchResult | undefined>((resolve) => {
+      const start = async () => {
+        active++;
+        try {
+          resolve(await load(item));
+        } catch {
+          resolve(undefined);
+        } finally {
+          active--;
+          queue.shift()?.();
+        }
+      };
+      if (active < 4) void start();
+      else queue.push(start);
+    });
+    requests.set(key, request);
+    return request;
+  };
+}
+
+export function matchesPlayTitleAndYear(item: SearchResult, title: string, year: string) {
+  const itemYear = item.year?.trim();
+  return normalizePlayTitle(item.title).toLowerCase() === normalizePlayTitle(title).toLowerCase() &&
+    (!year || !itemYear || !/^\d{4}$/.test(itemYear) || itemYear === year);
+}
+
+/** 筛选同名候选。仅当搜索摘要缺少类型时补详情，先确认的源可以先起播。 */
+export function createPlaySourceMatcher(
+  selector: { title: string; year: string; type: string },
+  load: (item: SearchResult) => Promise<SearchResult | undefined>,
+  publish: (items: SearchResult[]) => void
+) {
+  const detailFor = createPlayDetailLookup(load);
+  const matches = (item: SearchResult) => matchesPlayTitleAndYear(item, selector.title, selector.year);
+  const resolveUnknown = async (item: SearchResult) => {
+    const detail = await detailFor(item);
+    if (detail && matches(detail) && inferPlayType(detail) === selector.type) {
+      publish([detail]);
+      return detail;
+    }
+  };
+
+  return async (items: SearchResult[]) => {
+    const known: SearchResult[] = [];
+    const ordered: Array<SearchResult | Promise<SearchResult | undefined>> = [];
+    for (const item of items) {
+      if (!matches(item)) continue;
+      const type = inferPlayType(item);
+      if (!selector.type || type === selector.type) {
+        known.push(item);
+        ordered.push(item);
+      } else if (type === undefined) {
+        ordered.push(resolveUnknown(item));
+      }
+    }
+    if (known.length) publish(known);
+    return (await Promise.all(ordered)).filter((item): item is SearchResult => !!item);
+  };
 }
