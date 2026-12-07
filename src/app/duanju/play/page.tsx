@@ -32,6 +32,7 @@ import {
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
+import { restoreTVBoxBridgePlaybackLine } from '@/lib/tvbox-bridge.playback';
 import { resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
 import type { SearchResult } from '@/lib/types';
 import { getVideoResolutionFromM3u8 } from '@/lib/utils';
@@ -591,6 +592,7 @@ function DuanjuPlayClient() {
   const titleParam = searchParams.get('title') || '';
   const yearParam = searchParams.get('year') || '';
   const fileNameParam = searchParams.get('fileName') || '';
+  const lineParam = searchParams.get('line');
   const episodeParam = searchParams.get('episode');
 
   // 观影室状态下不进入短剧竖屏沉浸播放页（/duanju/play 不支持房间同步），
@@ -603,6 +605,7 @@ function DuanjuPlayClient() {
     if (titleParam) params.set('title', titleParam);
     if (yearParam) params.set('year', yearParam);
     if (fileNameParam) params.set('fileName', fileNameParam);
+    if (lineParam) params.set('line', lineParam);
     router.replace(`/play?${params.toString()}`);
   }, [
     watchRoomContext?.currentRoom,
@@ -612,6 +615,7 @@ function DuanjuPlayClient() {
     titleParam,
     yearParam,
     fileNameParam,
+    lineParam,
   ]);
 
   const [detail, setDetail] = useState<SearchResult | null>(null);
@@ -760,7 +764,8 @@ function DuanjuPlayClient() {
         if (fileNameParam) url += `&fileName=${encodeURIComponent(fileNameParam)}`;
         const res = await fetch(url);
         if (!res.ok) throw new Error('获取视频详情失败');
-        const data = (await res.json()) as SearchResult;
+        const raw = (await res.json()) as SearchResult;
+        const data = lineParam && raw ? await restoreTVBoxBridgePlaybackLine(raw, lineParam, async () => undefined) : raw;
         if (cancelled) return;
         if (!data || !Array.isArray(data.episodes) || data.episodes.length === 0) {
           throw new Error('未获取到剧集信息');
@@ -826,7 +831,7 @@ function DuanjuPlayClient() {
     return () => {
       cancelled = true;
     };
-  }, [sourceParam, idParam, titleParam, fileNameParam, episodeParam]);
+  }, [sourceParam, idParam, titleParam, fileNameParam, episodeParam, lineParam]);
 
   /* ---------- 2. 解析每一集的播放地址 ----------
      与 play 页内联播放的地址映射保持一致：
@@ -1398,6 +1403,7 @@ function DuanjuPlayClient() {
     if (titleParam) p.set('title', titleParam);
     if (yearParam) p.set('year', yearParam);
     if (fileNameParam) p.set('fileName', fileNameParam);
+    if (detailRef.current?.activeLine) p.set('line', detailRef.current.activeLine);
     router.push(`/play?${p.toString()}`);
   }, [router, saveCurrentProgress, sourceParam, idParam, titleParam, yearParam, fileNameParam]);
 

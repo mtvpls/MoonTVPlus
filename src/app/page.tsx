@@ -32,6 +32,8 @@ import PageLayout from '@/components/PageLayout';
 import ScrollableRow from '@/components/ScrollableRow';
 import { useSite } from '@/components/SiteProvider';
 import Toast, { ToastProps } from '@/components/Toast';
+import HongguoDramaCard from '@/components/HongguoDramaCard';
+import type { HongguoDrama } from '@/lib/hongguo';
 import VideoCard from '@/components/VideoCard';
 
 // 首页模块配置接口
@@ -47,7 +49,7 @@ function HomeClient() {
   const [hotMovies, setHotMovies] = useState<DoubanItem[]>([]);
   const [hotTvShows, setHotTvShows] = useState<DoubanItem[]>([]);
   const [hotVarietyShows, setHotVarietyShows] = useState<DoubanItem[]>([]);
-  const [hotDuanju, setHotDuanju] = useState<any[]>([]);
+  const [hotDuanju, setHotDuanju] = useState<HongguoDrama[]>([]);
   const [upcomingContent, setUpcomingContent] = useState<TMDBItem[]>([]);
   const [bangumiCalendarData, setBangumiCalendarData] = useState<
     BangumiCalendarData[]
@@ -412,7 +414,7 @@ function HomeClient() {
     const tvShowsCache = getCache('homepage_tvshows');
     const varietyCache = getCache('homepage_variety');
     const bangumiCache = getCache('homepage_bangumi');
-    const duanjuCache = getCache('homepage_duanju');
+    const duanjuCache = getCache('homepage_hongguo_hot');
     const upcomingCache = getCache('homepage_upcoming');
 
     if (moviesCache?.data) setHotMovies(moviesCache.data);
@@ -508,16 +510,14 @@ function HomeClient() {
           }
 
           try {
-            const duanjuResponse = await fetch('/api/duanju/recommends');
+            const duanjuResponse = await fetch('/api/duanju/catalog?kind=hot');
             if (duanjuResponse.ok) {
               const duanjuResult = await duanjuResponse.json();
               if (
-                duanjuResult.code === 200 &&
-                duanjuResult.data &&
-                duanjuResult.data.length > 0
+                Array.isArray(duanjuResult.items) && duanjuResult.items.length > 0
               ) {
-                setHotDuanju(duanjuResult.data);
-                setCache('homepage_duanju', duanjuResult.data);
+                setHotDuanju(duanjuResult.items);
+                setCache('homepage_hongguo_hot', duanjuResult.items);
               }
             }
           } catch (error) {
@@ -643,27 +643,10 @@ function HomeClient() {
                   ))
                 : hotDuanju.map((duanju) => (
                     <div
-                      key={duanju.id + duanju.source}
+                      key={duanju.id}
                       className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'
                     >
-                      <VideoCard
-                        id={duanju.id}
-                        source={duanju.source}
-                        poster={duanju.poster}
-                        title={duanju.title}
-                        year={duanju.year}
-                        type='tv'
-                        from='search'
-                        isDuanju
-                        source_name={duanju.source_name}
-                        episodes={duanju.episodes?.length || duanju.vod_total || undefined}
-                        douban_id={duanju.douban_id}
-                        cmsData={{
-                          desc: duanju.desc,
-                          episodes: duanju.episodes,
-                          episodes_titles: duanju.episodes_titles,
-                        }}
-                      />
+                      <HongguoDramaCard drama={duanju} />
                     </div>
                   ))}
             </ScrollableRow>

@@ -971,6 +971,11 @@ function PlayPageClient() {
   };
 
   // 搜索所需信息
+  const hongguoId = searchParams.get('hongguo') || '';
+  const isHongguoEntry = /^\d{1,24}$/.test(hongguoId);
+  const declaredEpisodes = Number(searchParams.get('episodeCount'));
+  const catalogEpisodes = isHongguoEntry && Number.isSafeInteger(declaredEpisodes) && declaredEpisodes > 0
+    ? declaredEpisodes : undefined;
   const [searchTitle] = useState(searchParams.get('stitle') || '');
   const [searchType] = useState(searchParams.get('stype') || '');
   const [initialEpisodeProgressTitle] = useState(
@@ -5883,7 +5888,7 @@ function PlayPageClient() {
         }
       };
       const matchBatch = createPlaySourceMatcher(
-        { title: videoTitleRef.current, year: videoYearRef.current, type: searchType },
+        { title: videoTitleRef.current, year: videoYearRef.current, type: searchType, catalogEpisodes },
         (item) => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
         publish
       );
@@ -6262,6 +6267,13 @@ function PlayPageClient() {
       }
 
       if (signal.aborted) return;
+      if (isHongguoEntry && detailData.episodes?.length && !isDuanjuVerticalDisabled() && !playSyncRef.current?.isInRoom) {
+        const params = new URLSearchParams({ source: detailData.source, id: detailData.id, title: detailData.title,
+          year: detailData.year || '', stype: 'tv' });
+        if (detailData.activeLine) params.set('line', detailData.activeLine);
+        router.replace(appendSpecialSourceParam(`/duanju/play?${params}`));
+        return;
+      }
       setNeedPrefer(false);
       // 直接使用 detailData.source（已经是完整格式）
       setCurrentSource(detailData.source);
@@ -7907,7 +7919,7 @@ function PlayPageClient() {
         // 短剧内容在这里也打标，免得续看记录被普通页写掉后回不到竖屏页；
         // 判断不出就不表态（undefined），别把竖屏页打的标记冲掉
         is_duanju:
-          isDuanjuTypeName(
+          isHongguoEntry || isDuanjuTypeName(
             detailRef.current?.type_name || detailRef.current?.class || ''
           ) || undefined,
         // 记住线路，下次续播还从这条线路进
@@ -10695,7 +10707,7 @@ function PlayPageClient() {
           const checkPlayRecordJump = async () => {
             try {
               // 短剧不显示"上次播放到"提示（短剧单集太短，提示意义不大）
-              if (searchParams.get('duanju') === '1') {
+              if (isHongguoEntry || searchParams.get('duanju') === '1') {
                 playRecordJumpInitialCheckRef.current = false;
                 return;
               }
@@ -11369,11 +11381,17 @@ function PlayPageClient() {
                 </div>
                 <p className='text-sm text-gray-500 dark:text-gray-400'>
                   {error === '未找到匹配结果' && hasCompletedSearchRequest
-                    ? '当前来源没有与片名、年份和类型匹配的结果，可以返回搜索查看其他来源。'
+                    ? isHongguoEntry
+                      ? '现有播放源中没有匹配的剧名与集数，可以返回搜索或前往红果官网。'
+                      : '当前来源没有与片名、年份和类型匹配的结果，可以返回搜索查看其他来源。'
                     : '请检查网络连接或尝试刷新页面'}
                 </p>
               </div>
 
+              {isHongguoEntry && (
+                <a className="mb-4 block text-center text-blue-600" target="_blank" rel="noopener noreferrer"
+                  href={`https://hongguoduanju.com/detail?series_id=${hongguoId}`}>在红果官网查看这部剧</a>
+              )}
               {/* 操作按钮 */}
               <div className='space-y-3'>
                 <button

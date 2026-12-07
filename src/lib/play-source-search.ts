@@ -1,3 +1,4 @@
+import { isDuanjuTypeName } from './duanju.client';
 import { inferTVSearchType } from './tv-search';
 import { isTVBoxBridgeSource } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
@@ -120,15 +121,32 @@ export function matchesPlayTitleAndYear(item: SearchResult, title: string, year:
 
 /** 筛选同名候选。仅当搜索摘要缺少类型时补详情，先确认的源可以先起播。 */
 export function createPlaySourceMatcher(
-  selector: { title: string; year: string; type: string },
+  selector: { title: string; year: string; type: string; catalogEpisodes?: number },
   load: (item: SearchResult) => Promise<SearchResult | undefined>,
   publish: (items: SearchResult[]) => void
 ) {
   const detailFor = createPlayDetailLookup(load);
-  const matches = (item: SearchResult) => matchesPlayTitleAndYear(item, selector.title, selector.year);
+  const matches = (item: SearchResult) => {
+    const name = selector.catalogEpisodes
+      ? item.title.replace(/\s*[（(【\[]全?\d+集[）)】\]]\s*$/, '')
+      : item.title;
+    return matchesPlayTitleAndYear({ ...item, title: name }, selector.title, selector.year);
+  };
+  const accepts = (item: SearchResult) => {
+    if (selector.catalogEpisodes) {
+      const count = item.episodes?.length || item.vod_total;
+      if (count !== selector.catalogEpisodes) {
+        const category = [item.type_name, item.class].filter(Boolean).join(' ');
+        // A single-file collection can represent all catalog episodes. Do not confuse it with a namesake movie.
+        return count === 1 && !/电影|movie|film/i.test(category) &&
+          (isDuanjuTypeName(category) || /全集|合集|全一集/.test(item.episodes_titles?.[0] || item.vod_remarks || ''));
+      }
+    }
+    return !selector.type || inferPlayType(item) === selector.type;
+  };
   const resolveUnknown = async (item: SearchResult) => {
     const detail = await detailFor(item);
-    if (detail && matches(detail) && inferPlayType(detail) === selector.type) {
+    if (detail && matches(detail) && accepts(detail)) {
       publish([detail]);
       return detail;
     }
@@ -139,11 +157,12 @@ export function createPlaySourceMatcher(
     const ordered: Array<SearchResult | Promise<SearchResult | undefined>> = [];
     for (const item of items) {
       if (!matches(item)) continue;
-      const type = inferPlayType(item);
-      if (!selector.type || type === selector.type) {
+      if (selector.catalogEpisodes && isTVBoxBridgeSource(item.source) && !item.episodes?.length) {
+        ordered.push(resolveUnknown(item));
+      } else if (accepts(item)) {
         known.push(item);
         ordered.push(item);
-      } else if (type === undefined) {
+      } else if (inferPlayType(item) === undefined) {
         ordered.push(resolveUnknown(item));
       }
     }

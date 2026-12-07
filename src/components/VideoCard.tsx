@@ -112,6 +112,7 @@ export interface VideoCardProps {
     episodes_titles?: string[];
   };
   onBeforeNavigate?: () => void;
+  hongguoId?: string;
   isDuanju?: boolean; // 短剧标识，用于播放页跳过"上次播放到"提示
 }
 
@@ -158,6 +159,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       totalTime,
       cmsData,
       onBeforeNavigate,
+      hongguoId,
       isDuanju,
     }: VideoCardProps,
     ref
@@ -425,6 +427,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       [from, actualSource, actualId, onDelete]
     );
 
+    const catalogParams = hongguoId
+      ? `&hongguo=${encodeURIComponent(hongguoId)}&episodeCount=${actualEpisodes || 0}`
+      : '';
     const savedLineParam = from === 'playrecord' && actualSource?.startsWith('tvbox:') && line
       ? `&line=${encodeURIComponent(line)}`
       : '';
@@ -464,7 +469,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualYear ? `&year=${actualYear}` : ''
           }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -494,7 +499,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -526,6 +531,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
+      catalogParams,
       savedLineParam,
     ]);
 
@@ -557,7 +563,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualYear ? `&year=${actualYear}` : ''
           }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -574,7 +580,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -597,6 +603,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
+      catalogParams,
       savedLineParam,
     ]);
 
