@@ -595,7 +595,7 @@ function DuanjuPlayClient() {
   const fileNameParam = searchParams.get('fileName') || '';
   const lineParam = searchParams.get('line');
   const hongguoId = searchParams.get('hongguo') || '';
-  const officialUrl = /^\d{1,24}$/.test(hongguoId) ? `https://hongguoduanju.com/detail?series_id=${hongguoId}` : '';
+  const isHongguoEntry = /^\d{1,24}$/.test(hongguoId);
   const catalogEpisodes = Number(searchParams.get('episodeCount')) || undefined;
   const episodeParam = searchParams.get('episode');
 
@@ -1195,7 +1195,7 @@ function DuanjuPlayClient() {
         const data = await res.json();
         const list: SearchResult[] = Array.isArray(data?.results) ? data.results : [];
         if (signal.aborted) return;
-        if (officialUrl) {
+        if (isHongguoEntry) {
           const verified = new Map<string, SearchResult>();
           const match = createPlaySourceMatcher(
             { title: searchTitle, type: 'tv', year: yearParam, catalogEpisodes },
@@ -1221,7 +1221,7 @@ function DuanjuPlayClient() {
       }
     })();
     return () => controller.abort();
-  }, [detail, searchTitle, yearParam, officialUrl, catalogEpisodes]);
+  }, [detail, searchTitle, yearParam, isHongguoEntry, catalogEpisodes]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1398,7 +1398,7 @@ function DuanjuPlayClient() {
       saveCurrentProgress();
       setDrawer('');
       const p = new URLSearchParams({ source: s.source, id: s.id, title: s.title });
-      if (switchingSource && officialUrl) {
+      if (switchingSource && isHongguoEntry) {
         p.set('hongguo', hongguoId);
         if (catalogEpisodes) p.set('episodeCount', String(catalogEpisodes));
         if (s.activeLine) p.set('line', s.activeLine);
@@ -1408,7 +1408,7 @@ function DuanjuPlayClient() {
       if (typeof episodeIdx === 'number') p.set('episode', String(episodeIdx));
       router.push(`/duanju/play?${p.toString()}`);
     },
-    [router, saveCurrentProgress, officialUrl, hongguoId, catalogEpisodes]
+    [router, saveCurrentProgress, isHongguoEntry, hongguoId, catalogEpisodes]
   );
 
   const backToNormalPlayer = useCallback(() => {
@@ -1797,7 +1797,6 @@ function DuanjuPlayClient() {
             <span>去广告</span>
             <span className={`sw ${adFilter ? 'on' : ''}`} />
           </button>
-          {officialUrl && <a className="mrow" role="menuitem" href={officialUrl} target="_blank" rel="noopener noreferrer">在红果官网查看</a>}
           <div className='mdiv' />
           <button
             className='mrow'

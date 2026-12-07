@@ -118,21 +118,32 @@ export function matchesPlayTitleAndYear(item: SearchResult, title: string, year:
     (!year || !itemYear || !/^\d{4}$/.test(itemYear) || itemYear === year);
 }
 
+/** A source may put a season label before the title and a total after it. */
+function catalogTitle(title: string) {
+  return title.normalize('NFKC').trim()
+    .replace(/\s*[（(【\[]全?\d+集[）)】\]]\s*$/, '')
+    .replace(/^[【[(](第[一二三四五六七八九十百零〇两\d]+季)[】\])](.+)$/, '$2$1')
+    .replace(/第([一二三四五六七八九])季$/, (_, digit: string) =>
+      `第${'一二三四五六七八九'.indexOf(digit) + 1}季`);
+}
+
 /** 筛选同名候选。仅当搜索摘要缺少类型时补详情，先确认的源可以先起播。 */
 export function createPlaySourceMatcher(
   selector: { title: string; year: string; type: string; catalogEpisodes?: number },
   load: (item: SearchResult) => Promise<SearchResult | undefined>,
-  publish: (items: SearchResult[]) => void
+  publish: (items: SearchResult[]) => void,
+  onEpisodeMismatch?: (videos: number) => void
 ) {
   const detailFor = createPlayDetailLookup(load);
-  const matches = (item: SearchResult) => {
-    const name = selector.catalogEpisodes
-      ? item.title.replace(/\s*[（(【\[]全?\d+集[）)】\]]\s*$/, '')
-      : item.title;
-    return matchesPlayTitleAndYear({ ...item, title: name }, selector.title, selector.year);
-  };
+  const title = selector.catalogEpisodes ? catalogTitle(selector.title) : selector.title;
+  const matches = (item: SearchResult) => matchesPlayTitleAndYear(
+    selector.catalogEpisodes ? { ...item, title: catalogTitle(item.title) } : item,
+    title,
+    selector.year
+  );
   const accepts = (item: SearchResult) => {
     if (selector.catalogEpisodes && (item.episodes?.length || item.vod_total) !== selector.catalogEpisodes) {
+      if (item.episodes?.length) onEpisodeMismatch?.(item.episodes.length);
       return false;
     }
     return !selector.type || inferPlayType(item) === selector.type;

@@ -467,7 +467,7 @@ function DuanjuPageClient() {
             className='inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-100'
           >
             <ArrowLeft className='h-4 w-4' />
-            返回红果目录
+            返回短剧目录
           </Link>
         </div>
 

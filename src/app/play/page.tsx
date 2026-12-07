@@ -2435,6 +2435,7 @@ function PlayPageClient() {
     }
   }, [searchTitle, setSearchedSources, videoTitle]);
   const [fallbackRecommendations, setFallbackRecommendations] = useState<PlayFallbackRecommendation[]>([]);
+  const [catalogMismatchCount, setCatalogMismatchCount] = useState(0);
   const [hasCompletedSearchRequest, setHasCompletedSearchRequest] = useState(false);
   const [backgroundSourcesLoading, setBackgroundSourcesLoading] = useState(false);
   const fallbackRecommendationsRowRef = useRef<HTMLDivElement>(null);
@@ -5868,11 +5869,15 @@ function PlayPageClient() {
           }, 100);
         }
       };
-      const matchBatch = createPlaySourceMatcher(
+      let longestMismatch = 0;
+      setCatalogMismatchCount(0);
+      const createMatcher = () => createPlaySourceMatcher(
         { title: videoTitleRef.current, year: videoYearRef.current, type: searchType, catalogEpisodes },
         (item) => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
-        publish
+        publish,
+        (count) => { longestMismatch = Math.max(longestMismatch, count); }
       );
+      let matchBatch = createMatcher();
 
       const streamed = new Map<string, SearchResult>();
       let cachedMatches: Promise<SearchResult[]> | undefined;
@@ -5886,9 +5891,15 @@ function PlayPageClient() {
           if (cachedPayload.status === 'complete') {
             const results = await cachedMatches;
             if (signal.aborted) return [];
-            setHasCompletedSearchRequest(true);
-            setSearchedSources(applyCorrectionsToSources(results));
-            return results;
+            if (results.length || !isHongguoEntry) {
+              setHasCompletedSearchRequest(true);
+              setSearchedSources(applyCorrectionsToSources(results));
+              return results;
+            }
+            // A completed aggregate can contain failed sites or missing detail responses.
+            // Give this network search its own detail lookups after a cached miss.
+            matchBatch = createMatcher();
+            longestMismatch = 0;
           }
         }
 
@@ -5922,6 +5933,7 @@ function PlayPageClient() {
         }
         const results = await matchBatch(allResults);
         if (signal.aborted) return [];
+        setCatalogMismatchCount(longestMismatch);
         writeCompleteSearchCache(query, allResults);
         setHasCompletedSearchRequest(true);
         setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
@@ -11364,16 +11376,14 @@ function PlayPageClient() {
                 <p className='text-sm text-gray-500 dark:text-gray-400'>
                   {error === '未找到匹配结果' && hasCompletedSearchRequest
                     ? isHongguoEntry
-                      ? '现有播放源中没有匹配的剧名与集数，可以返回搜索或前往红果官网。'
+                      ? catalogMismatchCount && catalogEpisodes
+                        ? `《${videoTitle}》的目录标注为 ${catalogEpisodes} 集，本次找到的同名线路中，有一条提供 ${catalogMismatchCount} 个视频。可返回搜索查看其他版本。`
+                        : `本次搜索未找到《${videoTitle}》可确认的分集片源。可重新尝试或返回搜索。`
                       : '当前来源没有与片名、年份和类型匹配的结果，可以返回搜索查看其他来源。'
                     : '请检查网络连接或尝试刷新页面'}
                 </p>
               </div>
 
-              {isHongguoEntry && (
-                <a className="mb-4 block text-center text-blue-600" target="_blank" rel="noopener noreferrer"
-                  href={`https://hongguoduanju.com/detail?series_id=${hongguoId}`}>在红果官网查看这部剧</a>
-              )}
               {/* 操作按钮 */}
               <div className='space-y-3'>
                 <button

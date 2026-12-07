@@ -45,12 +45,12 @@ function DuanjuCatalog() {
         const response = await fetch('/api/duanju/catalog?' + query, {
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error('红果目录暂时不可用');
+        if (!response.ok) throw new Error('短剧目录暂时不可用');
         const catalog: HongguoCatalog = await response.json();
         if (!controller.signal.aborted) setResult({ query, data: catalog });
       } catch {
         if (!controller.signal.aborted)
-          setFailure({ query, message: '红果目录暂时不可用' });
+          setFailure({ query, message: '短剧目录暂时不可用' });
       }
     }
     setFailure(null);
@@ -70,7 +70,7 @@ function DuanjuCatalog() {
       <div className='px-4 py-4 sm:px-10 sm:py-8'>
         <div className='mb-6 flex items-center justify-between gap-4'>
           <h1 className='text-2xl font-bold text-gray-800 dark:text-gray-200'>
-            红果短剧
+            短剧
           </h1>
           <Link
             href='/duanju/sources'
@@ -106,7 +106,7 @@ function DuanjuCatalog() {
         ) : !data ? (
           <div role='status' className='flex justify-center gap-2 py-12'>
             <Loader2 className='h-5 w-5 animate-spin' />
-            正在加载红果片单…
+            正在加载短剧片单…
           </div>
         ) : (
           <>

@@ -623,7 +623,7 @@ function HomeClient() {
                 热播短剧
               </h2>
               <Link
-                href='/duanju'
+                href='/duanju?kind=hot'
                 className='flex items-center text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
               >
                 查看更多

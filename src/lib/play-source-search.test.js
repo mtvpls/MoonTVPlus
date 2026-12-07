@@ -63,3 +63,20 @@ test('selects only compatible lines when one site mixes a trailer and the comple
   expect(picked.episodes).toHaveLength(57);
   expect(picked.lines.map(line=>line.name)).toEqual(['series']);
 });
+
+test('matches season labels at either end while excluding other seasons, collections and clips', async () => {
+  const title = '废土黑作坊：从造一级弹开始';
+  const source = { ...summary, year: '', episodes: Array(119).fill('ep'), type_name: '短剧' };
+  const prefixed = { ...source, title: '【第3季】' + title };
+  const partial = { ...source, title: '【第三季】' + title, episodes: ['1', '2'] };
+  const mismatch = jest.fn();
+  const match = createPlaySourceMatcher(
+    { title: title + '第三季', year: '', type: 'tv', catalogEpisodes: 119 },
+    jest.fn(), () => {}, mismatch
+  );
+  expect(await match([
+    prefixed, partial, { ...source, title: '【第二季】' + title },
+    { ...source, title: '【第1-3季】' + title }, { ...source, title: prefixed.title + '解说' },
+  ])).toEqual([prefixed]);
+  expect(mismatch.mock.calls).toEqual([[2]]);
+});
