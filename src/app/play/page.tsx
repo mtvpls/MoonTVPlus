@@ -2019,6 +2019,7 @@ function PlayPageClient() {
 
   // 视频播放地址
   const [videoUrl, setVideoUrl] = useState('');
+  const [resolvedVideoKey, setResolvedVideoKey] = useState('');
   const [playbackSourceBadge, setPlaybackSourceBadge] = useState<PlaybackSourceBadge>(null);
 
   // 鸿蒙浏览器使用原生 HLS 时，video.currentSrc 会保留真实 m3u8，便于浏览器投屏。
@@ -2381,8 +2382,13 @@ function PlayPageClient() {
   const lastVolumeRef = useRef<number>(0.7);
   // 上次使用的播放速率，默认 1.0
   const lastPlaybackRateRef = useRef<number>(loadSavedPlaybackRate());
-  // Safari 切集时会短暂把 playbackRate 重置为 1，这里保留一段恢复窗口避免污染记忆值
-  const playbackRateRestoreWindowUntilRef = useRef<number>(0);
+  // 目标集地址挂载后，才处理就绪事件和续播，避免旧视频事件覆盖新进度。
+  const episodeTransitionRef = useRef<{
+    key: string;
+    attached: boolean;
+  } | null>(null);
+  const restoringPlaybackRateRef = useRef(true);
+  const [needsPlaybackGesture, setNeedsPlaybackGesture] = useState(false);
 
   // 换源相关状态
   const [availableSources, setAvailableSources] = useState<SearchResult[]>([]);
@@ -4640,8 +4646,12 @@ function PlayPageClient() {
         try {
           const video = artPlayerRef.current.video as HTMLVideoElement;
           video.pause();
-          video.removeAttribute('src');
-          video.load();
+          if (episodeTransitionRef.current) {
+            video.hls?.stopLoad();
+          } else {
+            video.removeAttribute('src');
+            video.load();
+          }
         } catch (error) {
           console.warn('切集时清空旧视频源失败:', error);
         }
@@ -4899,6 +4909,7 @@ function PlayPageClient() {
         return;
       }
       setVideoUrl(newUrl);
+      setResolvedVideoKey(requestKey);
     }
     setPlaybackSourceBadge(nextPlaybackSourceBadge);
   };
@@ -7014,13 +7025,11 @@ function PlayPageClient() {
 
   const prepareEpisodeSwitch = () => {
     if (artPlayerRef.current) {
-      lastPlaybackRateRef.current =
-        artPlayerRef.current.playbackRate || lastPlaybackRateRef.current;
       lastVolumeRef.current =
-        artPlayerRef.current.volume || lastVolumeRef.current;
-      playbackRateRestoreWindowUntilRef.current = Date.now() + 8000;
+        artPlayerRef.current.volume ?? lastVolumeRef.current;
+      restoringPlaybackRateRef.current = true;
 
-      saveCurrentEpisodeLocalProgressOnly();
+      if (!episodeTransitionRef.current) saveCurrentEpisodeLocalProgressOnly();
     }
 
     suppressPlayRecordJumpOnNextEpisodeChangeRef.current = true;
@@ -7032,29 +7041,19 @@ function PlayPageClient() {
 
   // 处理集数切换
   const handleEpisodeChange = async (episodeNumber: number) => {
-    if (episodeNumber < 0 || episodeNumber >= totalEpisodes) {
-      return;
-    }
-
-    if (episodeNumber === currentEpisodeIndexRef.current) {
-      return;
-    }
-
+    const current = detailRef.current;
+    if (!current || episodeNumber < 0 || episodeNumber >= current.episodes.length ||
+      episodeNumber === currentEpisodeIndexRef.current) return;
+    const key = `${current.source}|${current.id}|${episodeNumber}|${current.activeLine || ''}`;
+    if (episodeTransitionRef.current?.key === key) return;
     prepareEpisodeSwitch();
     primeEpisodeResumeState(episodeNumber);
+    episodeTransitionRef.current = { key, attached: false };
+    setNeedsPlaybackGesture(false);
     setCurrentEpisodeIndex(episodeNumber);
   };
 
-  const handlePreviousEpisode = async () => {
-    const d = detailRef.current;
-    const idx = currentEpisodeIndexRef.current;
-    if (d && d.episodes && idx > 0) {
-      const targetIndex = idx - 1;
-      prepareEpisodeSwitch();
-      primeEpisodeResumeState(targetIndex);
-      setCurrentEpisodeIndex(targetIndex);
-    }
-  };
+  const handlePreviousEpisode = () => handleEpisodeChange(currentEpisodeIndexRef.current - 1);
 
   // 检查集数是否被过滤
   const isEpisodeFilteredByTitle = (title: string): boolean => {
@@ -7076,9 +7075,7 @@ function PlayPageClient() {
       const isFiltered = episodeTitle && isEpisodeFilteredByTitle(episodeTitle);
 
       if (!isFiltered) {
-        prepareEpisodeSwitch();
-        primeEpisodeResumeState(nextIdx);
-        setCurrentEpisodeIndex(nextIdx);
+        await handleEpisodeChange(nextIdx);
         return;
       }
       nextIdx++;
@@ -7858,6 +7855,7 @@ function PlayPageClient() {
   // 保存播放进度
   const saveCurrentPlayProgress = async () => {
     if (
+      episodeTransitionRef.current ||
       !artPlayerRef.current ||
       !currentSourceRef.current ||
       !currentIdRef.current ||
@@ -8111,9 +8109,9 @@ function PlayPageClient() {
     console.log(videoUrl);
 
     // 检测是否为WebKit浏览器
-    const isWebkit =
-      typeof window !== 'undefined' &&
-      typeof (window as any).webkitConvertPointFromNodeToPage === 'function';
+    const isWebkit = /AppleWebKit/i.test(navigator.userAgent) &&
+      (!/Chrome|Chromium|Edg|OPR|Android/i.test(navigator.userAgent) ||
+        /iPhone|iPad|iPod/i.test(navigator.userAgent));
 
     // 检测是否为 iOS 设备（iPhone、iPad、iPod）
     const isIOS = (() => {
@@ -8175,9 +8173,15 @@ function PlayPageClient() {
       activeNetdiskHlsPlaybackModeRef.current !== null &&
       activeNetdiskHlsPlaybackModeRef.current !== netdiskHlsPlaybackMode;
 
-    // 非WebKit浏览器且播放器已存在，使用switch方法切换
+    const transition = episodeTransitionRef.current;
+    const switchingEpisode = !!transition && transition.key === resolvedVideoKey;
+    if (transition && !switchingEpisode && resolvedVideoKey === lastVideoRequestKeyRef.current) {
+      episodeTransitionRef.current = null;
+    }
+    // 同一播放模式下换集沿用已获用户授权的媒体元素。
+
     if (
-      !isWebkit &&
+      (!isWebkit || switchingEpisode) &&
       artPlayerRef.current &&
       !needsHarmonyHlsModeReinit &&
       !needsNetdiskHlsModeReinit
@@ -8209,7 +8213,13 @@ function PlayPageClient() {
         }
         delete previousVideo.hls;
       }
-      artPlayerRef.current.switch = videoUrl;
+      if (switchingEpisode) {
+        transition.attached = true;
+        // Artplayer.switchUrl 只在旧视频仍 playing 时续播；自然结束时必须显式表达续播意图。
+        artPlayerRef.current.url = videoUrl;
+      } else {
+        artPlayerRef.current.switch = videoUrl;
+      }
       artPlayerRef.current.title = `${videoTitle} - ${playerEpisodeLabel}`;
       artPlayerRef.current.poster = videoCover;
       if (artPlayerRef.current?.video) {
@@ -8227,7 +8237,9 @@ function PlayPageClient() {
       return;
     }
 
-    // WebKit浏览器或首次创建：销毁之前的播放器实例并创建新的
+    if (switchingEpisode) transition.attached = true;
+    restoringPlaybackRateRef.current = true;
+    // 首次创建或播放模式变更时重建。
     // 异步初始化播放器
     const initPlayer = async () => {
       try {
@@ -8365,9 +8377,10 @@ function PlayPageClient() {
             };
           };
 
+          const rescueKey = lastVideoRequestKeyRef.current;
           retryDelays.forEach((delay) => {
             schedulePlayerTimeout(() => {
-              if (!artPlayerRef.current || artPlayerRef.current.video !== video) {
+              if (lastVideoRequestKeyRef.current !== rescueKey || artPlayerRef.current?.video !== video) {
                 return;
               }
 
@@ -10035,43 +10048,16 @@ function PlayPageClient() {
             return;
           }
 
-          const shouldIgnoreSafariReset =
-            isWebkit &&
-            Date.now() < playbackRateRestoreWindowUntilRef.current &&
-            Math.abs(currentRate - 1) < 0.01 &&
-            lastPlaybackRateRef.current > 1;
-
-          if (shouldIgnoreSafariReset) {
-            // Safari 切集后可能偷偷回到 1x，这不是用户真实选择，不要覆盖记忆值。
-            schedulePlayerTimeout(() => {
-              if (
-                artPlayerRef.current &&
-                Math.abs(
-                  artPlayerRef.current.playbackRate - lastPlaybackRateRef.current
-                ) > 0.01
-              ) {
-                artPlayerRef.current.playbackRate = lastPlaybackRateRef.current;
-              }
-            }, 0);
-            syncPlaybackPitch();
-            return;
-          }
-
+          const video = artPlayerRef.current.video as HTMLVideoElement;
+          if (restoringPlaybackRateRef.current) return;
           lastPlaybackRateRef.current = currentRate;
+          if (video.defaultPlaybackRate !== currentRate) {
+            video.defaultPlaybackRate = currentRate;
+          }
           persistPlaybackRate(currentRate);
           syncPlaybackPitch();
         });
-        artPlayerRef.current.on('video:playing', () => {
-          if (
-            isWebkit &&
-            Date.now() < playbackRateRestoreWindowUntilRef.current &&
-            Math.abs(
-              artPlayerRef.current.playbackRate - lastPlaybackRateRef.current
-            ) > 0.01
-          ) {
-            artPlayerRef.current.playbackRate = lastPlaybackRateRef.current;
-          }
-        });
+        artPlayerRef.current.on('video:playing', () => setNeedsPlaybackGesture(false));
 
         // 监听网页全屏事件，控制导航栏显示隐藏
         artPlayerRef.current.on('fullscreenWeb', (isFullscreen: boolean) => {
@@ -10591,6 +10577,12 @@ function PlayPageClient() {
 
         // 监听视频可播放事件，这时恢复播放进度更可靠
         artPlayerRef.current.on('video:canplay', () => {
+          const transition = episodeTransitionRef.current;
+          if (transition && !transition.attached) return;
+          const readyVideo = artPlayerRef.current.video as HTMLVideoElement;
+          const readyKey = lastVideoRequestKeyRef.current;
+          const isCurrentMedia = () => artPlayerRef.current?.video === readyVideo &&
+            lastVideoRequestKeyRef.current === readyKey;
           let restoredResumeTime = false;
 
           // 若存在需要恢复的播放进度，则跳转
@@ -10613,8 +10605,16 @@ function PlayPageClient() {
           const shouldResumePlaying =
             resumePlayingAfterHlsModeSwitchRef.current;
           resumePlayingAfterHlsModeSwitchRef.current = null;
+          if (transition) episodeTransitionRef.current = null;
           if (shouldResumePlaying === false) {
             artPlayerRef.current.pause();
+          } else if (transition && !playSyncRef.current?.shouldDisableControls) {
+            readyVideo.play().catch((error) => {
+              if (isCurrentMedia() && error.name === 'NotAllowedError' && readyVideo.paused) {
+                setNeedsPlaybackGesture(true);
+                artPlayerRef.current.notice.show = '点击播放以继续下一集';
+              }
+            });
           } else if (shouldResumePlaying === true) {
             Promise.resolve(artPlayerRef.current.play()).catch((error) => {
               console.warn('[Harmony HLS] 恢复播放失败:', error);
@@ -10622,25 +10622,18 @@ function PlayPageClient() {
           }
 
           schedulePlayerTimeout(() => {
-            if (!artPlayerRef.current) {
-              return;
-            }
+            if (!isCurrentMedia()) return;
 
             const restorePlaybackRate = () => {
-              if (!artPlayerRef.current) {
-                return;
+              if (!isCurrentMedia()) return;
+              const targetRate = getRoomRemotePlaybackRate() ?? lastPlaybackRateRef.current;
+              if (restoringPlaybackRateRef.current) {
+                readyVideo.defaultPlaybackRate = targetRate;
+                if (Math.abs(readyVideo.playbackRate - targetRate) > 0.01) {
+                  readyVideo.playbackRate = targetRate;
+                }
               }
-
-              // 观影室房员恢复到房主同步的倍速，其他人恢复到记忆倍速
-              const targetRate =
-                getRoomRemotePlaybackRate() ?? lastPlaybackRateRef.current;
-              if (
-                Math.abs(artPlayerRef.current.playbackRate - targetRate) >
-                  0.01 &&
-                isWebkit
-              ) {
-                artPlayerRef.current.playbackRate = targetRate;
-              }
+              restoringPlaybackRateRef.current = false;
             };
 
             if (
@@ -10918,7 +10911,9 @@ function PlayPageClient() {
               currentEpisodeIndexRef.current <
               (detailRef.current?.episodes?.length || 1) - 1
             ) {
-              handleNextEpisode();
+              if (!episodeTransitionRef.current && !playSyncRef.current?.shouldDisableControls) {
+                void handleNextEpisode();
+              }
             } else {
               artPlayerRef.current.pause();
             }
@@ -10993,7 +10988,7 @@ function PlayPageClient() {
         // 监听视频播放结束事件，自动播放下一集（房员禁用）
         artPlayerRef.current.on('video:ended', () => {
           // 房员禁用自动播放下一集
-          if (playSync.shouldDisableControls) {
+          if (playSyncRef.current?.shouldDisableControls) {
             console.log('[PlayPage] Member cannot auto-play next episode');
             if (artPlayerRef.current) {
               artPlayerRef.current.notice.show = '等待房主切换下一集';
@@ -11001,32 +10996,7 @@ function PlayPageClient() {
             return;
           }
 
-          const d = detailRef.current;
-          const idx = currentEpisodeIndexRef.current;
-
-          if (!d || !d.episodes || idx >= d.episodes.length - 1) {
-            return;
-          }
-
-          // 查找下一个未被过滤的集数
-          let nextIdx = idx + 1;
-          while (nextIdx < d.episodes.length) {
-            const episodeTitle = d.episodes_titles?.[nextIdx];
-            const isFiltered = episodeTitle && isEpisodeFilteredByTitle(episodeTitle);
-
-            if (!isFiltered) {
-              setTimeout(() => {
-                setCurrentEpisodeIndex(nextIdx);
-              }, 1000);
-              return;
-            }
-            nextIdx++;
-          }
-
-          // 所有后续集数都被屏蔽
-          if (artPlayerRef.current) {
-            artPlayerRef.current.notice.show = '后续集数均已屏蔽，已自动停止';
-          }
+          if (!episodeTransitionRef.current) void handleNextEpisode();
         });
 
         artPlayerRef.current.on('video:timeupdate', () => {
@@ -11171,6 +11141,7 @@ function PlayPageClient() {
     initPlayer();
   }, [
     videoUrl,
+    resolvedVideoKey,
     loading,
     blockAdEnabled,
     harmonyHlsPlaybackMode,
@@ -11718,6 +11689,20 @@ function PlayPageClient() {
                   ref={artRef}
                   className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg'
                 ></div>
+
+                {needsPlaybackGesture && !isVideoLoading && !videoError && (
+                  <button
+                    type="button"
+                    className="absolute inset-0 z-20 m-auto h-fit w-fit rounded-full bg-black/80 px-5 py-3 text-white"
+                    onClick={() => {
+                      artPlayerRef.current?.video.play().catch(() => {
+                        setNeedsPlaybackGesture(true);
+                      });
+                    }}
+                  >
+                    点击继续播放
+                  </button>
+                )}
 
                 {/* 换源加载蒙层 */}
                 {(isVideoLoading || videoError) && (
