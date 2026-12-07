@@ -2105,7 +2105,7 @@ function PlayPageClient() {
   const lastRefreshTimeRef = useRef(0); // 上次刷新时间
   const refreshTimerRef = useRef<NodeJS.Timeout | null>(null); // 14分钟定时器
   const currentXiaoyaUrlRef = useRef<string>(''); // 当前xiaoya原始URL（用于刷新）
-  const videoMediaTypeRef = useRef<'hls' | 'file' | ''>(''); // 播放链接媒体类型（openlist 探测后注入，用于单文件直连分流）
+  const videoMediaTypeRef = useRef<'hls' | 'file' | ''>(''); // 详情接口返回的媒体类型，供无扩展名地址分流
   // 当前视频是否已因 CORS 失败回退 no-cors（无扩展注入 ACAO 的 CDN 直链）。
   // 先乐观设置 crossOrigin（配 moontvplus-extension 注入 ACAO 供 Anime4K 读帧），
   // 首次播放 error 时一次性回退，之后不再恢复 crossOrigin。切集/换源时重置。
@@ -4712,6 +4712,9 @@ function PlayPageClient() {
         }
         if (data.url) {
           newUrl = data.url;
+          if (isTVBoxLazyPlayUrl && data.mediaType === 'hls' && !data.needsParse) {
+            videoMediaTypeRef.current = 'hls';
+          }
           // 记录服务端探测出的媒体类型（openlist: hls/file），供单文件直连分流
           if (originalLazyUrl.startsWith('/api/openlist/play')) {
             videoMediaTypeRef.current =
@@ -5061,7 +5064,7 @@ function PlayPageClient() {
         !/Chrome|Chromium|Edg|OPR|Android/i.test(userAgent));
     const isHlsLikeSource =
       videoMediaTypeRef.current !== 'file' &&
-      (/\.m3u8?($|\?)/i.test(url) ||
+      (videoMediaTypeRef.current === 'hls' || /\.m3u8?($|\?)/i.test(url) ||
         url.includes('/api/proxy-m3u8') ||
         url.includes('/api/proxy/vod/m3u8'));
 
@@ -8126,6 +8129,11 @@ function PlayPageClient() {
       // 如果 URL 路径中已包含 .m3u8 扩展名，Artplayer 可自动检测，无需显式设置
       const urlPath = url.split('?')[0];
       if (urlPath.includes('.m3u8')) return undefined;
+      // TVBox 也会返回 /m3u8/数字 这样的签名地址。Safari 可原生播放，其余浏览器交给 HLS.js。
+      if (isTVBoxBridgeSource(currentSourceRef.current) && videoMediaTypeRef.current === 'hls' &&
+          !(isWebkit && supportsNativeHls)) {
+        return 'm3u8';
+      }
       // 代理 URL 返回的是 m3u8 内容，需要显式声明类型
       if (url.includes('/api/proxy-m3u8') || url.includes('/api/proxy/vod/m3u8')) {
         return 'm3u8';
