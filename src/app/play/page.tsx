@@ -70,6 +70,7 @@ import { isEpisodeHiddenByFilter, normalizeEpisodeFilterConfig } from '@/lib/epi
 import { appendSpecialSourceParam, isSpecialSourceContext } from '@/lib/special-source.client';
 import {
   buildEpisodeProgressContentKey,
+  getEpisodeResumeTime,
   loadLocalEpisodeProgress,
   pruneLocalEpisodeProgressStorage,
   saveLocalEpisodeProgress,
@@ -6364,7 +6365,10 @@ function PlayPageClient() {
         if (record) {
           // 有播放记录
           const recordIndex = record.index - 1;
-          const recordTime = record.play_time;
+          const recordTime = getEpisodeResumeTime(
+            record.play_time, record.total_time,
+            skipConfigRef.current.enable ? skipConfigRef.current.outro_time : 0
+          );
 
           // 如果有initialEpisodeIndex（用户从文件点击进入）
           if (detailData.initialEpisodeIndex !== undefined) {
@@ -6570,7 +6574,7 @@ function PlayPageClient() {
         currentRecord.index - 1 === episodeIndex &&
         currentRecord.play_time > 1
       ) {
-        return currentRecord.play_time;
+        return getEpisodeResumeTime(currentRecord.play_time, currentRecord.total_time);
       }
     } catch (error) {
       console.warn('[Play] Failed to read source-switch play record:', error);
@@ -6985,12 +6989,23 @@ function PlayPageClient() {
   // ---------------------------------------------------------------------------
   // 集数切换
   // ---------------------------------------------------------------------------
+  const getRecordedPlayTime = (video: HTMLVideoElement) => {
+    const { currentTime, duration } = video;
+    const { enable, outro_time } = skipConfigRef.current;
+    // 自然结束和跳片尾都保留一条满进度记录，重看后可用新的观看位置覆盖。
+    if (Number.isFinite(duration) && duration > 0 &&
+      (video.ended || (enable && outro_time < 0 && currentTime > duration + outro_time))) {
+      return duration;
+    }
+    return currentTime;
+  };
+
   const saveCurrentEpisodeLocalProgressOnly = () => {
     if (!artPlayerRef.current) {
       return;
     }
 
-    const currentTime = artPlayerRef.current.currentTime || 0;
+    const currentTime = getRecordedPlayTime(artPlayerRef.current.video);
     const duration = artPlayerRef.current.duration || 0;
 
     if (currentTime < 1 || !duration) {
@@ -7866,7 +7881,7 @@ function PlayPageClient() {
     }
 
     const player = artPlayerRef.current;
-    const currentTime = player.currentTime || 0;
+    const currentTime = getRecordedPlayTime(player.video);
     const duration = player.duration || 0;
     const playTime = Math.floor(currentTime);
 
@@ -10029,6 +10044,7 @@ function PlayPageClient() {
 
         artPlayerRef.current.on('video:ended', () => {
           releaseWakeLock();
+          void saveCurrentPlayProgress();
         });
 
         // 如果播放器初始化时已经在播放状态，则请求 Wake Lock
@@ -10589,13 +10605,14 @@ function PlayPageClient() {
           if (resumeTimeRef.current && resumeTimeRef.current > 0) {
             try {
               const duration = artPlayerRef.current.duration || 0;
-              let target = resumeTimeRef.current;
-              if (duration && target >= duration - 2) {
-                target = Math.max(0, duration - 5);
+              const target = getEpisodeResumeTime(
+                resumeTimeRef.current, duration,
+                skipConfigRef.current.enable ? skipConfigRef.current.outro_time : 0
+              );
+              if (target !== null) {
+                artPlayerRef.current.currentTime = target;
+                restoredResumeTime = true;
               }
-              artPlayerRef.current.currentTime = target;
-              restoredResumeTime = true;
-              console.log('成功恢复播放进度到:', resumeTimeRef.current);
             } catch (err) {
               console.warn('恢复播放进度失败:', err);
             }
@@ -10728,12 +10745,15 @@ function PlayPageClient() {
 
               if (record) {
                 const recordIndex = record.index - 1;
-                const recordTime = record.play_time;
+                const recordTime = getEpisodeResumeTime(
+                  record.play_time, record.total_time || artPlayerRef.current?.duration,
+                  skipConfigRef.current.enable ? skipConfigRef.current.outro_time : 0
+                );
 
                 // 检查是否是当前集数且播放记录时间大于10秒且当前时间小于10秒
                 if (
                   recordIndex === currentEpisodeIndexRef.current &&
-                  recordTime > 10 &&
+                  recordTime !== null && recordTime > 10 &&
                   currentTime < 10
                 ) {
                   // 如果已经添加过，不重复添加
