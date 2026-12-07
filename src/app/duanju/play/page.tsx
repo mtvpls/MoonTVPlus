@@ -59,15 +59,7 @@ const LOCAL_CSS = `
   font-family: "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased; overscroll-behavior: none;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) #djplayer {
-    --surface:#14161d; --surface-2:#1a1d27; --fg:#edeff6; --muted:#99a1b1; --line:#272b37;
-    --accent: var(--theme-primary, #10b981);
-    --accent-2: var(--theme-primary-hover, #34d399);
-    --player:#000000; --scrim:rgba(0,0,0,.62);
-  }
-}
-:root[data-theme="dark"] #djplayer {
+html.dark #djplayer {
   --surface:#14161d; --surface-2:#1a1d27; --fg:#edeff6; --muted:#99a1b1; --line:#272b37;
   --accent: var(--theme-primary, #10b981);
   --accent-2: var(--theme-primary-hover, #34d399);

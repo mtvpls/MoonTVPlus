@@ -1,70 +1,54 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,react-hooks/exhaustive-deps */
-
 'use client';
 
-import { Moon, Sun } from 'lucide-react';
-import { usePathname } from 'next/navigation';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useEffect, useState } from 'react';
 
+const appearances = [
+  { value: 'system', label: '跟随系统', icon: Monitor },
+  { value: 'light', label: '浅色', icon: Sun },
+  { value: 'dark', label: '深色', icon: Moon },
+] as const;
+
 export function ThemeToggle() {
   const [mounted, setMounted] = useState(false);
-  const { setTheme, resolvedTheme } = useTheme();
-  const pathname = usePathname();
+  const { theme, setTheme } = useTheme();
+  useEffect(() => setMounted(true), []);
 
-  const setThemeColor = (theme?: string) => {
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (!meta) {
-      const meta = document.createElement('meta');
-      meta.name = 'theme-color';
-      meta.content = theme === 'dark' ? '#0c111c' : '#f9fbfe';
-      document.head.appendChild(meta);
-    } else {
-      meta.setAttribute('content', theme === 'dark' ? '#0c111c' : '#f9fbfe');
-    }
-  };
+  if (!mounted) return <div className='w-10 h-10' />;
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // 监听主题变化和路由变化，确保主题色始终同步
-  useEffect(() => {
-    if (mounted) {
-      setThemeColor(resolvedTheme);
-    }
-  }, [mounted, resolvedTheme, pathname]);
-
-  if (!mounted) {
-    // 渲染一个占位符以避免布局偏移
-    return <div className='w-10 h-10' />;
-  }
-
-  const toggleTheme = () => {
-    // 检查浏览器是否支持 View Transitions API
-    const targetTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
-    setThemeColor(targetTheme);
-    if (!(document as any).startViewTransition) {
-      setTheme(targetTheme);
-      return;
-    }
-
-    (document as any).startViewTransition(() => {
-      setTheme(targetTheme);
-    });
-  };
-
+  const selected =
+    appearances.find((option) => option.value === theme) ?? appearances[0];
+  const Icon = selected.icon;
   return (
-    <button
-      onClick={toggleTheme}
-      className='w-10 h-10 p-2 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-200/50 dark:text-gray-300 dark:hover:bg-gray-700/50 transition-colors'
-      aria-label='Toggle theme'
+    <label
+      title={`外观：${selected.label}`}
+      className='relative flex h-10 w-10 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-200/50 focus-within:ring-2 dark:text-gray-300 dark:hover:bg-gray-700/50'
     >
-      {resolvedTheme === 'dark' ? (
-        <Sun className='w-full h-full' />
-      ) : (
-        <Moon className='w-full h-full' />
-      )}
-    </button>
+      <Icon aria-hidden='true' className='h-6 w-6' />
+      <select
+        aria-label='外观'
+        value={selected.value}
+        onChange={(event) => {
+          const next = event.target.value;
+          if ('startViewTransition' in document) {
+            (
+              document as Document & {
+                startViewTransition: (update: () => void) => unknown;
+              }
+            ).startViewTransition(() => setTheme(next));
+          } else {
+            setTheme(next);
+          }
+        }}
+        className='absolute inset-0 h-full w-full cursor-pointer opacity-0'
+      >
+        {appearances.map(({ value, label }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
