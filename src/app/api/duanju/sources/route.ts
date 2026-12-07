@@ -1,41 +1,43 @@
-/* eslint-disable @typescript-eslint/no-explicit-any,no-console */
+import { NextRequest, NextResponse } from 'next/server';
 
-import { NextResponse } from 'next/server';
-
-import { getCacheTime } from '@/lib/config';
+import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getDuanjuSources } from '@/lib/duanju';
+import { discoverBridgeDuanjuSources } from '@/lib/duanju-bridge.server';
 
 export const runtime = 'nodejs';
 
-/**
- * 获取包含短剧分类的视频源列表
- */
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = getAuthInfoFromCookie(request)?.username;
+  if (!user)
+    return NextResponse.json(
+      { code: 401, message: '请先登录' },
+      { status: 401 }
+    );
+  const offset = Number(request.nextUrl.searchParams.get('offset') || 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return NextResponse.json(
+      { code: 400, message: '无效的起始位置' },
+      { status: 400 }
+    );
+  }
   try {
-    const sources = await getDuanjuSources();
-    const cacheTime = await getCacheTime();
-
+    const [cms, bridge] = await Promise.all([
+      offset === 0 ? getDuanjuSources(user) : [],
+      discoverBridgeDuanjuSources(user, offset),
+    ]);
     return NextResponse.json(
       {
         code: 200,
-        message: '获取成功',
-        data: sources,
+        data: [...cms, ...bridge.sources],
+        nextOffset: bridge.nextOffset,
+        failed: bridge.failed,
       },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-        },
-      }
+      { headers: { 'Cache-Control': 'private, no-store' } }
     );
-  } catch (error) {
-    console.error('获取短剧视频源失败:', error);
+  } catch {
     return NextResponse.json(
-      {
-        code: 500,
-        message: '获取短剧视频源失败',
-        error: (error as Error).message,
-      },
-      { status: 500 }
+      { code: 502, message: '读取短剧来源失败' },
+      { status: 502 }
     );
   }
 }

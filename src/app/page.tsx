@@ -656,7 +656,7 @@ function HomeClient() {
                         from='search'
                         isDuanju
                         source_name={duanju.source_name}
-                        episodes={duanju.episodes?.length}
+                        episodes={duanju.episodes?.length || duanju.vod_total || undefined}
                         douban_id={duanju.douban_id}
                         cmsData={{
                           desc: duanju.desc,

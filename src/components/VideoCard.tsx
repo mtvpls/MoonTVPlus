@@ -490,7 +490,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           typeof window !== 'undefined' && window.location.pathname === playPath;
 
         let url = appendSpecialSourceParam(
-          `${playPath}?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
+          `${playPath}?source=${encodeURIComponent(actualSource)}&id=${encodeURIComponent(actualId)}&title=${encodeURIComponent(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
@@ -570,7 +570,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             isDuanju && !isDuanjuVerticalDisabled() && !isInWatchRoom
               ? '/duanju/play'
               : '/play'
-          }?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
+          }?source=${encodeURIComponent(actualSource)}&id=${encodeURIComponent(actualId)}&title=${encodeURIComponent(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''

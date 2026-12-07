@@ -32,6 +32,7 @@ import {
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
+import { resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
 import type { SearchResult } from '@/lib/types';
 import { getVideoResolutionFromM3u8 } from '@/lib/utils';
 
@@ -501,7 +502,11 @@ function EpisodeSlide({
     };
 
     (async () => {
-      if (HLS_RE.test(activeUrl)) {
+      const playback = activeUrl.startsWith('/api/tvbox-bridge/play?')
+        ? await resolveTVBoxBridgePlaybackUrl(activeUrl) : { url: activeUrl, mediaType: undefined };
+      if (cancelled) return;
+      const mediaUrl = playback.url;
+      if (playback.mediaType === 'hls' || (playback.mediaType !== 'mp4' && HLS_RE.test(mediaUrl))) {
         const { default: Hls } = await import('hls.js');
         if (cancelled) return;
         if (Hls.isSupported()) {
@@ -523,21 +528,21 @@ function EpisodeSlide({
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             if (playRef.current) video.play().catch(() => {});
           });
-          hls.loadSource(activeUrl);
+          hls.loadSource(mediaUrl);
           hls.attachMedia(video);
           return;
         }
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = activeUrl;
+          video.src = mediaUrl;
           if (playRef.current) video.play().catch(() => {});
           return;
         }
         onFatal();
         return;
       }
-      video.src = activeUrl;
+      video.src = mediaUrl;
       if (playRef.current) video.play().catch(() => {});
-    })();
+    })().catch(() => { if (!cancelled && !handleFatal()) onFatal(); });
     return () => {
       cancelled = true;
       if (hls) {

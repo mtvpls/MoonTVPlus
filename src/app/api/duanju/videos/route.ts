@@ -2,8 +2,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { API_CONFIG, getCacheTime } from '@/lib/config';
-import { getDuanjuSources } from '@/lib/duanju';
+import { getAuthInfoFromCookie } from '@/lib/auth';
+import { getBridgeDuanjuCategories } from '@/lib/duanju-bridge.server';
+import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
+import { fetchTVBoxSourceSearchPage } from '@/lib/source-search-tvbox.server';
+import { API_CONFIG } from '@/lib/config';
+import { buildDuanjuCmsUrl, getDuanjuSources } from '@/lib/duanju';
 import { parseJsonLosslessIntegers } from '@/lib/json';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
@@ -54,6 +58,12 @@ function parseEpisodes(item: CmsVideoItem) {
 }
 
 export async function GET(request: NextRequest) {
+  const user = getAuthInfoFromCookie(request)?.username;
+  if (!user)
+    return NextResponse.json(
+      { code: 401, message: '请先登录' },
+      { status: 401 }
+    );
   const { searchParams } = new URL(request.url);
   const sourceKey = searchParams.get('source');
   const categoryId = searchParams.get('categoryId');
@@ -74,7 +84,40 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const sources = await getDuanjuSources();
+    if (isTVBoxBridgeSource(sourceKey)) {
+      const categories = await getBridgeDuanjuCategories(user, sourceKey);
+      if (!categories?.some((c) => c.id === categoryId)) {
+        return NextResponse.json(
+          { code: 404, message: '短剧分类不可用' },
+          { status: 404 }
+        );
+      }
+      const data = await fetchTVBoxSourceSearchPage({
+        user,
+        source: sourceKey,
+        specialOnly: false,
+        mode: 'category',
+        categoryId,
+        page,
+        signal: request.signal,
+      });
+      if (!data)
+        return NextResponse.json(
+          { code: 404, message: '短剧源不可用' },
+          { status: 404 }
+        );
+      return NextResponse.json(
+        {
+          code: 200,
+          data: data.results,
+          total: data.total,
+          page: data.page,
+          pageCount: data.pageCount,
+        },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+    const sources = await getDuanjuSources(user);
     const targetSource = sources.find((source) => source.key === sourceKey);
 
     if (!targetSource) {
@@ -84,13 +127,15 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = await fetch(
-      `${targetSource.api}?ac=videolist&t=${encodeURIComponent(categoryId)}&pg=${page}`,
-      {
-        headers: API_CONFIG.search.headers,
-        signal: AbortSignal.timeout(10000),
-      }
-    );
+    const url = buildDuanjuCmsUrl(targetSource.api, {
+      ac: 'videolist',
+      t: categoryId,
+      pg: String(page),
+    });
+    const response = await fetch(url, {
+      headers: API_CONFIG.search.headers,
+      signal: AbortSignal.timeout(10000),
+    });
 
     if (!response.ok) {
       throw new Error('获取短剧列表失败');
@@ -107,7 +152,9 @@ export async function GET(request: NextRequest) {
         id: item.vod_id.toString(),
         title: (item.vod_name || '').trim().replace(/\s+/g, ' '),
         poster: item.vod_pic || '',
-        year: item.vod_year ? item.vod_year.match(/\d{4}/)?.[0] || item.vod_year : 'unknown',
+        year: item.vod_year
+          ? item.vod_year.match(/\d{4}/)?.[0] || item.vod_year
+          : 'unknown',
         episodes,
         episodes_titles: episodesTitles,
         source: targetSource.key,
@@ -120,7 +167,6 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       {
         code: 200,
@@ -128,11 +174,12 @@ export async function GET(request: NextRequest) {
         data: results,
         total: videoData.total || 0,
         page: videoData.page || page,
-        pageCount: videoData.pagecount || (results.length > 0 ? page + 1 : page),
+        pageCount:
+          videoData.pagecount || (results.length > 0 ? page + 1 : page),
       },
       {
         headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+          'Cache-Control': 'private, no-store',
         },
       }
     );

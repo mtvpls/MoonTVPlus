@@ -19,25 +19,19 @@ import {
   isHierarchicalCategories,
   pickDefaultSelection,
 } from '@/lib/category-tree';
+import type { DuanjuSource } from '@/lib/duanju';
 import { SearchResult } from '@/lib/types';
 
 import CapsuleSwitch from '@/components/CapsuleSwitch';
 import PageLayout from '@/components/PageLayout';
 import VideoCard from '@/components/VideoCard';
 
-interface DuanjuSource {
-  key: string;
-  name: string;
-  api: string;
-  typeId?: string;
-  typeName?: string;
-}
-
 // 观影前保存的浏览快照，返回后恢复到上一步操作位置
 const DUANJU_STATE_KEY = 'duanju_state';
 
 interface DuanjuSnapshot {
   sources: DuanjuSource[];
+  nextSourceOffset?: number | null;
   selectedSource: string;
   categories: CategoryNode[];
   selectedParentCategory: string;
@@ -85,11 +79,18 @@ const consumeSnapshot = (): DuanjuSnapshot | null => {
 };
 
 function DuanjuPageClient() {
+  const [sourceOffset, setSourceOffset] = useState(0);
+  const [nextSourceOffset, setNextSourceOffset] = useState<number | null>(null);
+  const [sourceRetry, setSourceRetry] = useState(0);
+  const [sourceError, setSourceError] = useState('');
+  const skipSourceFetchRef = useRef(false);
   const [sources, setSources] = useState<DuanjuSource[]>([]);
   const [selectedSource, setSelectedSource] = useState('');
   const [categories, setCategories] = useState<CategoryNode[]>([]);
   const [selectedParentCategory, setSelectedParentCategory] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [videoError, setVideoError] = useState('');
+  const [videoRetry, setVideoRetry] = useState(0);
   const [videos, setVideos] = useState<SearchResult[]>([]);
   const [isLoadingSources, setIsLoadingSources] = useState(true);
   const [isLoadingVideos, setIsLoadingVideos] = useState(false);
@@ -117,6 +118,11 @@ function DuanjuPageClient() {
       skipVideoFetchRef.current = true;
       pendingScrollTopRef.current = snapshot.scrollTop;
       setSources(snapshot.sources);
+      if (snapshot.nextSourceOffset !== undefined) {
+        skipSourceFetchRef.current = true;
+        setNextSourceOffset(snapshot.nextSourceOffset);
+        setIsLoadingSources(false);
+      }
       setSelectedSource(snapshot.selectedSource);
       setCategories(snapshot.categories);
       // 旧快照没有一级分类时，从已选分类反推
@@ -149,6 +155,7 @@ function DuanjuPageClient() {
   useEffect(() => {
     snapshotRef.current = {
       sources,
+      nextSourceOffset,
       selectedSource,
       categories,
       selectedParentCategory,
@@ -160,6 +167,7 @@ function DuanjuPageClient() {
       scrollTop: 0,
     };
   }, [
+    nextSourceOffset,
     sources,
     selectedSource,
     categories,
@@ -189,32 +197,42 @@ function DuanjuPageClient() {
   useEffect(() => {
     if (!restoreChecked) return;
 
+    if (skipSourceFetchRef.current) {
+      skipSourceFetchRef.current = false;
+      return;
+    }
+    const controller = new AbortController();
     const fetchSources = async () => {
       setIsLoadingSources(true);
+      setSourceError('');
       try {
-        const response = await fetch('/api/duanju/sources');
+        const response = await fetch(`/api/duanju/sources?offset=${sourceOffset}`, { signal: controller.signal });
         const data = await response.json();
-        if (data.code === 200 && Array.isArray(data.data)) {
-          const list = data.data as DuanjuSource[];
-          setSources(list);
-          // 默认选择第一个源（恢复的源仍可用时保持不变）
-          if (list.length > 0) {
-            setSelectedSource((prev) =>
-              prev && list.some((source) => source.key === prev)
-                ? prev
-                : list[0].key
-            );
-          }
+        if (!response.ok || data.code !== 200 || !Array.isArray(data.data)) {
+          throw new Error(data.message || '加载短剧来源失败');
         }
+        if (controller.signal.aborted) return;
+        const list = data.data as DuanjuSource[];
+        setNextSourceOffset(data.nextOffset ?? null);
+        setSources(prev => Array.from(new Map(
+          [...(sourceOffset ? prev : []), ...list].map(source => [source.key, source])
+        ).values()));
+        if (list.length) {
+          setSelectedSource(prev => {
+            if (prev && (sourceOffset > 0 || list.some(source => source.key === prev))) return prev;
+            return list[0].key;
+          });
+        }
+        if (!list.length && data.failed) setSourceError('部分站点未能返回分类，可以重试或继续查找。');
       } catch (error) {
-        console.error('Failed to load duanju sources:', error);
+        if (!controller.signal.aborted) setSourceError(error instanceof Error ? error.message : '加载短剧来源失败');
       } finally {
-        setIsLoadingSources(false);
+        if (!controller.signal.aborted) setIsLoadingSources(false);
       }
     };
-
-    fetchSources();
-  }, [restoreChecked]);
+    void fetchSources();
+    return () => controller.abort();
+  }, [restoreChecked, sourceOffset, sourceRetry]);
 
   const handleSourceChange = (sourceKey: string) => {
     const source = sources.find((item) => item.key === sourceKey);
@@ -238,13 +256,16 @@ function DuanjuPageClient() {
       return;
     }
 
+    const controller = new AbortController();
     const fetchCategories = async () => {
       try {
         const response = await fetch(
-          `/api/duanju/categories?source=${encodeURIComponent(selectedSource)}`
+          `/api/duanju/categories?source=${encodeURIComponent(selectedSource)}`, { signal: controller.signal }
         );
         const data = await response.json();
-        if (data.code === 200 && Array.isArray(data.data)) {
+        if (controller.signal.aborted) return;
+        if (!response.ok || data.code !== 200) throw new Error(data.message || '读取短剧分类失败');
+        if (Array.isArray(data.data)) {
           const list = data.data as CategoryNode[];
           setCategories(list);
           if (list.length === 0) {
@@ -284,6 +305,7 @@ function DuanjuPageClient() {
           }
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error('Failed to load duanju categories:', error);
         // 分类加载失败时回退到采集源标记的短剧分类，保证列表可用
         const source = sources.find((item) => item.key === selectedSource);
@@ -295,6 +317,7 @@ function DuanjuPageClient() {
     };
 
     fetchCategories();
+    return () => controller.abort();
   }, [restoreChecked, selectedSource]);
 
   // 切换一级分类（类型）时，落到该类型下第一个子分类并重置到第一页
@@ -345,14 +368,18 @@ function DuanjuPageClient() {
       return;
     }
 
+    const controller = new AbortController();
     const fetchVideos = async () => {
+      setVideoError('');
       setIsLoadingVideos(true);
       try {
         const response = await fetch(
-          `/api/duanju/videos?source=${encodeURIComponent(selectedSource)}&categoryId=${encodeURIComponent(selectedCategory)}&page=${currentPage}`
+          `/api/duanju/videos?source=${encodeURIComponent(selectedSource)}&categoryId=${encodeURIComponent(selectedCategory)}&page=${currentPage}`, { signal: controller.signal }
         );
         const data = await response.json();
-        if (data.code === 200 && Array.isArray(data.data)) {
+        if (controller.signal.aborted) return;
+        if (!response.ok || data.code !== 200) throw new Error(data.message || '读取短剧列表失败');
+        if (Array.isArray(data.data)) {
           if (currentPage === 1) {
             setVideos(data.data);
           } else {
@@ -361,14 +388,17 @@ function DuanjuPageClient() {
           setHasMore(data.page < data.pageCount);
         }
       } catch (error) {
-        console.error('Failed to load duanju videos:', error);
+        if (controller.signal.aborted) return;
+        setVideoError(error instanceof Error ? error.message : '读取短剧列表失败');
+        setHasMore(false);
       } finally {
-        setIsLoadingVideos(false);
+        if (!controller.signal.aborted) setIsLoadingVideos(false);
       }
     };
 
     fetchVideos();
-  }, [restoreChecked, selectedSource, selectedCategory, currentPage]);
+    return () => controller.abort();
+  }, [restoreChecked, selectedSource, selectedCategory, currentPage, videoRetry]);
 
   // Intersection Observer for infinite scroll
   // 哨兵节点仅在列表非空时渲染；快照恢复不发请求、isLoadingVideos 不翻转，
@@ -429,7 +459,7 @@ function DuanjuPageClient() {
               短剧
             </h1>
             <p className='text-sm text-gray-500 dark:text-gray-400 mt-1'>
-              浏览所有采集源中的短剧内容
+              浏览 CMS 和 TVBox 站点提供的短剧分类
             </p>
           </div>
           <Link
@@ -446,7 +476,7 @@ function DuanjuPageClient() {
             <div className='text-xs text-gray-500 dark:text-gray-400 mb-2 px-4'>
               服务
             </div>
-            {isLoadingSources ? (
+            {isLoadingSources && !sources.length ? (
               <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
                 <Loader2 className='h-5 w-5 animate-spin text-gray-400' />
                 <span className='ml-2 text-sm text-gray-500 dark:text-gray-400'>
@@ -456,7 +486,7 @@ function DuanjuPageClient() {
             ) : sources.length === 0 ? (
               <div className='flex items-center justify-center h-12 bg-gray-50/80 rounded-lg border border-gray-200/50 dark:bg-gray-800 dark:border-gray-700'>
                 <span className='text-sm text-gray-500 dark:text-gray-400'>
-                  暂无包含短剧分类的采集源
+                  {sourceError || (nextSourceOffset !== null ? '本批来源未发现短剧分类' : '当前可用来源未发现短剧分类')}
                 </span>
               </div>
             ) : (
@@ -510,6 +540,15 @@ function DuanjuPageClient() {
                 </div>
               </div>
             )}
+            <div className="mt-2 flex items-center gap-3 px-4 text-sm">
+              {sourceError && <button disabled={isLoadingSources} onClick={() => setSourceRetry(v => v + 1)}>重新检查</button>}
+              {nextSourceOffset !== null && (
+                <button disabled={isLoadingSources} onClick={() => setSourceOffset(nextSourceOffset)}
+                  className="text-blue-600 disabled:text-gray-500">
+                  {isLoadingSources ? '正在检查来源…' : '查找更多短剧来源'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -583,13 +622,18 @@ function DuanjuPageClient() {
               </h2>
             </div>
 
+            {videoError && (
+              <p role="status" className="py-3 text-center">
+                {videoError} <button onClick={() => setVideoRetry(v => v + 1)}>重新加载</button>
+              </p>
+            )}
             {isLoadingVideos && currentPage === 1 ? (
               <div className='flex justify-center items-center h-40'>
                 <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500'></div>
               </div>
             ) : videos.length === 0 ? (
               <div className='text-center text-gray-500 py-8 dark:text-gray-400'>
-                暂无短剧
+                {videoError ? '' : '暂无短剧'}
               </div>
             ) : (
               <>
@@ -600,7 +644,7 @@ function DuanjuPageClient() {
                         id={item.id}
                         title={item.title}
                         poster={item.poster}
-                        episodes={item.episodes.length}
+                        episodes={item.episodes.length || item.vod_total || undefined}
                         source={item.source}
                         source_name={item.source_name}
                         douban_id={item.douban_id}
