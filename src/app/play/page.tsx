@@ -5880,6 +5880,7 @@ function PlayPageClient() {
       let matchBatch = createMatcher();
 
       const streamed = new Map<string, SearchResult>();
+      const searchParams = new URLSearchParams({ q: query.trim() });
       let cachedMatches: Promise<SearchResult[]> | undefined;
       try {
         setSourceSearchError(null);
@@ -5900,10 +5901,10 @@ function PlayPageClient() {
             // Give this network search its own detail lookups after a cached miss.
             matchBatch = createMatcher();
             longestMismatch = 0;
+            searchParams.set('retry', String(Date.now()));
           }
         }
 
-        const searchParams = new URLSearchParams({ q: query.trim() });
         let allResults: SearchResult[] | undefined;
         const fluidSetting = localStorage.getItem('fluidSearch');
         const fluidSearch = fluidSetting === null
