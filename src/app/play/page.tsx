@@ -117,7 +117,8 @@ import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
 import { createPlaySourceMatcher, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle, streamPlaySources } from '@/lib/play-source-search';
 import { collectQuickSamples } from '@/lib/quick-source-preference';
-import { base58Decode, getVideoResolutionFromM3u8, processImageUrl, SpeedTestError } from '@/lib/utils';
+import { mediaSourceType, probeMedia, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
+import { base58Decode, processImageUrl, SpeedTestError } from '@/lib/utils';
 import {
   isDuanjuTypeName,
   isDuanjuVerticalDisabled,
@@ -3286,12 +3287,15 @@ function PlayPageClient() {
 
     // 获取当前集数的播放地址
     let episodeUrl = detail.episodes[currentEpisodeIndex];
+    let resolvedMediaType: string | undefined;
     if (!episodeUrl) {
       return;
     }
     if (episodeUrl.startsWith('/api/tvbox-bridge/play')) {
       try {
-        episodeUrl = (await resolveTVBoxBridgePlaybackUrl(episodeUrl)).url;
+        const playback = await resolveTVBoxBridgePlaybackUrl(episodeUrl);
+        episodeUrl = playback.url;
+        resolvedMediaType = playback.mediaType;
       } catch {
         setCurrentSourceVideoInfo(null);
         return;
@@ -3328,7 +3332,7 @@ function PlayPageClient() {
     }
 
     try {
-      const info = await getVideoResolutionFromM3u8(episodeUrl, 6000);
+      const info = await probeMedia({ url: episodeUrl, sourceType: mediaSourceType(episodeUrl, resolvedMediaType) }, 6000);
       setCurrentSourceVideoInfo(info);
     } catch (error) {
       console.error('获取视频信息失败:', error);
@@ -3626,14 +3630,7 @@ function PlayPageClient() {
       const episodes = entry.line
         ? getTVBoxBridgeLines(entry.source).find((line) => line.name === entry.line)?.episodes
         : entry.source.episodes;
-      const index = allCurrentSourceLines || quick
-        ? resolveEpisodeIndexForLine(
-            episodes?.length || 0,
-            currentEpisodeIndexRef.current
-          )
-        : episodes && episodes.length > 1
-          ? 1
-          : 0;
+      const index = resolveEpisodeIndexForLine(episodes?.length || 0, currentEpisodeIndexRef.current);
       return episodes?.[index] || '';
     };
     // 快速线路优选边解析边测速，避免一条慢线路阻塞已解析完成的线路。
@@ -3737,7 +3734,7 @@ function PlayPageClient() {
 
         // 单文件不是 HLS 清单。快选保留已解析的地址供起播，避免用 HLS.js 拉整部 MP4 测速。
         if (quick && resolvedMediaType === 'mp4') {
-          return failedResult({ hasError: false, unsupported: true, reason: 'MP4 已解析，跳过 HLS 测速' });
+          return null; // 起播使用已解析的备选；换源时再按原生视频测速。
         }
 
         testPhase = '媒体测速';
@@ -3746,7 +3743,7 @@ function PlayPageClient() {
         const mediaAddress = new URL(episodeUrl, window.location.origin);
         logLinePreference('媒体测速开始', {
           ...testContext,
-          测速函数: 'getVideoResolutionFromM3u8',
+          测速函数: 'probeMedia',
           超时ms: mediaTimeoutMs,
           媒体类型: resolvedMediaType,
           协议: mediaAddress.protocol,
@@ -3759,7 +3756,7 @@ function PlayPageClient() {
               : '媒体直连',
           页面协议: window.location.protocol,
         });
-        const testResult = await getVideoResolutionFromM3u8(episodeUrl, mediaTimeoutMs, signal);
+        const testResult = await probeMedia({ url: episodeUrl, sourceType: mediaSourceType(episodeUrl, resolvedMediaType) }, mediaTimeoutMs, signal);
         logLinePreference('媒体测速完成', {
           ...testContext,
           测速耗时ms: Math.round(performance.now() - mediaStartedAt),
@@ -3770,17 +3767,16 @@ function PlayPageClient() {
           码率: testResult.bitrate,
         });
 
-        // 只拿到元数据还没有下载样本，不能当作线路测速成功。
-        if (isTVBoxBridgeSource(source.source) && testResult.loadSpeed === '未知') {
-          return failedResult({ errorType: 'timeout', reason: '未取得下载样本' });
-        }
-
         return {
           source,
           line,
           testResult,
         };
       } catch (error) {
+        if (signal?.aborted) return null;
+        if (error instanceof UnsupportedMediaProbeError) {
+          return failedResult({ hasError: false, unsupported: true, reason: error.message });
+        }
         logLinePreference('线路任务异常', {
           ...testContext,
           阶段: testPhase,
@@ -3851,7 +3847,8 @@ function PlayPageClient() {
           queueSources(sources);
           if (discover) await discover(queueSources);
         },
-        (sample) => !sample.testResult.hasError && !sample.testResult.unsupported,
+        (sample) => !sample.testResult.hasError && !sample.testResult.unsupported &&
+          (!isTVBoxBridgeSource(sample.source.source) || sample.testResult.loadSpeed !== '未知'),
         signal,
         allCurrentSourceLines ? 2 : 4
       );

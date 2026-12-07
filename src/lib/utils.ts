@@ -744,9 +744,7 @@ export async function getVideoResolutionFromM3u8(
         .then(() => {
           pingTime = performance.now() - pingStart;
         })
-        .catch(() => {
-          pingTime = performance.now() - pingStart; // 记录到失败为止的时间
-        });
+        .catch(() => { /* HEAD 失败时，使用媒体实际响应的耗时。 */ });
 
       // 绕过浏览器缓存，不改写分片 URL，避免破坏 TVBox / 网盘地址的签名。
       const hls = new Hls({
@@ -807,7 +805,7 @@ export async function getVideoResolutionFromM3u8(
         resolve({
           quality,
           loadSpeed: actualLoadSpeed,
-          pingTime: Math.round(pingTime),
+          pingTime: Math.round(pingTime || performance.now() - pingStart),
           bitrate: bitrateStr,
         });
       };
@@ -944,7 +942,7 @@ export async function getVideoResolutionFromM3u8(
             resolve({
               quality: '原生画质',
               loadSpeed: '直连',
-              pingTime: 10,
+              pingTime: Math.round(pingTime || performance.now() - pingStart),
               bitrate: '未知',
             });
             return;

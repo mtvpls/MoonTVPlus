@@ -35,8 +35,9 @@ import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { restoreTVBoxBridgePlaybackLine } from '@/lib/tvbox-bridge.playback';
 import { createPlaySourceMatcher } from '@/lib/play-source-search';
 import { loadBridgeDetail, resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
+import { measureSourceWithFallback } from '@/lib/media-probe.client';
+import { compareProbeResults, sourceProbeKey } from '@/lib/source-probe-order';
 import type { SearchResult } from '@/lib/types';
-import { getVideoResolutionFromM3u8 } from '@/lib/utils';
 
 /* 短剧竖屏播放页样式：整体照原型 index.html 移植，选择器统一挂 #djplayer 前缀，
    避免污染全局。播放层单独套 .touchguard 吃 touch-action:none（抽屉要能滚）。 */
@@ -425,11 +426,6 @@ function resumeTimeFor(contentKey: string | null, episodeIndex: number): number 
   return tailResumeTime(rec.playTime, rec.totalTime);
 }
 
-type SrcInfo =
-  | { state: 'measuring' }
-  | { state: 'done'; quality: string; speed: string; ping: number; bitrate: string }
-  | { state: 'error'; label: string };
-
 // 需要走 hls.js 的地址：直链 m3u8，以及本项目的两个代理
 const HLS_RE = /\.m3u8(\?|$)|\/api\/proxy\/vod\/m3u8|\/api\/proxy-m3u8/i;
 
@@ -661,7 +657,8 @@ function DuanjuPlayClient() {
   const [videoAr, setVideoAr] = useState(0);
 
   const [sources, setSources] = useState<SearchResult[]>([]);
-  const [srcInfo, setSrcInfo] = useState<Record<string, SrcInfo>>({});
+  const [srcInfo, setSrcInfo] = useState<Record<string, Awaited<ReturnType<typeof measureSourceWithFallback>> | null>>({});
+  const [probeRound, setProbeRound] = useState(0);
   const [recs, setRecs] = useState<SearchResult[]>([]);
 
   const [epPage, setEpPage] = useState(0);
@@ -695,7 +692,7 @@ function DuanjuPlayClient() {
   // 等数据到了才跳过去；锁住就不会来回跳。
   const seekTargetRef = useRef<{ t: number; until: number } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const measuredRef = useRef(false);
+  const probeJobs = useRef(new Map<string, AbortController>());
   const customAdFilterCodeRef = useRef('');
 
   // 后台配置的自定义去广告代码：取一次，供 hls loader 每次请求读取
@@ -768,7 +765,7 @@ function DuanjuPlayClient() {
         setDetail(data);
         setSources([data]);
         setSrcInfo({});
-        measuredRef.current = false;
+
         setDrawer('');
         setSeekHold(false);
         setTime(0);
@@ -1233,58 +1230,36 @@ function DuanjuPlayClient() {
     };
   }, [sourceParam, idParam]);
 
-  /* 逐个源跑测速（并发 3），像 play 页那样 */
-  const measureSources = useCallback(async (list: SearchResult[]) => {
-    const keyOf = (s: SearchResult) => `${s.source}-${s.id}`;
-    setSrcInfo((prev) => {
-      const next = { ...prev };
-      list.forEach((s) => {
-        if (!next[keyOf(s)]) next[keyOf(s)] = { state: 'measuring' };
-      });
-      return next;
-    });
-
-    const queue = list.slice();
-    const worker = async () => {
-      while (queue.length) {
-        const s = queue.shift();
-        if (!s) break;
-        const url = s.episodes?.[0];
-        if (!url || !/^https?:/i.test(url)) {
-          setSrcInfo((p) => ({ ...p, [keyOf(s)]: { state: 'error', label: '无法测速' } }));
-          continue;
-        }
-        try {
-          const info = await getVideoResolutionFromM3u8(url, 6000);
-          setSrcInfo((p) => ({
-            ...p,
-            [keyOf(s)]: {
-              state: 'done',
-              quality: info.quality,
-              speed: info.loadSpeed,
-              ping: info.pingTime,
-              bitrate: info.bitrate,
-            },
-          }));
-        } catch (e) {
-          const t = (e as { type?: string })?.type;
-          setSrcInfo((p) => ({
-            ...p,
-            [keyOf(s)]: { state: 'error', label: t === 'timeout' ? '超时' : '无法访问' },
-          }));
-        }
-      }
+  // 抽屉关闭或换片时释放已发出的探测，重新打开时复用已完成的结果。
+  useEffect(() => {
+    const jobs = probeJobs.current;
+    return () => {
+      jobs.forEach(job => job.abort());
+      jobs.clear();
     };
-    await Promise.all([worker(), worker(), worker()]);
-  }, []);
+  }, [drawer, detail, probeRound]);
 
-  const openSrcDrawer = useCallback(() => {
-    setDrawer('src');
-    if (!measuredRef.current) {
-      measuredRef.current = true;
-      void measureSources(sources);
+  useEffect(() => {
+    if (drawer !== 'src' || !detail) return;
+    const jobs = probeJobs.current;
+    for (const source of sources) {
+      if (jobs.size >= 3) break;
+      const key = sourceProbeKey(source);
+      if (srcInfo[key] || jobs.has(key)) continue;
+      const controller = new AbortController();
+      jobs.set(key, controller);
+      setSrcInfo(prev => ({ ...prev, [key]: null }));
+      const current = source.source === detail.source && source.id === detail.id;
+      measureSourceWithFallback(source, episodeIndexRef.current, current, controller.signal)
+        .then(info => {
+          if (controller.signal.aborted) return;
+          jobs.delete(key);
+          setSrcInfo(prev => ({ ...prev, [key]: info }));
+        })
+        .catch(error => { if (!controller.signal.aborted) console.warn('短剧测速失败', error); })
+        .finally(() => { if (jobs.get(key) === controller) jobs.delete(key); });
     }
-  }, [sources, measureSources]);
+  }, [drawer, detail, sources, srcInfo, probeRound]);
 
   /* ---------- 收藏 / 清屏 / 倍速 / 去广告 ---------- */
   const toggleFav = useCallback(async () => {
@@ -1391,8 +1366,8 @@ function DuanjuPlayClient() {
       const p = new URLSearchParams({ source: s.source, id: s.id, title: s.title });
       if (switchingSource && isHongguoEntry) {
         p.set('hongguo', hongguoId);
-        if (s.activeLine) p.set('line', s.activeLine);
       }
+      if (switchingSource && s.activeLine) p.set('line', s.activeLine);
       const y = s.year || '';
       if (y) p.set('year', y);
       if (typeof episodeIdx === 'number') p.set('episode', String(episodeIdx));
@@ -1827,7 +1802,7 @@ function DuanjuPlayClient() {
             </span>
             <span className='lab'>{fav ? '已收藏' : '收藏'}</span>
           </button>
-          <button className='railbtn' title='换源' aria-label='换源' onClick={openSrcDrawer}>
+          <button className='railbtn' title='换源' aria-label='换源' onClick={() => setDrawer('src')}>
             <span className='bubble'>
               <svg width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>
                 <path d='M3 12a9 9 0 0 1 15-6.7L21 8' />
@@ -1994,7 +1969,7 @@ function DuanjuPlayClient() {
             className='retest'
             onClick={() => {
               setSrcInfo({});
-              void measureSources(sources);
+              setProbeRound(round => round + 1);
             }}
           >
             全部重测
@@ -2006,9 +1981,12 @@ function DuanjuPlayClient() {
           </button>
         </div>
         <div className='dbody'>
-          {sources.map((s) => {
+          {sources.slice().sort((a, b) =>
+            Number(`${b.source}-${b.id}` === currentKey) - Number(`${a.source}-${a.id}` === currentKey) ||
+            compareProbeResults(srcInfo[sourceProbeKey(a)] ?? undefined, srcInfo[sourceProbeKey(b)] ?? undefined)
+          ).map((s) => {
             const key = `${s.source}-${s.id}`;
-            const info = srcInfo[key];
+            const info = srcInfo[sourceProbeKey(s)];
             const isCur = key === currentKey;
             return (
               <button
@@ -2019,7 +1997,7 @@ function DuanjuPlayClient() {
                     setDrawer('');
                     return;
                   }
-                  navigateTo(s, episodeIndexRef.current, true);
+                  navigateTo(info?.line ? { ...s, activeLine: info.line.name } : s, episodeIndexRef.current, true);
                 }}
               >
                 <span className='tick'>
@@ -2029,22 +2007,22 @@ function DuanjuPlayClient() {
                 </span>
                 <span className='meta'>
                   <span className='srtop'>
-                    {info?.state === 'done' && (
+                    {info && !info.hasError && !info.unsupported && (
                       <span className={`qn ${qualityLabel(info.quality)}`}>{info.quality}</span>
                     )}
                     <span className='sn'>{s.source_name || s.source}</span>
-                    <span className='cnt'>{s.episodes?.length || 0} 集</span>
+                    <span className='cnt'>{info?.line?.episodes.length ?? s.episodes?.length ?? 0} 集</span>
                   </span>
-                  {!info || info.state === 'measuring' ? (
-                    <span className='stats measuring'>测速中…</span>
-                  ) : info.state === 'error' ? (
+                  {!info ? (
+                    <span className='stats measuring'>{info === null ? '测速中…' : '等待测速'}</span>
+                  ) : info.hasError || info.unsupported ? (
                     <span className='stats'>
-                      <span className='err'>{info.label}</span>
+                      <span className='err'>{info.unsupported ? '不支持测速' : info.errorType === 'timeout' ? '测速超时' : '测速未成功'}</span>
                     </span>
                   ) : (
                     <span className='stats'>
-                      <span className='sp'>{info.speed}</span>
-                      <span className='pg'>{info.ping}ms</span>
+                      <span className='sp'>{info.loadSpeed === '未知' ? '已响应' : info.loadSpeed}</span>
+                      <span className='pg'>{info.pingTime}ms</span>
                       <span className='br'>{info.bitrate}</span>
                     </span>
                   )}
