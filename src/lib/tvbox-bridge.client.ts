@@ -1,9 +1,11 @@
+import type { SearchResult } from './types';
 import { appendSpecialSourceParam } from './special-source.client';
 import type {
   TVBoxBridgeProbeItem,
   TVBoxBridgeProbeResult,
 } from './tvbox-bridge.shared';
 import {
+  getTVBoxBridgeLines,
   parseTVBoxBridgePlayUrl,
   TVBOX_BRIDGE_PROBE_BATCH_SIZE,
 } from './tvbox-bridge.shared';
@@ -177,4 +179,24 @@ export async function probeTVBoxBridgePlaybackLines(
   }
   prunePlaybackRequests();
   return results;
+}
+
+export async function loadBridgeDetail(source: SearchResult, requestSignal: AbortSignal) {
+  const params = new URLSearchParams({ source: source.source, id: source.id, title: source.title });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  requestSignal.addEventListener('abort', abort, { once: true });
+  if (requestSignal.aborted) abort();
+  const timeout = setTimeout(abort, 15000);
+  try {
+    const response = await fetch(appendSpecialSourceParam(`/api/source-detail?${params}`), {
+      signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const detail = await response.json() as SearchResult;
+    if (getTVBoxBridgeLines(detail).some((line) => line.episodes.length)) return { ...source, ...detail };
+  } finally {
+    clearTimeout(timeout);
+    requestSignal.removeEventListener('abort', abort);
+  }
 }

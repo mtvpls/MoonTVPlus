@@ -81,6 +81,7 @@ import {
   restoreTVBoxBridgePlaybackLine,
 } from '@/lib/tvbox-bridge.playback';
 import {
+  loadBridgeDetail,
   probeTVBoxBridgePlaybackLines,
   resolveTVBoxBridgePlaybackUrl,
 } from '@/lib/tvbox-bridge.client';
@@ -178,26 +179,6 @@ interface PlayFallbackRecommendation {
   episodes?: number;
   sourceNames: string[];
   doubanId?: number;
-}
-
-async function loadBridgeDetail(source: SearchResult, requestSignal: AbortSignal) {
-  const params = new URLSearchParams({ source: source.source, id: source.id, title: source.title });
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  requestSignal.addEventListener('abort', abort, { once: true });
-  if (requestSignal.aborted) abort();
-  const timeout = setTimeout(abort, 15000);
-  try {
-    const response = await fetch(appendSpecialSourceParam(`/api/source-detail?${params}`), {
-      signal: controller.signal,
-    });
-    if (!response.ok) return;
-    const detail = await response.json() as SearchResult;
-    if (getTVBoxBridgeLines(detail).some((line) => line.episodes.length)) return { ...source, ...detail };
-  } finally {
-    clearTimeout(timeout);
-    requestSignal.removeEventListener('abort', abort);
-  }
 }
 
 type PlaybackSelection = { source: SearchResult; selectedLine?: string };
@@ -6268,8 +6249,9 @@ function PlayPageClient() {
 
       if (signal.aborted) return;
       if (isHongguoEntry && detailData.episodes?.length && !isDuanjuVerticalDisabled() && !playSyncRef.current?.isInRoom) {
-        const params = new URLSearchParams({ source: detailData.source, id: detailData.id, title: detailData.title,
-          year: detailData.year || '', stype: 'tv' });
+        const params = new URLSearchParams({ source: detailData.source, id: detailData.id, title: videoTitle || detailData.title,
+          year: detailData.year || '', stype: 'tv', hongguo: hongguoId });
+        if (catalogEpisodes) params.set('episodeCount', String(catalogEpisodes));
         if (detailData.activeLine) params.set('line', detailData.activeLine);
         router.replace(appendSpecialSourceParam(`/duanju/play?${params}`));
         return;

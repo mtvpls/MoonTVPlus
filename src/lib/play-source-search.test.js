@@ -38,7 +38,7 @@ test('publishes a known film before an unresolved candidate and preserves input 
   expect(await done).toEqual([movie, known]);
 });
 
-test('a catalog entry checks the real episode count, accepts explicit collections and skips namesakes', async () => {
+test('a catalog entry requires the catalog episode count and skips single-file editions and namesakes', async () => {
   const selected = { title:'初见玫瑰', type:'tv', year:'', catalogEpisodes:78 };
   const source = { ...summary, title:selected.title, year:'', source:'tvbox:drama' };
   const full = { ...source, title:selected.title+'（78集）', episodes:Array(78).fill('ep') };
@@ -48,7 +48,7 @@ test('a catalog entry checks the real episode count, accepts explicit collection
   const trailer = { ...full, title:selected.title+' 预告片' };
   const load=jest.fn().mockResolvedValue(full);
   const match=createPlaySourceMatcher(selected,load,()=>{});
-  expect(await match([source,wrong,collection,movie,trailer])).toEqual([full,collection]);
+  expect(await match([source,wrong,collection,movie,trailer])).toEqual([full]);
   expect(load).toHaveBeenCalledTimes(1);
 });
 

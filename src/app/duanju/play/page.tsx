@@ -33,7 +33,8 @@ import {
 } from '@/lib/hls-ad-filter.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { restoreTVBoxBridgePlaybackLine } from '@/lib/tvbox-bridge.playback';
-import { resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
+import { createPlaySourceMatcher } from '@/lib/play-source-search';
+import { loadBridgeDetail, resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
 import type { SearchResult } from '@/lib/types';
 import { getVideoResolutionFromM3u8 } from '@/lib/utils';
 
@@ -593,6 +594,9 @@ function DuanjuPlayClient() {
   const yearParam = searchParams.get('year') || '';
   const fileNameParam = searchParams.get('fileName') || '';
   const lineParam = searchParams.get('line');
+  const hongguoId = searchParams.get('hongguo') || '';
+  const officialUrl = /^\d{1,24}$/.test(hongguoId) ? `https://hongguoduanju.com/detail?series_id=${hongguoId}` : '';
+  const catalogEpisodes = Number(searchParams.get('episodeCount')) || undefined;
   const episodeParam = searchParams.get('episode');
 
   // 观影室状态下不进入短剧竖屏沉浸播放页（/duanju/play 不支持房间同步），
@@ -1182,35 +1186,42 @@ function DuanjuPlayClient() {
   const searchTitle = titleParam || detail?.title || '';
   useEffect(() => {
     if (!detail || !searchTitle) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
       try {
-        const res = await fetch(
-          appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(searchTitle)}`)
-        );
+        const res = await fetch(appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(searchTitle)}`), { signal });
         if (!res.ok) return;
         const data = await res.json();
         const list: SearchResult[] = Array.isArray(data?.results) ? data.results : [];
-        if (cancelled) return;
-        const related = list.filter(
-          (r) =>
-            r.episodes?.length > 0 &&
-            (r.title === detail.title ||
-              r.title.includes(detail.title) ||
-              detail.title.includes(r.title))
-        );
-        setSources([
-          detail,
-          ...related.filter((r) => !(r.source === detail.source && r.id === detail.id)),
-        ]);
+        if (signal.aborted) return;
+        if (officialUrl) {
+          const verified = new Map<string, SearchResult>();
+          const match = createPlaySourceMatcher(
+            { title: searchTitle, type: 'tv', year: yearParam, catalogEpisodes },
+            item => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
+            items => {
+              if (signal.aborted) return;
+              for (const item of items) {
+                if (item.source !== detail.source || item.id !== detail.id) {
+                  verified.set(JSON.stringify([item.source,item.id]),item);
+                }
+              }
+              setSources([detail, ...Array.from(verified.values())]);
+            }
+          );
+          await match(list);
+        } else {
+          const related = list.filter(r => r.episodes?.length > 0 &&
+            (r.title === detail.title || r.title.includes(detail.title) || detail.title.includes(r.title)));
+          setSources([detail, ...related.filter(r => r.source !== detail.source || r.id !== detail.id)]);
+        }
       } catch {
         /* 保留当前源 */
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [detail, searchTitle]);
+    return () => controller.abort();
+  }, [detail, searchTitle, yearParam, officialUrl, catalogEpisodes]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1383,16 +1394,21 @@ function DuanjuPlayClient() {
   }, [router, saveCurrentProgress]);
 
   const navigateTo = useCallback(
-    (s: SearchResult, episodeIdx?: number) => {
+    (s: SearchResult, episodeIdx?: number, switchingSource = false) => {
       saveCurrentProgress();
       setDrawer('');
       const p = new URLSearchParams({ source: s.source, id: s.id, title: s.title });
+      if (switchingSource && officialUrl) {
+        p.set('hongguo', hongguoId);
+        if (catalogEpisodes) p.set('episodeCount', String(catalogEpisodes));
+        if (s.activeLine) p.set('line', s.activeLine);
+      }
       const y = s.year || '';
       if (y) p.set('year', y);
       if (typeof episodeIdx === 'number') p.set('episode', String(episodeIdx));
       router.push(`/duanju/play?${p.toString()}`);
     },
-    [router, saveCurrentProgress]
+    [router, saveCurrentProgress, officialUrl, hongguoId, catalogEpisodes]
   );
 
   const backToNormalPlayer = useCallback(() => {
@@ -1781,6 +1797,7 @@ function DuanjuPlayClient() {
             <span>去广告</span>
             <span className={`sw ${adFilter ? 'on' : ''}`} />
           </button>
+          {officialUrl && <a className="mrow" role="menuitem" href={officialUrl} target="_blank" rel="noopener noreferrer">在红果官网查看</a>}
           <div className='mdiv' />
           <button
             className='mrow'
@@ -2013,7 +2030,7 @@ function DuanjuPlayClient() {
                     setDrawer('');
                     return;
                   }
-                  navigateTo(s, episodeIndexRef.current);
+                  navigateTo(s, episodeIndexRef.current, true);
                 }}
               >
                 <span className='tick'>

@@ -1,4 +1,3 @@
-import { isDuanjuTypeName } from './duanju.client';
 import { inferTVSearchType } from './tv-search';
 import { getTVBoxBridgeLines, isTVBoxBridgeSource } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
@@ -133,14 +132,8 @@ export function createPlaySourceMatcher(
     return matchesPlayTitleAndYear({ ...item, title: name }, selector.title, selector.year);
   };
   const accepts = (item: SearchResult) => {
-    if (selector.catalogEpisodes) {
-      const count = item.episodes?.length || item.vod_total;
-      if (count !== selector.catalogEpisodes) {
-        const category = [item.type_name, item.class].filter(Boolean).join(' ');
-        // A single-file collection can represent all catalog episodes. Do not confuse it with a namesake movie.
-        return count === 1 && !/电影|movie|film/i.test(category) &&
-          (isDuanjuTypeName(category) || /全集|合集|全一集/.test(item.episodes_titles?.[0] || item.vod_remarks || ''));
-      }
+    if (selector.catalogEpisodes && (item.episodes?.length || item.vod_total) !== selector.catalogEpisodes) {
+      return false;
     }
     return !selector.type || inferPlayType(item) === selector.type;
   };
