@@ -15,6 +15,10 @@ import {
 } from 'react';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
+import {
+  normalizeAnimeScheduleTitle,
+  searchAnimeScheduleSources,
+} from '@/lib/anime-schedule-search';
 import { createAnime4KRenderer } from '@/lib/anime4k';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
@@ -399,7 +403,7 @@ function PlayPageClient() {
   const enableComments = useEnableComments();
   const enableAIComments = useEnableAIComments();
   const { addDownloadTask } = useDownload();
-  const { siteName } = useSite();
+  const { siteName, tmdbConfigured } = useSite();
 
   // 获取 Proxy M3U8 Token
   const proxyToken = typeof window !== 'undefined' ? process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN || '' : '';
@@ -442,6 +446,7 @@ function PlayPageClient() {
     prefer: searchParams.get('prefer'),
     line: searchParams.get('line'),
     reload: searchParams.get('_reload'),
+    resolveScheduleTitle: searchParams.get('scheduleTitle') === '1',
   }));
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<SearchResult | null>(null);
@@ -6070,11 +6075,18 @@ function PlayPageClient() {
       }
     };
 
-    const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] => {
+    const normalizeMatchTitle = initialLoadParams.resolveScheduleTitle
+      ? normalizeAnimeScheduleTitle
+      : (title: string) => normalizeTitle(title).toLowerCase();
+
+    const filterSourcesForCurrentVideo = (
+      items: SearchResult[],
+      matchTitle = videoTitleRef.current
+    ): SearchResult[] => {
+      const normalizedMatch = normalizeMatchTitle(matchTitle);
       return items.filter(
         (result: SearchResult) =>
-          normalizeTitle(result.title).toLowerCase() ===
-          normalizeTitle(videoTitleRef.current).toLowerCase() &&
+          normalizeMatchTitle(result.title) === normalizedMatch &&
           (videoYearRef.current
             ? result.year.toLowerCase() === videoYearRef.current.toLowerCase() ||
               !result.year ||
@@ -6088,7 +6100,10 @@ function PlayPageClient() {
       );
     };
 
-    const fetchSourcesData = async (query: string): Promise<SearchResult[]> => {
+    const fetchSourcesData = async (
+      query: string,
+      matchTitle?: string
+    ): Promise<SearchResult[]> => {
       // 根据搜索词获取全部源信息
       setHasCompletedSearchRequest(false);
       setFallbackRecommendations([]);
@@ -6103,7 +6118,10 @@ function PlayPageClient() {
           console.log(`[Play] 使用 sessionStorage ${cachedPayload.status === 'partial' ? '临时' : '完整'}缓存的搜索结果`);
           setFallbackRecommendations(buildFallbackRecommendations(cachedPayload.results, query));
 
-          const cachedResults = filterSourcesForCurrentVideo(cachedPayload.results);
+          const cachedResults = filterSourcesForCurrentVideo(
+            cachedPayload.results,
+            matchTitle
+          );
           fallbackCachedResults = cachedResults;
           setSearchedSources(applyCorrectionsToSources(cachedResults));
 
@@ -6128,7 +6146,7 @@ function PlayPageClient() {
         setHasCompletedSearchRequest(true);
         setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
 
-        const results = filterSourcesForCurrentVideo(allResults);
+        const results = filterSourcesForCurrentVideo(allResults, matchTitle);
         setSearchedSources(applyCorrectionsToSources(results));
         return results;
       } catch (err) {
@@ -6296,7 +6314,13 @@ function PlayPageClient() {
         });
       } else {
         // 没有source和id，正常搜索流程
-        sourcesInfo = await fetchSourcesData(searchTitle || videoTitle);
+        const query = searchTitle || videoTitle;
+        sourcesInfo =
+          initialLoadParams.resolveScheduleTitle && tmdbConfigured
+            ? await searchAnimeScheduleSources(query, (title) =>
+                fetchSourcesData(title, title)
+              )
+            : await fetchSourcesData(query);
       }
 
       if (!detailData && sourcesInfo.length === 0) {

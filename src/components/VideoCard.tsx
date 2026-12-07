@@ -69,6 +69,7 @@ export interface VideoCardProps {
   source?: string;
   title?: string;
   query?: string;
+  resolveScheduleTitle?: boolean;
   poster?: string;
   posterCaption?: string;
   episodes?: number;
@@ -127,6 +128,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       id,
       title = '',
       query = '',
+      resolveScheduleTitle = false,
       poster = '',
       posterCaption,
       episodes,
@@ -307,6 +309,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     const actualEpisodes = dynamicEpisodes;
     const actualYear = year;
     const actualQuery = query || '';
+    const scheduleTitleParam = resolveScheduleTitle ? '&scheduleTitle=1' : '';
     const actualSearchType = type;
     const isDirectPlaySource = actualSource === 'directplay';
     const directLinkUrl = useMemo(() => {
@@ -468,7 +471,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }`
+          }${scheduleTitleParam}`
         );
 
         if (isCurrentlyOnPlayPage) {
@@ -523,6 +526,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       isAggregate,
       actualQuery,
       actualSearchType,
+      scheduleTitleParam,
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
@@ -561,7 +565,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }`
+          }${scheduleTitleParam}`
         );
         window.open(url, '_blank');
       } else if (actualSource && actualId) {
@@ -594,6 +598,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       isAggregate,
       actualQuery,
       actualSearchType,
+      scheduleTitleParam,
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
