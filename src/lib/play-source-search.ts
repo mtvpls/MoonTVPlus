@@ -1,6 +1,6 @@
 import { isDuanjuTypeName } from './duanju.client';
 import { inferTVSearchType } from './tv-search';
-import { isTVBoxBridgeSource } from './tvbox-bridge.shared';
+import { getTVBoxBridgeLines, isTVBoxBridgeSource } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
 
 /** The search page and player consume the same per-site SSE protocol. */
@@ -144,12 +144,21 @@ export function createPlaySourceMatcher(
     }
     return !selector.type || inferPlayType(item) === selector.type;
   };
+  const matchingSource = (item: SearchResult) => {
+    const lines = selector.catalogEpisodes ? getTVBoxBridgeLines(item) : [];
+    if (!lines.length) return accepts(item) ? item : undefined;
+    const matchingLines = lines.filter(line => accepts({
+      ...item, episodes: line.episodes, episodes_titles: line.episodes_titles,
+    }));
+    const line = matchingLines.find(entry => entry.name === item.activeLine) ?? matchingLines[0];
+    if (line) return { ...item, lines: matchingLines, activeLine: line.name,
+      episodes: line.episodes, episodes_titles: line.episodes_titles };
+  };
   const resolveUnknown = async (item: SearchResult) => {
     const detail = await detailFor(item);
-    if (detail && matches(detail) && accepts(detail)) {
-      publish([detail]);
-      return detail;
-    }
+    const candidate = detail && matches(detail) ? matchingSource(detail) : undefined;
+    if (candidate) publish([candidate]);
+    return candidate;
   };
 
   return async (items: SearchResult[]) => {
@@ -159,9 +168,12 @@ export function createPlaySourceMatcher(
       if (!matches(item)) continue;
       if (selector.catalogEpisodes && isTVBoxBridgeSource(item.source) && !item.episodes?.length) {
         ordered.push(resolveUnknown(item));
-      } else if (accepts(item)) {
-        known.push(item);
-        ordered.push(item);
+        continue;
+      }
+      const candidate = matchingSource(item);
+      if (candidate) {
+        known.push(candidate);
+        ordered.push(candidate);
       } else if (inferPlayType(item) === undefined) {
         ordered.push(resolveUnknown(item));
       }

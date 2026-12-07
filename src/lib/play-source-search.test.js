@@ -51,3 +51,15 @@ test('a catalog entry checks the real episode count, accepts explicit collection
   expect(await match([source,wrong,collection,movie,trailer])).toEqual([full,collection]);
   expect(load).toHaveBeenCalledTimes(1);
 });
+
+test('selects only compatible lines when one site mixes a trailer and the complete series', async () => {
+  const episodes = Array(57).fill('ep');
+  const detail = { ...summary, title:'姐就叫昭帝', year:'', activeLine:'preview', episodes:['clip'],
+    lines:[{name:'preview',episodes:['clip'],episodes_titles:['预告']},
+      {name:'series',episodes,episodes_titles:episodes.map((_,i)=>String(i+1))}] };
+  const match=createPlaySourceMatcher({title:detail.title,year:'',type:'tv',catalogEpisodes:57},jest.fn(),()=>{});
+  const [picked]=await match([detail]);
+  expect(picked.activeLine).toBe('series');
+  expect(picked.episodes).toHaveLength(57);
+  expect(picked.lines.map(line=>line.name)).toEqual(['series']);
+});
