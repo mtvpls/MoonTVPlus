@@ -38,17 +38,18 @@ test('publishes a known film before an unresolved candidate and preserves input 
   expect(await done).toEqual([movie, known]);
 });
 
-test('a catalog entry requires the catalog episode count and skips single-file editions and namesakes', async () => {
-  const selected = { title:'初见玫瑰', type:'tv', year:'', catalogEpisodes:78 };
+test('short dramas accept complete, partial and untyped single-file editions and skip namesake films and trailers', async () => {
+  const selected = { title:'初见玫瑰', type:'tv', year:'', shortDrama:true };
   const source = { ...summary, title:selected.title, year:'', source:'tvbox:drama' };
   const full = { ...source, title:selected.title+'（78集）', episodes:Array(78).fill('ep') };
-  const wrong = { ...source, id:'2', episodes:Array(3).fill('ep') };
-  const collection = { ...source, id:'3', episodes:['ep'], episodes_titles:['全集'], type_name:'短剧' };
+  const partial = { ...source, id:'2', episodes:Array(3).fill('ep') };
+  const collection = { ...source, id:'3', episodes:['ep'], episodes_titles:['全集完结'], type_name:'' };
   const movie = { ...collection, id:'4', type_name:'电影' };
   const trailer = { ...full, title:selected.title+' 预告片' };
+  const lazy = { ...source, id:'5', source:'script:shows', type_name:'短剧' };
   const load=jest.fn().mockResolvedValue(full);
   const match=createPlaySourceMatcher(selected,load,()=>{});
-  expect(await match([source,wrong,collection,movie,trailer])).toEqual([full]);
+  expect(await match([source,partial,collection,lazy,movie,trailer])).toEqual([full,partial,collection,lazy]);
   expect(load).toHaveBeenCalledTimes(1);
 });
 
@@ -56,12 +57,13 @@ test('selects only compatible lines when one site mixes a trailer and the comple
   const episodes = Array(57).fill('ep');
   const detail = { ...summary, title:'姐就叫昭帝', year:'', activeLine:'preview', episodes:['clip'],
     lines:[{name:'preview',episodes:['clip'],episodes_titles:['预告']},
-      {name:'series',episodes,episodes_titles:episodes.map((_,i)=>String(i+1))}] };
-  const match=createPlaySourceMatcher({title:detail.title,year:'',type:'tv',catalogEpisodes:57},jest.fn(),()=>{});
+      {name:'series',episodes,episodes_titles:episodes.map((_,i)=>String(i+1))},
+      {name:'collection',episodes:['all'],episodes_titles:['全集完结']}] };
+  const match=createPlaySourceMatcher({title:detail.title,year:'',type:'tv',shortDrama:true},jest.fn(),()=>{});
   const [picked]=await match([detail]);
   expect(picked.activeLine).toBe('series');
   expect(picked.episodes).toHaveLength(57);
-  expect(picked.lines.map(line=>line.name)).toEqual(['series']);
+  expect(picked.lines.map(line=>line.name)).toEqual(['series', 'collection']);
 });
 
 test('matches season labels at either end while excluding other seasons, collections and clips', async () => {
@@ -69,14 +71,12 @@ test('matches season labels at either end while excluding other seasons, collect
   const source = { ...summary, year: '', episodes: Array(119).fill('ep'), type_name: '短剧' };
   const prefixed = { ...source, title: '【第3季】' + title };
   const partial = { ...source, title: '【第三季】' + title, episodes: ['1', '2'] };
-  const mismatch = jest.fn();
   const match = createPlaySourceMatcher(
-    { title: title + '第三季', year: '', type: 'tv', catalogEpisodes: 119 },
-    jest.fn(), () => {}, mismatch
+    { title: title + '第三季', year: '', type: 'tv', shortDrama: true },
+    jest.fn(), () => {}
   );
   expect(await match([
     prefixed, partial, { ...source, title: '【第二季】' + title },
     { ...source, title: '【第1-3季】' + title }, { ...source, title: prefixed.title + '解说' },
-  ])).toEqual([prefixed]);
-  expect(mismatch.mock.calls).toEqual([[2]]);
+  ])).toEqual([prefixed, partial]);
 });

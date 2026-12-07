@@ -48,6 +48,11 @@ export function normalizePlayTitle(title: string) {
     .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
 }
 
+export function isLazyDetailSource(source?: string) {
+  return source === 'openlist' || source === 'emby' || !!source?.startsWith('emby_') ||
+    !!source?.startsWith('script:') || isTVBoxBridgeSource(source);
+}
+
 export function inferPlayType(item: SearchResult): 'movie' | 'tv' | undefined {
   if (isTVBoxBridgeSource(item.source)) return inferTVSearchType(item);
   // 1. Emby 和 OpenList 源：使用 type_name（基于 TMDB，最可靠）
@@ -129,31 +134,33 @@ function catalogTitle(title: string) {
 
 /** 筛选同名候选。仅当搜索摘要缺少类型时补详情，先确认的源可以先起播。 */
 export function createPlaySourceMatcher(
-  selector: { title: string; year: string; type: string; catalogEpisodes?: number },
+  selector: { title: string; year: string; type: string; shortDrama?: boolean },
   load: (item: SearchResult) => Promise<SearchResult | undefined>,
-  publish: (items: SearchResult[]) => void,
-  onEpisodeMismatch?: (videos: number) => void
+  publish: (items: SearchResult[]) => void
 ) {
   const detailFor = createPlayDetailLookup(load);
-  const title = selector.catalogEpisodes ? catalogTitle(selector.title) : selector.title;
+  const title = selector.shortDrama ? catalogTitle(selector.title) : selector.title;
   const matches = (item: SearchResult) => matchesPlayTitleAndYear(
-    selector.catalogEpisodes ? { ...item, title: catalogTitle(item.title) } : item,
+    selector.shortDrama ? { ...item, title: catalogTitle(item.title) } : item,
     title,
     selector.year
   );
-  const accepts = (item: SearchResult) => {
-    if (selector.catalogEpisodes && (item.episodes?.length || item.vod_total) !== selector.catalogEpisodes) {
-      if (item.episodes?.length) onEpisodeMismatch?.(item.episodes.length);
-      return false;
-    }
-    return !selector.type || inferPlayType(item) === selector.type;
-  };
   const matchingSource = (item: SearchResult) => {
-    const lines = selector.catalogEpisodes ? getTVBoxBridgeLines(item) : [];
-    if (!lines.length) return accepts(item) ? item : undefined;
-    const matchingLines = lines.filter(line => accepts({
-      ...item, episodes: line.episodes, episodes_titles: line.episodes_titles,
-    }));
+    if (!selector.shortDrama) {
+      return !selector.type || inferPlayType(item) === selector.type ? item : undefined;
+    }
+
+    // 单文件合集也可以是短剧。只使用来源声明的分类排除同名电影。
+    if (inferTVSearchType({ type_name: item.type_name, class: item.class }) === 'movie') return;
+    const isPreviewOnly = (labels: string[] | undefined) =>
+      !!labels?.length && labels.every(label => /^(预告片?|花絮|先导片)$/u.test(label.trim()));
+    const lines = getTVBoxBridgeLines(item);
+    if (!lines.length) {
+      if (isPreviewOnly(item.episodes_titles)) return;
+      if (item.episodes?.length || isLazyDetailSource(item.source)) return item;
+      return;
+    }
+    const matchingLines = lines.filter(line => line.episodes.length && !isPreviewOnly(line.episodes_titles));
     const line = matchingLines.find(entry => entry.name === item.activeLine) ?? matchingLines[0];
     if (line) return { ...item, lines: matchingLines, activeLine: line.name,
       episodes: line.episodes, episodes_titles: line.episodes_titles };
@@ -170,7 +177,7 @@ export function createPlaySourceMatcher(
     const ordered: Array<SearchResult | Promise<SearchResult | undefined>> = [];
     for (const item of items) {
       if (!matches(item)) continue;
-      if (selector.catalogEpisodes && isTVBoxBridgeSource(item.source) && !item.episodes?.length) {
+      if (selector.shortDrama && isTVBoxBridgeSource(item.source) && !item.episodes?.length) {
         ordered.push(resolveUnknown(item));
         continue;
       }

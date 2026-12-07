@@ -115,7 +115,7 @@ import {
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
-import { createPlaySourceMatcher, inferPlayType, matchesPlayTitleAndYear, normalizePlayTitle, streamPlaySources } from '@/lib/play-source-search';
+import { createPlaySourceMatcher, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle, streamPlaySources } from '@/lib/play-source-search';
 import { collectQuickSamples } from '@/lib/quick-source-preference';
 import { base58Decode, getVideoResolutionFromM3u8, processImageUrl, SpeedTestError } from '@/lib/utils';
 import {
@@ -881,18 +881,6 @@ function PlayPageClient() {
     return { source };
   };
 
-  const isLazyDetailSource = (source?: string) => {
-    if (!source) return false;
-    return (
-      source === 'openlist' ||
-      source === 'emby' ||
-      source.startsWith('emby_') ||
-      source.startsWith('script:') ||
-      // TVBox 桥接源的线路只有 /api/detail 才知道，一律详情懒加载
-      isTVBoxBridgeSource(source)
-    );
-  };
-
   /** 网盘挂载类源：openlist / xiaoya / netdisk-* 等挂载网盘，视频无广告，可用原生 HLS 直连播放 */
   const isNetdiskMountSource = (source?: string | null) => {
     if (!source) return false;
@@ -954,9 +942,6 @@ function PlayPageClient() {
   // 搜索所需信息
   const hongguoId = searchParams.get('hongguo') || '';
   const isHongguoEntry = /^\d{1,24}$/.test(hongguoId);
-  const declaredEpisodes = Number(searchParams.get('episodeCount'));
-  const catalogEpisodes = isHongguoEntry && Number.isSafeInteger(declaredEpisodes) && declaredEpisodes > 0
-    ? declaredEpisodes : undefined;
   const [searchTitle] = useState(searchParams.get('stitle') || '');
   const [searchType] = useState(searchParams.get('stype') || '');
   const [initialEpisodeProgressTitle] = useState(
@@ -2435,7 +2420,6 @@ function PlayPageClient() {
     }
   }, [searchTitle, setSearchedSources, videoTitle]);
   const [fallbackRecommendations, setFallbackRecommendations] = useState<PlayFallbackRecommendation[]>([]);
-  const [catalogMismatchCount, setCatalogMismatchCount] = useState(0);
   const [hasCompletedSearchRequest, setHasCompletedSearchRequest] = useState(false);
   const [backgroundSourcesLoading, setBackgroundSourcesLoading] = useState(false);
   const fallbackRecommendationsRowRef = useRef<HTMLDivElement>(null);
@@ -5869,13 +5853,10 @@ function PlayPageClient() {
           }, 100);
         }
       };
-      let longestMismatch = 0;
-      setCatalogMismatchCount(0);
       const createMatcher = () => createPlaySourceMatcher(
-        { title: videoTitleRef.current, year: videoYearRef.current, type: searchType, catalogEpisodes },
+        { title: videoTitleRef.current, year: videoYearRef.current, type: searchType, shortDrama: isHongguoEntry },
         (item) => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
-        publish,
-        (count) => { longestMismatch = Math.max(longestMismatch, count); }
+        publish
       );
       let matchBatch = createMatcher();
 
@@ -5900,7 +5881,6 @@ function PlayPageClient() {
             // A completed aggregate can contain failed sites or missing detail responses.
             // Give this network search its own detail lookups after a cached miss.
             matchBatch = createMatcher();
-            longestMismatch = 0;
             searchParams.set('retry', String(Date.now()));
           }
         }
@@ -5934,7 +5914,6 @@ function PlayPageClient() {
         }
         const results = await matchBatch(allResults);
         if (signal.aborted) return [];
-        setCatalogMismatchCount(longestMismatch);
         writeCompleteSearchCache(query, allResults);
         setHasCompletedSearchRequest(true);
         setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
@@ -6264,7 +6243,6 @@ function PlayPageClient() {
       if (isHongguoEntry && detailData.episodes?.length && !isDuanjuVerticalDisabled() && !playSyncRef.current?.isInRoom) {
         const params = new URLSearchParams({ source: detailData.source, id: detailData.id, title: videoTitle || detailData.title,
           year: detailData.year || '', stype: 'tv', hongguo: hongguoId });
-        if (catalogEpisodes) params.set('episodeCount', String(catalogEpisodes));
         if (detailData.activeLine) params.set('line', detailData.activeLine);
         router.replace(appendSpecialSourceParam(`/duanju/play?${params}`));
         return;
@@ -11377,9 +11355,7 @@ function PlayPageClient() {
                 <p className='text-sm text-gray-500 dark:text-gray-400'>
                   {error === '未找到匹配结果' && hasCompletedSearchRequest
                     ? isHongguoEntry
-                      ? catalogMismatchCount && catalogEpisodes
-                        ? `《${videoTitle}》的目录标注为 ${catalogEpisodes} 集，本次找到的同名线路中，有一条提供 ${catalogMismatchCount} 个视频。可返回搜索查看其他版本。`
-                        : `本次搜索未找到《${videoTitle}》可确认的分集片源。可重新尝试或返回搜索。`
+                      ? `本次搜索未找到《${videoTitle}》的同名短剧片源。可重新尝试或返回搜索。`
                       : '当前来源没有与片名、年份和类型匹配的结果，可以返回搜索查看其他来源。'
                     : '请检查网络连接或尝试刷新页面'}
                 </p>

@@ -596,7 +596,6 @@ function DuanjuPlayClient() {
   const lineParam = searchParams.get('line');
   const hongguoId = searchParams.get('hongguo') || '';
   const isHongguoEntry = /^\d{1,24}$/.test(hongguoId);
-  const catalogEpisodes = Number(searchParams.get('episodeCount')) || undefined;
   const episodeParam = searchParams.get('episode');
 
   // 观影室状态下不进入短剧竖屏沉浸播放页（/duanju/play 不支持房间同步），
@@ -1198,7 +1197,7 @@ function DuanjuPlayClient() {
         if (isHongguoEntry) {
           const verified = new Map<string, SearchResult>();
           const match = createPlaySourceMatcher(
-            { title: searchTitle, type: 'tv', year: yearParam, catalogEpisodes },
+            { title: searchTitle, type: 'tv', year: yearParam, shortDrama: true },
             item => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
             items => {
               if (signal.aborted) return;
@@ -1221,7 +1220,7 @@ function DuanjuPlayClient() {
       }
     })();
     return () => controller.abort();
-  }, [detail, searchTitle, yearParam, isHongguoEntry, catalogEpisodes]);
+  }, [detail, searchTitle, yearParam, isHongguoEntry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1400,7 +1399,6 @@ function DuanjuPlayClient() {
       const p = new URLSearchParams({ source: s.source, id: s.id, title: s.title });
       if (switchingSource && isHongguoEntry) {
         p.set('hongguo', hongguoId);
-        if (catalogEpisodes) p.set('episodeCount', String(catalogEpisodes));
         if (s.activeLine) p.set('line', s.activeLine);
       }
       const y = s.year || '';
@@ -1408,7 +1406,7 @@ function DuanjuPlayClient() {
       if (typeof episodeIdx === 'number') p.set('episode', String(episodeIdx));
       router.push(`/duanju/play?${p.toString()}`);
     },
-    [router, saveCurrentProgress, isHongguoEntry, hongguoId, catalogEpisodes]
+    [router, saveCurrentProgress, isHongguoEntry, hongguoId]
   );
 
   const backToNormalPlayer = useCallback(() => {

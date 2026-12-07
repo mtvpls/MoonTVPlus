@@ -428,7 +428,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     );
 
     const catalogParams = hongguoId
-      ? `&hongguo=${encodeURIComponent(hongguoId)}&episodeCount=${actualEpisodes || 0}`
+      ? `&hongguo=${encodeURIComponent(hongguoId)}`
       : '';
     const savedLineParam = from === 'playrecord' && actualSource?.startsWith('tvbox:') && line
       ? `&line=${encodeURIComponent(line)}`
