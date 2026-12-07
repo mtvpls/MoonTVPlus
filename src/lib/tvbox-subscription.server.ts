@@ -5,10 +5,9 @@ import { fetchConfigSubscription } from '@/lib/config-subscription';
 import { db } from '@/lib/db';
 import { hasFeaturePermission } from '@/lib/permissions';
 import {
-  getTVBoxBridgeEndpoint,
-  getTVBoxBridgeStatus,
-} from '@/lib/tvbox-bridge.server';
-import { buildTVBoxBridgeSourceValue } from '@/lib/tvbox-bridge.shared';
+  buildTVBoxBridgeSourceValue,
+  getActiveTVBoxBridgeConfigUrl,
+} from '@/lib/tvbox-bridge.shared';
 
 /** TVBox 客户端使用订阅 Token，不依赖浏览器登录 Cookie。 */
 export async function authorizeTVBoxSubscription(token: string | null) {
@@ -80,14 +79,8 @@ export async function getTVBoxSubscriptionOriginalConfig(
   username?: string
 ): Promise<OriginalTVBoxConfig> {
   const bridge = config.TVBoxBridgeConfig;
-  if (!bridge?.Enabled) return { sites: [] };
-  let configUrl = bridge.SelectedDepotUrl || bridge.ConfigUrl;
-  if (!configUrl) {
-    const endpoint = await getTVBoxBridgeEndpoint();
-    const status = endpoint && (await getTVBoxBridgeStatus(endpoint));
-    configUrl = status?.configUrl || undefined;
-  }
-  if (!configUrl) throw new Error('请先在 TVBox 桥接中加载订阅并选择具体仓库');
+  const configUrl = getActiveTVBoxBridgeConfigUrl(bridge);
+  if (!bridge || !configUrl) return { sites: [], lives: [] };
   const response = await fetchConfigSubscription(
     configUrl,
     config.ConfigSubscribtion?.Proxy

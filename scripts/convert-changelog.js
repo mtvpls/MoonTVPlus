@@ -5,6 +5,9 @@
 const fs = require('fs');
 const path = require('path');
 
+const projectRoot = path.resolve(__dirname, '..');
+const versionTxtPath = path.join(projectRoot, 'VERSION.txt');
+
 function parseChangelog(content) {
   const lines = content.split('\n');
   const versions = [];
@@ -135,7 +138,6 @@ export default changelog;
 }
 
 function updateVersionFile(version) {
-  const versionTxtPath = path.join(process.cwd(), 'VERSION.txt');
   try {
     fs.writeFileSync(versionTxtPath, version, 'utf8');
     console.log(`✅ 已更新 VERSION.txt: ${version}`);
@@ -156,8 +158,7 @@ export { CURRENT_VERSION };
 }
 
 function convertVersionTxtToTs() {
-  const versionTxtPath = path.join(process.cwd(), 'VERSION.txt');
-  const versionTsPath = path.join(process.cwd(), 'src/lib/version.ts');
+  const versionTsPath = path.join(projectRoot, 'src/lib/version.ts');
   try {
     const version = fs.readFileSync(versionTxtPath, 'utf8').trim();
     if (!/^[\d.]+$/.test(version)) {
@@ -187,8 +188,8 @@ function main() {
   }
 
   try {
-    const changelogPath = path.join(process.cwd(), 'CHANGELOG');
-    const outputPath = path.join(process.cwd(), 'src/lib/changelog.ts');
+    const changelogPath = path.join(projectRoot, 'CHANGELOG');
+    const outputPath = path.join(projectRoot, 'src/lib/changelog.ts');
 
     console.log('正在读取 CHANGELOG 文件...');
     const changelogContent = fs.readFileSync(changelogPath, 'utf-8');
@@ -216,20 +217,11 @@ function main() {
 
     fs.writeFileSync(outputPath, tsContent, 'utf-8');
 
-    // 检查是否在 GitHub Actions 环境中运行
-    const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
-
-    if (isGitHubActions) {
-      // 在 GitHub Actions 中，更新版本文件
-      console.log('正在更新版本文件...');
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.log('正在从 CHANGELOG 更新 VERSION.txt...');
       updateVersionFile(latestVersion);
-      convertVersionTxtToTs();
-    } else {
-      // 在本地运行时，只提示但不更新版本文件
-      console.log('🔧 本地运行模式：跳过版本文件更新');
-      console.log('💡 版本文件更新将在 git tag 触发的 release 工作流中完成');
-      console.log('💡 本地可执行 node scripts/convert-changelog.js --sync-version 从 VERSION.txt 同步 version.ts');
     }
+    convertVersionTxtToTs();
 
     console.log(`✅ 成功生成 ${outputPath}`);
     console.log(`📊 版本统计:`);

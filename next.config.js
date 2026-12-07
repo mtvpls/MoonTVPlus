@@ -5,6 +5,14 @@ const { PHASE_DEVELOPMENT_SERVER } = require('next/constants');
 const fs = require('fs');
 const path = require('path');
 
+class LowMemoryDevSourceMapsPlugin {
+  apply(compiler) {
+    // Next 14 会还原 webpack 回调中的 devtool；在编译器创建时关闭映射，
+    // 避免 SWC 和 webpack 保留完整的源码映射，React Refresh 仍然启用。
+    compiler.options.devtool = false;
+  }
+}
+
 // 检测是否为边缘平台构建
 const isCloudflare = process.env.CF_PAGES === '1' || process.env.BUILD_TARGET === 'cloudflare';
 const isEdgeOne = process.env.EDGEONE_PAGES === '1' || process.env.BUILD_TARGET === 'edgeone';
@@ -22,6 +30,8 @@ const optimizedPackageImports = [
 
 const createNextConfig = (phase) => {
   const isDevelopment = phase === PHASE_DEVELOPMENT_SERVER || process.env.NODE_ENV === 'development';
+  // 按服务器内存通过环境变量启用。
+  const lowMemory = isDevelopment && !isEdgeBuild && process.env.MOONTV_LOW_MEMORY === '1';
 
   const nextConfig = {
   // Cloudflare Pages 不支持 standalone，使用默认输出
@@ -34,6 +44,9 @@ const createNextConfig = (phase) => {
 
   reactStrictMode: false,
   swcMinify: true,
+  ...(lowMemory ? {
+    onDemandEntries: { maxInactiveAge: 30_000, pagesBufferLength: 1 },
+  } : {}),
 
   // OpenNext/esbuild 使用 workerd condition 解析依赖。
   // @libsql/* 等包有 workerd 专用入口（如 web.cjs），Next NFT 默认只追踪 node 入口，
@@ -49,6 +62,8 @@ const createNextConfig = (phase) => {
   ],
 
   experimental: {
+    // Next.js 14 的 Android 原生 SWC 已停止发布，Termux 使用 WASM 编译器。
+    ...(process.platform === 'android' ? { useWasmBinary: true } : {}),
     instrumentationHook: process.env.NODE_ENV === 'production' && !isEdgeBuild,
     optimizePackageImports: optimizedPackageImports,
     webpackBuildWorker: !isEdgeBuild,
@@ -77,7 +92,32 @@ const createNextConfig = (phase) => {
     ],
   },
 
-  webpack(config, { isServer }) {
+  webpack(config, { isServer, dev }) {
+    if (lowMemory && dev) {
+      // 默认保留 webpack 并发；更小的服务器可按需显式降低。
+      const parallelism = Number(process.env.NEXT_WEBPACK_PARALLELISM);
+      if (Number.isSafeInteger(parallelism) && parallelism > 0) {
+        config.parallelism = parallelism;
+      }
+      config.experiments = { ...config.experiments, cacheUnaffected: false };
+      if (config.cache && typeof config.cache === 'object') {
+        config.cache = {
+          ...config.cache,
+          allowCollectingMemory: true,
+          compression: false,
+        };
+      }
+      // Next 14 的自定义内存缓存默认保留 5 轮，缩短到 1 轮。
+      for (const plugin of config.plugins) {
+        if (plugin?.constructor?.name === 'MemoryWithGcCachePlugin') {
+          plugin.maxGenerations = 1;
+        }
+      }
+      if (process.env.MOONTV_DEV_SOURCEMAPS !== '1') {
+        config.plugins.push(new LowMemoryDevSourceMapsPlugin());
+      }
+    }
+
     if (!isServer) {
       // libbitsub（PGS 位图字幕渲染器）不经 webpack 打包：其 wasm 胶水（pkg/libbitsub.js）
       // 是纯 ESM，被 new URL() 引用时 webpack 会原样输出为静态资源，Next 的 swc 压缩器
@@ -251,6 +291,7 @@ const createNextConfig = (phase) => {
     register: true,
     skipWaiting: true,
     importScripts: ['/push-sw.js'],
+    publicExcludes: ['!noprecache/**/*', '!scripts/bangumi-proxy.worker.js'],
   });
 
   return withPWA(nextConfig);

@@ -1,7 +1,16 @@
+## [227.2.0] - 2026-12-02
+### Added
+- 新增两个时刻表数据源
+### Fixed
+- tvbox桥接源关闭时移除视频源和直播源
+- 动漫数据默认数据源为自定义时可配置baseurl
+- 修复bangumi-proxy.worker.js过早加载
+
 ## [227.1.0] - 2026-11-22
 ### Added
 - <span style='color: #F7BA0B'>【重磅】</span>支持tvbox订阅源
 - 增加收藏失效检测
+- ai问片联网搜索增加Parallel Search MCP
 
 ### Changed
 - Webtv界面美化

@@ -1,5 +1,6 @@
 // Next.js 自定义服务器 + Socket.IO
 const { createServer } = require('http');
+const { createRequire } = require('module');
 const { parse } = require('url');
 const next = require('next');
 const { Server } = require('socket.io');
@@ -35,9 +36,12 @@ function ensureSQLiteReady() {
   }
 }
 
+const dev = process.env.NODE_ENV !== 'production';
+// 自定义服务器需要先读取 .env.local，SQLite 初始化也依赖其中的存储类型和账号。
+const { loadEnvConfig } = createRequire(require.resolve('next/package.json'))('@next/env');
+loadEnvConfig(process.cwd(), dev);
 ensureSQLiteReady();
 
-const dev = process.env.NODE_ENV !== 'production';
 const hostname = process.env.HOSTNAME || '0.0.0.0';
 const port = parseInt(process.env.PORT || '3000', 10);
 
@@ -826,7 +830,15 @@ class TVRemoteServer {
   }
 }
 
-app.prepare().then(async () => {
+async function prepareApp() {
+  if (dev && process.platform === 'android') {
+    // 开发服务器扫描路由时会先于 webpack 配置调用 SWC，提前加载 WASM。
+    await require('next/dist/build/swc').loadBindings(true);
+  }
+  await app.prepare();
+}
+
+prepareApp().then(async () => {
   const httpServer = createServer(async (req, res) => {
     try {
       const parsedUrl = parse(req.url, true);
