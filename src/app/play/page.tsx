@@ -3505,6 +3505,7 @@ function PlayPageClient() {
       })),
     });
 
+    let resolvedFallback: { source: SearchResult; line?: string } | undefined;
     const finalizeSelection = (
       completedResults: MaybeSourceTestResult[],
       fallback = sortedByWeight[0]
@@ -3560,7 +3561,14 @@ function PlayPageClient() {
 
       if (successfulResults.length === 0) {
         logSummary();
-        logLinePreference('回退到原线路', {
+        // 浏览器可能无法测速；有桥接地址的候选仍然可以交给播放器尝试。
+        if (!allCurrentSourceLines && isTVBoxBridgeSource(fallback.source) && resolvedFallback) {
+          fallback = {
+            ...resolvedFallback.source,
+            activeLine: resolvedFallback.line ?? resolvedFallback.source.activeLine,
+          };
+        }
+        logLinePreference('回退到备选线路', {
           原因: '没有测通的线路',
           source: fallback.source,
           id: fallback.id,
@@ -3569,7 +3577,7 @@ function PlayPageClient() {
         console.warn(
           allCurrentSourceLines
             ? '当前源线路未测通，保留原线路'
-            : '所有播放源测速都失败，按权重排序'
+            : '所有播放源测速都失败，尝试备选播放源'
         );
         return { source: fallback };
       }
@@ -3739,6 +3747,10 @@ function PlayPageClient() {
           }
           episodeUrl = result.url;
           resolvedMediaType = result.mediaType;
+          if (!resolvedFallback || byWeight(source, resolvedFallback.source) < 0 ||
+              (source === resolvedFallback.source && line === source.activeLine)) {
+            resolvedFallback = entry;
+          }
           logLinePreference('线路解析完成', {
             ...testContext,
             解析耗时ms: Math.round(performance.now() - parseStartedAt),
