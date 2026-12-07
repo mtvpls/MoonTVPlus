@@ -35,3 +35,45 @@ describe('fast source selection', () => {
     await expect(results).resolves.toEqual([]);
   });
 });
+
+describe('interactive selection deadline', () => {
+  beforeEach(() => jest.useFakeTimers('modern'));
+  afterEach(() => jest.useRealTimers());
+
+  it('starts the four-second limit at the first candidate, even if discovery never completes', async () => {
+    let candidate;
+    let signal;
+    const done = collectQuickSamples(async (enqueue, noteFallback) => {
+      candidate = () => {
+        noteFallback('candidate');
+        enqueue(1, async s => { signal = s; return new Promise(() => {}); });
+      };
+      await new Promise(() => {});
+    }, Boolean, new AbortController().signal, 2);
+    jest.advanceTimersByTime(8000);
+    candidate();
+    jest.advanceTimersByTime(3900);
+    candidate();
+    expect(signal.aborted).toBe(false);
+    jest.advanceTimersByTime(100);
+    await expect(done).resolves.toEqual([]);
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('stops waiting for media samples shortly after a bridge address resolves', async () => {
+    let resolved;
+    let signal;
+    const done = collectQuickSamples(async (enqueue, noteFallback) => {
+      noteFallback('candidate');
+      enqueue(1, async s => { signal = s; return new Promise(() => {}); });
+      resolved = () => noteFallback('resolved');
+    }, Boolean, new AbortController().signal, 1);
+    jest.advanceTimersByTime(500);
+    resolved();
+    jest.advanceTimersByTime(1199);
+    expect(signal.aborted).toBe(false);
+    jest.advanceTimersByTime(1);
+    await expect(done).resolves.toEqual([]);
+    expect(signal.aborted).toBe(true);
+  });
+});

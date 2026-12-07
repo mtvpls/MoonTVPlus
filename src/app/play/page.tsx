@@ -200,7 +200,7 @@ async function loadBridgeDetail(source: SearchResult, requestSignal: AbortSignal
   }
 }
 
-type PlaybackSelection = { source: SearchResult; testedLine?: string };
+type PlaybackSelection = { source: SearchResult; selectedLine?: string };
 type SourceBatch = (sources: SearchResult[]) => void;
 
 function canTestPlaybackSource(source: SearchResult) {
@@ -3562,7 +3562,7 @@ function PlayPageClient() {
       if (successfulResults.length === 0) {
         logSummary();
         // 浏览器可能无法测速；有桥接地址的候选仍然可以交给播放器尝试。
-        if (!allCurrentSourceLines && isTVBoxBridgeSource(fallback.source) && resolvedFallback) {
+        if ((quick || !allCurrentSourceLines) && isTVBoxBridgeSource(fallback.source) && resolvedFallback) {
           fallback = {
             ...resolvedFallback.source,
             activeLine: resolvedFallback.line ?? resolvedFallback.source.activeLine,
@@ -3579,7 +3579,11 @@ function PlayPageClient() {
             ? '当前源线路未测通，保留原线路'
             : '所有播放源测速都失败，尝试备选播放源'
         );
-        return { source: fallback };
+        return {
+          source: fallback,
+          selectedLine: quick && resolvedFallback?.source.source === fallback.source &&
+            resolvedFallback.source.id === fallback.id ? resolvedFallback.line : undefined,
+        };
       }
 
       const validSpeeds = successfulResults
@@ -3644,7 +3648,7 @@ function PlayPageClient() {
         分辨率: winner.testResult.quality,
         延迟ms: winner.testResult.pingTime,
       });
-      return { source: winner.source, testedLine: winner.line };
+      return { source: winner.source, selectedLine: winner.line };
     };
 
     const testEpisodeUrl = (entry: { source: SearchResult; line?: string }) => {
@@ -3678,7 +3682,8 @@ function PlayPageClient() {
 
     const testSingleSource = async (
       entry: { source: SearchResult; line?: string },
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      onResolved?: () => void
     ): Promise<MaybeSourceTestResult> => {
       const { source, line } = entry;
       const testStartedAt = performance.now();
@@ -3751,11 +3756,17 @@ function PlayPageClient() {
               (source === resolvedFallback.source && line === source.activeLine)) {
             resolvedFallback = entry;
           }
+          onResolved?.();
           logLinePreference('线路解析完成', {
             ...testContext,
             解析耗时ms: Math.round(performance.now() - parseStartedAt),
             媒体类型: result.mediaType,
           });
+        }
+
+        // 单文件不是 HLS 清单。快选保留已解析的地址供起播，避免用 HLS.js 拉整部 MP4 测速。
+        if (quick && resolvedMediaType === 'mp4') {
+          return failedResult({ hasError: false, unsupported: true, reason: 'MP4 已解析，跳过 HLS 测速' });
         }
 
         testPhase = '媒体测速';
@@ -3814,9 +3825,10 @@ function PlayPageClient() {
     if (quick) {
       const seen = new Set<string>();
       let fallback: SearchResult | undefined;
+      let detailedFallback: SearchResult | undefined;
       let bridgeCount = 0;
       const samples = await collectQuickSamples<SourceTestResult>(
-        async (enqueue) => {
+        async (enqueue, noteFallback) => {
           const queueSources: SourceBatch = (batch) => {
             for (const source of [...batch].sort(byWeight)) {
               if (signal.aborted) break;
@@ -3824,11 +3836,15 @@ function PlayPageClient() {
               if (seen.has(key)) continue;
               seen.add(key);
               if (!fallback || byWeight(source, fallback) < 0) fallback = source;
+              noteFallback('candidate');
               if (!canTestPlaybackSource(source)) continue;
               const bridge = isTVBoxBridgeSource(source.source);
               if (bridge && bridgeCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) continue;
               const weight = source.weight ?? 0;
               const queueLines = (detail: SearchResult) => {
+                if (detail.episodes?.length && (!detailedFallback || byWeight(detail, detailedFallback) < 0)) {
+                  detailedFallback = detail;
+                }
                 // 详情失败的同名条目没有可测线路，不能消耗可参与测速的源名额。
                 if (bridge) {
                   if (bridgeCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) return;
@@ -3841,7 +3857,9 @@ function PlayPageClient() {
                   : [{ source: detail }];
                 for (const entry of entries) {
                   testEntries.push(entry);
-                  enqueue(weight, async (probeSignal) => (await testSingleSource(entry, probeSignal)) ?? undefined);
+                  enqueue(weight, async (probeSignal) =>
+                    (await testSingleSource(entry, probeSignal, () => noteFallback('resolved'))) ?? undefined
+                  );
                 }
               };
               if (bridge && !getTVBoxBridgeLines(source).length) {
@@ -3867,7 +3885,9 @@ function PlayPageClient() {
         allCurrentSourceLines ? 2 : 4
       );
       if (signal.aborted || !fallback) return;
-      return finalizeSelection(samples, fallback);
+      const bestFallback = isTVBoxBridgeSource(fallback.source) && !fallback.episodes?.length
+        ? detailedFallback ?? fallback : fallback;
+      return finalizeSelection(samples, bestFallback);
     }
 
     const maxConcurrency = allCurrentSourceLines
@@ -6038,7 +6058,7 @@ function PlayPageClient() {
       // 如果已经有了source和id，优先通过单个详情接口快速获取
       let detailData: SearchResult | null = null;
       let sourcesInfo: SearchResult[] = [];
-      let testedLine: string | undefined;
+      let selectedLine: string | undefined;
 
       const streamPreference = optimizationEnabled && preferStrategy === 'fast' &&
         (!currentSource || !currentId) && !initialLoadParams.line;
@@ -6055,7 +6075,7 @@ function PlayPageClient() {
           })
         );
         detailData = selection?.source ?? null;
-        testedLine = selection?.testedLine;
+        selectedLine = selection?.selectedLine;
         selecting = false;
         if (signal.aborted) return;
         if (detailData) sourcesInfo = [detailData];
@@ -6155,7 +6175,7 @@ function PlayPageClient() {
         optimizationEnabled && !streamPreference && !initialLoadParams.line
       ) {
         setLoadingStage('preferring');
-        setLoadingMessage('⚡ 正在优选最佳播放源...');
+        setLoadingMessage(preferStrategy === 'full' ? '⚡ 正在完整测速并比较播放源...' : '⚡ 正在优选最佳播放源...');
 
         const sourcesToTest = sourcesInfo.filter(canTestPlaybackSource);
         const excludedSources = sourcesInfo.filter((source) => !canTestPlaybackSource(source));
@@ -6163,7 +6183,7 @@ function PlayPageClient() {
         if (sourcesToTest.length > 0) {
           const selection = await preferBestSource(sourcesToTest, 'sources', signal);
           detailData = selection?.source ?? detailData;
-          testedLine = selection?.testedLine;
+          selectedLine = selection?.selectedLine;
         } else if (excludedSources.length > 0) {
           // 如果只有懒加载详情的源，直接使用第一个
           detailData = excludedSources[0];
@@ -6180,6 +6200,8 @@ function PlayPageClient() {
         (isTVBoxBridgeSource(detailData.source) &&
           getTVBoxBridgeLines(detailData).length === 0)
       ) {
+        setLoadingStage('fetching');
+        setLoadingMessage('🎬 正在获取所选源的剧集详情...');
         console.log('[Play] Fetching lazy detail after source selection...');
         const detailSources = await fetchSourceDetail(detailData.source, detailData.id, detailData.title || videoTitleRef.current);
         if (detailSources.length > 0) {
@@ -6196,7 +6218,7 @@ function PlayPageClient() {
       const selectedId = detailData.id;
       detailData = await restoreTVBoxBridgePlaybackLine(
         detailData,
-        requestedLine || testedLine || null,
+        requestedLine || selectedLine || null,
         async () => {
           try {
             const records = await getAllPlayRecords();
@@ -6232,9 +6254,9 @@ function PlayPageClient() {
         setLoadingStage('preferring');
         setLoadingMessage('⚡ 正在优选当前源的播放线路...');
         const selection = await preferBestSource([detailData], 'current-source-lines', signal);
-        if (selection?.testedLine) {
+        if (selection?.selectedLine) {
           detailData = await restoreTVBoxBridgePlaybackLine(
-            selection.source, selection.testedLine, async () => undefined
+            selection.source, selection.selectedLine, async () => undefined
           );
         }
       }
