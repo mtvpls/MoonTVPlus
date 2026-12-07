@@ -41,6 +41,12 @@ export function setLastGlobalLiveRefreshTime(timestamp: number): void {
   lastGlobalLiveRefreshTime = timestamp;
 }
 
+export class LivePlaylistHttpError extends Error {
+  constructor(readonly upstreamStatus: number) {
+    super(`直播源的频道列表返回 HTTP ${upstreamStatus}`);
+  }
+}
+
 export interface LiveChannels {
   channelNumber: number;
   channels: {
@@ -82,7 +88,7 @@ export async function getCachedLiveChannels(
     liveInfo.epg,
     liveInfo.tvbox,
   ]);
-  if (!cachedLiveChannels[key] || cachedLiveRevisions[key] !== revision) {
+  if (!cachedLiveChannels[key]?.channelNumber || cachedLiveRevisions[key] !== revision) {
     const refreshKey = `${key}:${revision}`;
     let refresh = liveRefreshes.get(refreshKey);
     if (!refresh) {
@@ -96,7 +102,7 @@ export async function getCachedLiveChannels(
       liveRefreshes.delete(refreshKey);
     }
     if (channelNum === 0) {
-      return null;
+      return cachedLiveChannels[key] || null;
     }
     const config = await getConfig();
     liveInfo.channelNumber = channelNum;
@@ -111,7 +117,6 @@ export async function refreshLiveChannels(
   if (cachedLiveChannels[liveInfo.key]) {
     delete cachedLiveChannels[liveInfo.key];
   }
-  const ua = liveInfo.ua || defaultUA;
   let result;
   if (liveInfo.tvbox?.channels && !liveInfo.url) {
     result = parseTVBoxLiveGroups(
@@ -120,15 +125,10 @@ export async function refreshLiveChannels(
       liveInfo.tvbox.configUrl
     );
   } else {
-    const response = await fetchLiveSource(liveInfo, liveInfo.url);
-    if (!response.ok) {
-      const mitigated = response.headers.get('cf-mitigated');
-      throw new Error(
-        `直播源请求失败: HTTP ${response.status}${
-          mitigated ? ' (Cloudflare challenge)' : ''
-        }, ua=${ua}`
-      );
-    }
+    const response = await fetchLiveSource(liveInfo, liveInfo.url, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new LivePlaylistHttpError(response.status);
     const data = await response.text();
     result = parseLivePlaylist(
       liveInfo.key,
@@ -148,7 +148,7 @@ export async function refreshLiveChannels(
   const tvgIds = result.channels
     .map((channel) => channel.tvgId)
     .filter((tvgId) => tvgId);
-  const epgs = await parseEpg(epgUrl, liveInfo.ua || defaultUA, tvgIds);
+  const epgs = result.channels.length ? await parseEpg(epgUrl, liveInfo.ua || defaultUA, tvgIds) : {};
   cachedLiveChannels[liveInfo.key] = {
     channelNumber: result.channels.length,
     channels: result.channels,
@@ -185,7 +185,7 @@ async function parseEpg(
   } = {};
 
   try {
-    const response = await fetchLive(epgUrl, ua);
+    const response = await fetchLive(epgUrl, ua, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) {
       return {};
     }

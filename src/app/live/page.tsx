@@ -155,6 +155,8 @@ function LivePageClient() {
   >('loading');
   const [loadingMessage, setLoadingMessage] = useState('正在加载直播源...');
   const [error, setError] = useState<string | null>(null);
+  const [playlistError, setPlaylistError] = useState<{ key: string; message: string } | null>(null);
+  const channelRequestRef = useRef(0);
 
   // 直播源相关
   const [liveSources, setLiveSources] = useState<LiveSource[]>([]);
@@ -458,23 +460,22 @@ function LivePageClient() {
 
   // 获取频道列表
   const fetchChannels = async (source: LiveSource) => {
+    const requestId = ++channelRequestRef.current;
+    setPlaylistError(null);
     try {
       setIsVideoLoading(true);
 
       // 从 cachedLiveChannels 获取频道信息
       const response = await fetch(`/api/live/channels?source=${source.key}`);
-      if (!response.ok) {
-        throw new Error('获取频道列表失败');
-      }
-
-      const result = await response.json();
-      if (!result.success) {
+      const result = await response.json().catch(() => ({}));
+      if (requestId !== channelRequestRef.current) return;
+      if (!response.ok || !result.success) {
         throw new Error(result.error || '获取频道列表失败');
       }
 
       const channelsData = result.data;
       if (!channelsData || channelsData.length === 0) {
-        // 不抛出错误，而是设置空频道列表
+        setPlaylistError({ key: source.key, message: '此直播列表没有可识别的频道' });
         setCurrentChannels([]);
         setGroupedChannels({});
         setFilteredChannels([]);
@@ -611,8 +612,9 @@ function LivePageClient() {
 
       setIsVideoLoading(false);
     } catch (err) {
+      if (requestId !== channelRequestRef.current) return;
       console.error('获取频道列表失败:', err);
-      // 不设置错误，而是设置空频道列表
+      setPlaylistError({ key: source.key, message: err instanceof Error ? err.message : '获取频道列表失败' });
       setCurrentChannels([]);
       setGroupedChannels({});
       setFilteredChannels([]);
@@ -2665,6 +2667,16 @@ function LivePageClient() {
                   ref={artRef}
                   className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30'
                 ></div>
+
+                {playlistError && playlistError.key === currentSource?.key && (
+                  <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/90 p-6 text-center text-white">
+                    <p>{playlistError.message}</p>
+                    <button type="button" className="rounded bg-white/15 px-4 py-2" onClick={() => {
+                      setIsChannelListCollapsed(false);
+                      setActiveTab('sources');
+                    }}>切换直播源</button>
+                  </div>
+                )}
 
                 {/* 不支持的直播类型提示 */}
                 {unsupportedType && (

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { getCachedLiveChannels } from '@/lib/live';
+import { getCachedLiveChannels, LivePlaylistHttpError } from '@/lib/live';
 import { requireFeaturePermission } from '@/lib/permissions';
 
 export const runtime = 'nodejs';
@@ -29,6 +29,12 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error('[live/channels] error:', error);
+    if (error instanceof LivePlaylistHttpError) {
+      return NextResponse.json({ error: error.message }, { status: 502 });
+    }
+    if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) {
+      return NextResponse.json({ error: '读取直播源的频道列表超时' }, { status: 504 });
+    }
     return NextResponse.json(
       { error: '获取频道信息失败' },
       { status: 500 }
