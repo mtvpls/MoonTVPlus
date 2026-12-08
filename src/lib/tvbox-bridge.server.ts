@@ -280,12 +280,13 @@ export async function loadTVBoxBridgeConfig(
 
 /** 当前配置的站点列表。读桥接快照，不触发拉取。 */
 export async function listTVBoxBridgeSites(
-  endpoint: TVBoxBridgeEndpoint
+  endpoint: TVBoxBridgeEndpoint,
+  signal = AbortSignal.timeout(5000)
 ): Promise<TVBoxBridgeSite[]> {
   const data = await bridgeJson<{
     configUrl: string | null;
     sites: TVBoxBridgeSite[];
-  }>(endpoint, '/api/sites');
+  }>(endpoint, '/api/sites', { signal });
   return Array.isArray(data.sites) ? data.sites : [];
 }
 
@@ -658,14 +659,15 @@ function isSearchableSite(site: TVBoxBridgeSite) {
  */
 export async function resolveTVBoxBridgeSites(
   user?: string,
-  specialOnly = false
+  specialOnly = false,
+  signal?: AbortSignal
 ): Promise<TVBoxBridgeResolvedSite[]> {
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!endpoint) return [];
 
   let sites: TVBoxBridgeSite[];
   try {
-    sites = await listTVBoxBridgeSites(endpoint);
+    sites = await listTVBoxBridgeSites(endpoint, signal);
   } catch (error) {
     console.warn('[TVBoxBridge] 获取站点列表失败，静默降级:', error);
     return [];

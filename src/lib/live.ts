@@ -69,11 +69,13 @@ export interface LiveChannels {
 
 const cachedLiveChannels: { [key: string]: LiveChannels } = {};
 const cachedLiveRevisions: { [key: string]: string } = {};
+const emptyUntil = new Map<string, number>();
 const liveRefreshes = new Map<string, Promise<number>>();
 
 export function deleteCachedLiveChannels(key: string) {
   delete cachedLiveChannels[key];
   delete cachedLiveRevisions[key];
+  emptyUntil.delete(key);
 }
 
 export async function getCachedLiveChannels(
@@ -88,7 +90,9 @@ export async function getCachedLiveChannels(
     liveInfo.epg,
     liveInfo.tvbox,
   ]);
-  if (!cachedLiveChannels[key]?.channelNumber || cachedLiveRevisions[key] !== revision) {
+  const cached = cachedLiveChannels[key];
+  if (!cached || cachedLiveRevisions[key] !== revision ||
+      (!cached.channelNumber && (emptyUntil.get(key) ?? 0) <= Date.now())) {
     const refreshKey = `${key}:${revision}`;
     let refresh = liveRefreshes.get(refreshKey);
     if (!refresh) {
@@ -155,6 +159,8 @@ export async function refreshLiveChannels(
     epgUrl: epgUrl,
     epgs: epgs,
   };
+  if (result.channels.length) emptyUntil.delete(liveInfo.key);
+  else emptyUntil.set(liveInfo.key, Date.now() + 30000);
   cachedLiveRevisions[liveInfo.key] = JSON.stringify([
     liveInfo.url,
     liveInfo.ua,

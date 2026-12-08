@@ -39,6 +39,7 @@ interface DuanjuSnapshot {
   videos: SearchResult[];
   currentPage: number;
   hasMore: boolean;
+  videoError?: string;
   scrollTop: number;
 }
 
@@ -136,6 +137,7 @@ function DuanjuPageClient() {
       setVideos(snapshot.videos);
       setCurrentPage(snapshot.currentPage);
       setHasMore(snapshot.hasMore);
+      setVideoError(snapshot.videoError || '');
     }
     setRestoreChecked(true);
   }, []);
@@ -164,6 +166,7 @@ function DuanjuPageClient() {
       // 当前页还在请求中，回退一页以便返回后重新拉取，避免缺页
       currentPage: isLoadingVideos && currentPage > 1 ? currentPage - 1 : currentPage,
       hasMore,
+      videoError,
       scrollTop: 0,
     };
   }, [
@@ -176,6 +179,7 @@ function DuanjuPageClient() {
     videos,
     currentPage,
     hasMore,
+    videoError,
     isLoadingVideos,
   ]);
 
@@ -390,7 +394,7 @@ function DuanjuPageClient() {
       } catch (error) {
         if (controller.signal.aborted) return;
         setVideoError(error instanceof Error ? error.message : '读取短剧列表失败');
-        setHasMore(false);
+        // The same page remains retryable; only a successful response can mark the end.
       } finally {
         if (!controller.signal.aborted) setIsLoadingVideos(false);
       }
@@ -410,7 +414,7 @@ function DuanjuPageClient() {
     const observer = new IntersectionObserver(
       (entries) => {
         const target = entries[0];
-        if (target.isIntersecting && hasMore && !isLoadingVideos) {
+        if (target.isIntersecting && hasMore && !videoError && !isLoadingVideos) {
           setCurrentPage((prev) => prev + 1);
         }
       },
@@ -422,7 +426,7 @@ function DuanjuPageClient() {
     return () => {
       observer.disconnect();
     };
-  }, [hasVideos, hasMore, isLoadingVideos]);
+  }, [hasVideos, hasMore, videoError, isLoadingVideos]);
 
   // 滚动超过一屏后显示置顶按钮
   useEffect(() => {
@@ -667,7 +671,7 @@ function DuanjuPageClient() {
                   {isLoadingVideos && (
                     <div className='animate-spin rounded-full h-6 w-6 border-b-2 border-blue-500'></div>
                   )}
-                  {!hasMore && videos.length > 0 && (
+                  {!videoError && !hasMore && videos.length > 0 && (
                     <span className='text-sm text-gray-500 dark:text-gray-400'>
                       没有更多了
                     </span>

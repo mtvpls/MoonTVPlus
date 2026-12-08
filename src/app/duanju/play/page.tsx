@@ -420,6 +420,10 @@ function tailResumeTime(playTime: number, totalTime: number): number {
 }
 
 /* 该集应该从哪一秒续播（读分集进度记录）。 */
+function episodeProbeKey(source: SearchResult, episode: number) {
+  return JSON.stringify([episode, sourceProbeKey(source)]);
+}
+
 function resumeTimeFor(contentKey: string | null, episodeIndex: number): number {
   const rec = loadLocalEpisodeProgressRecord(contentKey, episodeIndex);
   if (!rec) return 0;
@@ -786,7 +790,7 @@ function DuanjuPlayClient() {
         let startTime = 0;
         const forced =
           episodeParam !== null && episodeParam !== '' ? Number(episodeParam) : NaN;
-        if (Number.isFinite(forced) && forced >= 0) {
+        if (Number.isSafeInteger(forced) && forced >= 0) {
           startIndex = Math.min(forced, data.episodes.length - 1);
           startTime = resumeTimeFor(contentTypeKey, startIndex);
         } else {
@@ -919,6 +923,7 @@ function DuanjuPlayClient() {
       save_time: Date.now(),
       search_title: titleParam || d.title,
       is_duanju: true,
+      line: d.activeLine,
     });
   }, [titleParam]);
 
@@ -1237,20 +1242,20 @@ function DuanjuPlayClient() {
       jobs.forEach(job => job.abort());
       jobs.clear();
     };
-  }, [drawer, detail, probeRound]);
+  }, [drawer, detail, episodeIndex, probeRound]);
 
   useEffect(() => {
     if (drawer !== 'src' || !detail) return;
     const jobs = probeJobs.current;
     for (const source of sources) {
       if (jobs.size >= 3) break;
-      const key = sourceProbeKey(source);
+      const key = episodeProbeKey(source, episodeIndex);
       if (srcInfo[key] || jobs.has(key)) continue;
       const controller = new AbortController();
       jobs.set(key, controller);
       setSrcInfo(prev => ({ ...prev, [key]: null }));
       const current = source.source === detail.source && source.id === detail.id;
-      measureSourceWithFallback(source, episodeIndexRef.current, current, controller.signal)
+      measureSourceWithFallback(source, episodeIndex, current, controller.signal)
         .then(info => {
           if (controller.signal.aborted) return;
           jobs.delete(key);
@@ -1259,7 +1264,7 @@ function DuanjuPlayClient() {
         .catch(error => { if (!controller.signal.aborted) console.warn('短剧测速失败', error); })
         .finally(() => { if (jobs.get(key) === controller) jobs.delete(key); });
     }
-  }, [drawer, detail, sources, srcInfo, probeRound]);
+  }, [drawer, detail, episodeIndex, sources, srcInfo, probeRound]);
 
   /* ---------- 收藏 / 清屏 / 倍速 / 去广告 ---------- */
   const toggleFav = useCallback(async () => {
@@ -1983,10 +1988,10 @@ function DuanjuPlayClient() {
         <div className='dbody'>
           {sources.slice().sort((a, b) =>
             Number(`${b.source}-${b.id}` === currentKey) - Number(`${a.source}-${a.id}` === currentKey) ||
-            compareProbeResults(srcInfo[sourceProbeKey(a)] ?? undefined, srcInfo[sourceProbeKey(b)] ?? undefined)
+            compareProbeResults(srcInfo[episodeProbeKey(a, episodeIndex)] ?? undefined, srcInfo[episodeProbeKey(b, episodeIndex)] ?? undefined)
           ).map((s) => {
             const key = `${s.source}-${s.id}`;
-            const info = srcInfo[sourceProbeKey(s)];
+            const info = srcInfo[episodeProbeKey(s, episodeIndex)];
             const isCur = key === currentKey;
             return (
               <button

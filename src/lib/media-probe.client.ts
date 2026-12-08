@@ -1,3 +1,4 @@
+import type { PanelProbes } from './panel-probe-queue';
 import { probeTVBoxBridgePlaybackLines } from './tvbox-bridge.client';
 import {
   getActiveTVBoxBridgeLine,
@@ -34,6 +35,15 @@ export function mediaSourceType(
   )
     return 'native';
   return 'm3u8';
+}
+
+/** The web VOD players use native video for files; only the TV player has an FLV engine. */
+export function webProbeSourceType(url: string, mediaType?: string) {
+  if (/^(?:rtmp|rtsp|rtp|udp):/i.test(url)) throw new UnsupportedMediaProbeError('浏览器不支持此传输协议');
+  const type = mediaSourceType(url, mediaType);
+  if (type !== 'flv') return type;
+  if (document.createElement('video').canPlayType('video/x-flv')) return 'native';
+  throw new UnsupportedMediaProbeError('当前播放器不支持 FLV');
 }
 
 async function probeVideoElement(
@@ -146,6 +156,7 @@ export async function probeMedia(
     sourceType?: 'native' | 'flv' | 'm3u8';
     live?: boolean;
     quickSample?: boolean;
+    deadline?: number; // Panel checks share one time budget across HLS.js and native fallback.
     onMediaProgress?: (capacityAtNormalSpeed?: number) => void;
   },
   timeoutMs = 8000,
@@ -153,38 +164,55 @@ export async function probeMedia(
 ): Promise<MediaProbeInfo> {
   if (signal?.aborted) throw new DOMException('测速已取消', 'AbortError');
   if (playback.live) throw new UnsupportedMediaProbeError('直播线路');
+  const timeLeft = () => {
+    const ms = playback.deadline === undefined ? timeoutMs : playback.deadline - performance.now();
+    if (ms <= 0) throw new SpeedTestError('timeout', '媒体测速超时');
+    return ms;
+  };
   const type = playback.sourceType || mediaSourceType(playback.url);
   if (type !== 'm3u8')
-    return probeVideoElement(playback.url, type, timeoutMs, signal, playback.onMediaProgress);
+    return probeVideoElement(playback.url, type, timeLeft(), signal, playback.onMediaProgress);
 
   const video = document.createElement('video');
   const nativeHls = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
   const { default: Hls } = await import('hls.js');
   if (Hls.isSupported()) {
     try {
-      return await getVideoResolutionFromM3u8(playback.url, timeoutMs, signal, playback.quickSample, playback.onMediaProgress);
+      return await getVideoResolutionFromM3u8(playback.url, timeLeft(), signal, playback.quickSample, playback.onMediaProgress);
     } catch (error) {
       if (signal?.aborted || !nativeHls) throw error;
     }
   } else if (!nativeHls) {
     throw new UnsupportedMediaProbeError('当前设备不支持 HLS 测速');
   }
-  return probeVideoElement(playback.url, 'native', timeoutMs, signal, playback.onMediaProgress);
+  return probeVideoElement(playback.url, 'native', timeLeft(), signal, playback.onMediaProgress);
 }
 
 export async function measureSourceEpisode(
   source: SearchResult,
   url: string | undefined,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { panel: PanelProbes; representative: boolean; onStart: () => void }
 ): Promise<SourceVideoInfo> {
   try {
+    const panel = options?.panel;
+    if (!url && panel && source.source.startsWith('script:')) throw new UnsupportedMediaProbeError('脚本源未提供可测地址');
     if (!url) throw new Error('无可测的播放地址');
-    let sourceType = mediaSourceType(url);
+    const episodeUrl = url;
+    let remainingMs = timeoutMs;
+    let sourceType: ReturnType<typeof webProbeSourceType>;
     if (parseTVBoxBridgePlayUrl(url)) {
-      const probe = (
-        await probeTVBoxBridgePlaybackLines([url], signal, 15000)
-      ).get(url);
+      const resolve = async () => {
+        options?.onStart();
+        const start = performance.now();
+        const result = (await probeTVBoxBridgePlaybackLines(
+          [episodeUrl], signal, panel ? Math.min(15000, timeoutMs) : 15000
+        )).get(episodeUrl);
+        if (panel) remainingMs -= performance.now() - start;
+        return result;
+      };
+      const probe = panel ? await panel.prepare.run(source.source, resolve, options?.representative) : await resolve();
       if (!probe?.ok) {
         if (probe?.unsupported)
           throw new UnsupportedMediaProbeError(probe.reason);
@@ -194,17 +222,20 @@ export async function measureSourceEpisode(
         );
       }
       url = probe.url;
-      sourceType = mediaSourceType(url, probe.mediaType);
-    } else if (
-      source.proxyMode &&
-      sourceType === 'm3u8' &&
-      !url.startsWith('/api/proxy/')
-    ) {
-      url = `/api/proxy/vod/m3u8?url=${encodeURIComponent(
-        url
-      )}&source=${encodeURIComponent(source.source)}`;
+      sourceType = webProbeSourceType(url, probe.mediaType);
+    } else {
+      sourceType = webProbeSourceType(url);
+      if (source.proxyMode && sourceType === 'm3u8' && !url.startsWith('/api/proxy/')) {
+        url = `/api/proxy/vod/m3u8?url=${encodeURIComponent(url)}&source=${encodeURIComponent(source.source)}`;
+      }
     }
-    return await probeMedia({ url, sourceType }, timeoutMs, signal);
+    if (!panel) return await probeMedia({ url, sourceType }, timeoutMs, signal);
+    if (remainingMs <= 0) throw new SpeedTestError('timeout', '线路解析超时');
+    const playback = { url, sourceType };
+    return await panel.media.run(source.source, () => {
+      options?.onStart();
+      return probeMedia({ ...playback, deadline: performance.now() + remainingMs }, remainingMs, signal);
+    }, options?.representative);
   } catch (error) {
     if (signal?.aborted) throw new DOMException('测速已取消', 'AbortError');
     const info = {

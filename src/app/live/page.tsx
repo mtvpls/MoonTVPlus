@@ -459,8 +459,7 @@ function LivePageClient() {
   };
 
   // 获取频道列表
-  const fetchChannels = async (source: LiveSource) => {
-    const requestId = ++channelRequestRef.current;
+  const fetchChannels = async (source: LiveSource, requestId = ++channelRequestRef.current) => {
     setPlaylistError(null);
     try {
       setIsVideoLoading(true);
@@ -522,7 +521,7 @@ function LivePageClient() {
             setVideoUrl(foundChannel.url);
             // 延迟滚动到选中的频道
             setTimeout(() => {
-              scrollToChannel(foundChannel);
+              if (requestId === channelRequestRef.current) scrollToChannel(foundChannel);
             }, 200);
           } else {
             selectedChannel = channels[0];
@@ -560,6 +559,7 @@ function LivePageClient() {
             }
           }
 
+          if (requestId !== channelRequestRef.current) return;
           // 更新URL参数
           const newSearchParams = new URLSearchParams(searchParams.toString());
           newSearchParams.set('source', source.key);
@@ -606,7 +606,7 @@ function LivePageClient() {
 
         // 使用更长的延迟，确保状态更新和DOM渲染完成
         setTimeout(() => {
-          simulateGroupClick(targetGroup);
+          if (requestId === channelRequestRef.current) simulateGroupClick(targetGroup);
         }, 500); // 增加延迟时间，确保状态更新和DOM渲染完成
       }
 
@@ -632,6 +632,7 @@ function LivePageClient() {
 
   // 切换直播源
   const handleSourceChange = async (source: LiveSource) => {
+    const requestId = ++channelRequestRef.current;
     try {
       // 设置切换状态，锁住频道切换器
       setIsSwitchingSource(true);
@@ -649,7 +650,8 @@ function LivePageClient() {
       setSearchKeyword('');
 
       setCurrentSource(source);
-      await fetchChannels(source);
+      await fetchChannels(source, requestId);
+      if (requestId !== channelRequestRef.current) return;
 
       // 更新URL参数 - 切换直播源时清除频道id，因为新的直播源会有不同的频道列表
       const newSearchParams = new URLSearchParams(searchParams.toString());
@@ -662,10 +664,10 @@ function LivePageClient() {
       console.error('切换直播源失败:', err);
       // 不设置错误，保持当前状态
     } finally {
-      // 切换完成，解锁频道切换器
-      setIsSwitchingSource(false);
-      // 自动切换到频道 tab
-      setActiveTab('channels');
+      if (requestId === channelRequestRef.current) {
+        setIsSwitchingSource(false);
+        setActiveTab('channels');
+      }
     }
   };
 
@@ -779,11 +781,12 @@ function LivePageClient() {
   };
 
   // 模拟点击分组的函数
-  const simulateGroupClick = (group: string, retryCount = 0) => {
+  const simulateGroupClick = (group: string, retryCount = 0, requestId = channelRequestRef.current) => {
+    if (requestId !== channelRequestRef.current) return;
     if (!groupContainerRef.current) {
       if (retryCount < 10) {
         setTimeout(() => {
-          simulateGroupClick(group, retryCount + 1);
+          simulateGroupClick(group, retryCount + 1, requestId);
         }, 200);
         return;
       } else {

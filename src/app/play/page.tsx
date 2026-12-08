@@ -119,7 +119,7 @@ import { probeSpeedKBps } from '@/lib/source-probe-order';
 import { observePlaybackQuality } from '@/lib/playback-quality.client';
 import { playbackBandwidthRatio } from '@/lib/playback-bandwidth';
 import { collectQuickSamples, type SampleMedia } from '@/lib/quick-source-preference';
-import { mediaSourceType, probeMedia, qualityFromWidth, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
+import { probeMedia, qualityFromWidth, webProbeSourceType, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
 import { base58Decode, processImageUrl, SpeedTestError } from '@/lib/utils';
 import {
   isDuanjuTypeName,
@@ -323,7 +323,7 @@ function printLinePreferenceLog(event: string, data: Record<string, unknown>) {
 // Commit writes in click order even when the next video is already playing.
 function queuePlayerWrite(queue: { current: Promise<void> }, work: () => Promise<void>) {
   const next = queue.current.then(work);
-  queue.current = next.catch(() => {});
+  queue.current = next.catch(() => undefined);
   return next;
 }
 
@@ -1071,6 +1071,7 @@ function PlayPageClient() {
   }, [searchParams, videoTitle, loading, initialLoadParams.reload]);
 
   const switchRequest = useRef(0);
+  const pendingSwitch = useRef<number | null>(null);
   const skipWrites = useRef(Promise.resolve());
   const recordWrites = useRef(Promise.resolve());
   const currentSourceRef = useRef(currentSource);
@@ -3299,7 +3300,7 @@ function PlayPageClient() {
     sources: SearchResult[],
     scope: 'sources' | 'current-source-lines',
     signal: AbortSignal,
-    startupEpisode: (source: SearchResult, count: number) => Promise<number>,
+    startupEpisode: (source: SearchResult, count: number, probe?: boolean) => Promise<number>,
     discover?: (onBatch: SourceBatch) => Promise<SearchResult[]>
   ): Promise<PlaybackSelection | undefined> => {
     const allCurrentSourceLines = scope === 'current-source-lines';
@@ -3517,7 +3518,7 @@ function PlayPageClient() {
           ? getTVBoxBridgeLines(source).find((item) => item.name === line)
           : undefined;
         const episodes = lineInfo ? lineInfo.episodes : source.episodes;
-        episodeIndex = await startupEpisode(source, episodes?.length || 0);
+        episodeIndex = await startupEpisode(source, episodes?.length || 0, true);
         if (!episodes || episodes.length === 0) {
           console.warn(`播放源 ${source.source_name} 没有可用的播放地址`);
           return failedResult({ reason: '无剧集' });
@@ -3556,7 +3557,7 @@ function PlayPageClient() {
           });
         }
 
-        const sourceType = mediaSourceType(episodeUrl, resolvedMediaType);
+        const sourceType = webProbeSourceType(episodeUrl, resolvedMediaType);
         // 网页播放器使用原生 video 播放单文件，代理只接收 HLS。
         if (sourceType === 'm3u8') {
           if (source.source === 'directplay' && isDirectplayDomainProxied(episodeUrl)) {
@@ -3589,7 +3590,7 @@ function PlayPageClient() {
         const resolutionMs = Math.round(mediaStartedAt - testStartedAt);
         const testResult = await sampleMedia(markProgress => probeMedia({
           url: episodeUrl,
-          sourceType: sourceType === 'flv' ? 'native' : sourceType,
+          sourceType,
           quickSample: quick,
           onMediaProgress: capacity => markProgress(capacity === undefined ? undefined : capacity >= 2 * playbackRate),
         }, mediaTimeoutMs, signal));
@@ -4015,7 +4016,7 @@ function PlayPageClient() {
   const refreshXiaoyaUrl = async (
     preferredHls?: any,
     preferredVideo?: HTMLVideoElement,
-    isScheduled: boolean = false
+    isScheduled = false
   ) => {
     // 防抖：距离上次刷新不足3秒则不刷新
     const now = Date.now();
@@ -5853,9 +5854,14 @@ function PlayPageClient() {
         return {};
       });
       const requestedEpisode = searchParams.get('episode');
-      const startupEpisode = async (source: SearchResult, count: number) => {
-        if (requestedEpisode) return currentEpisodeIndex;
-        if (fallbackEpisode !== undefined) return fallbackEpisode;
+      const startupEpisode = async (source: SearchResult, count: number, probe = false) => {
+        const forced = requestedEpisode ? currentEpisodeIndex : fallbackEpisode;
+        if (forced !== undefined) {
+          if (forced >= 0 && forced < count) return forced;
+          // Compare the requested episode wherever available. If no line has it,
+          // the eventual trial must still start at a valid index.
+          return probe ? -1 : 0;
+        }
         const record = (await startupRecords)[generateStorageKey(source.source, source.id)];
         const index = source.initialEpisodeIndex ?? ((record?.index ?? 1) - 1);
         return index >= 0 && index < count ? index : 0;
@@ -6071,6 +6077,8 @@ function PlayPageClient() {
       if (isHongguoEntry && detailData.episodes?.length && !isDuanjuVerticalDisabled() && !playSyncRef.current?.isInRoom) {
         const params = new URLSearchParams({ source: detailData.source, id: detailData.id, title: videoTitle || detailData.title,
           year: detailData.year || '', stype: 'tv', hongguo: hongguoId });
+        if (requestedEpisode) params.set('episode', String(await startupEpisode(detailData, detailData.episodes.length)));
+        if (signal.aborted) return;
         if (detailData.activeLine) params.set('line', detailData.activeLine);
         router.replace(appendSpecialSourceParam(`/duanju/play?${params}`));
         return;
@@ -6132,6 +6140,7 @@ function PlayPageClient() {
       } else {
         newUrl.searchParams.delete('line');
       }
+      if (requestedEpisode) newUrl.searchParams.set('episode', String(initialIndex + 1));
       newUrl.searchParams.delete('prefer');
       // 只有当元数据不是从文件获取时，才删除fileName参数
       if (detailData.metadataSource !== 'file') {
@@ -6344,6 +6353,7 @@ function PlayPageClient() {
     selectedDetail?: SearchResult | Promise<SearchResult | null>
   ) => {
     const request = ++switchRequest.current;
+    pendingSwitch.current = request;
     try {
       // 标记正在换源，防止 title 变化触发页面刷新
       isSourceChangingRef.current = true;
@@ -6355,10 +6365,6 @@ function PlayPageClient() {
       videoErrorRetryRef.current = null;
       setCorsFailedUrl(null);
       proxyAttemptedRef.current = false;
-
-      // 记录当前播放进度（仅在同一集数切换时恢复）
-      const currentPlayTime = artPlayerRef.current?.currentTime || 0;
-      console.log('换源前当前播放时间:', currentPlayTime);
 
       let newDetail = selectedDetail ? await selectedDetail : availableSources.find(
         source => source.source === newSource && source.id === newId
@@ -6451,13 +6457,13 @@ function PlayPageClient() {
       }
 
       const isSameEpisodeSwitch = targetIndex === previousEpisodeIndex;
-      const resumeTime = isSameEpisodeSwitch
-        ? await getSourceSwitchResumeTime(previousEpisodeIndex, currentPlayTime)
-        : loadLocalEpisodeProgress(
-            newEpisodeProgressContentKey,
-            targetIndex
-          );
+      let resumeTime = isSameEpisodeSwitch
+        ? await getSourceSwitchResumeTime(previousEpisodeIndex, artPlayerRef.current?.currentTime || 0)
+        : loadLocalEpisodeProgress(newEpisodeProgressContentKey, targetIndex);
       if (request !== switchRequest.current) return;
+      // Detail and history reads may take seconds while the previous source keeps playing.
+      const positionAtCommit = artPlayerRef.current?.currentTime || 0;
+      if (isSameEpisodeSwitch && positionAtCommit > 1) resumeTime = positionAtCommit;
       resumeTimeRef.current = resumeTime;
 
       // 更新URL参数（不刷新页面）
@@ -6576,6 +6582,8 @@ function PlayPageClient() {
         handleSourceChange(newSource, newId, newTitle, newLine);
       setIsVideoLoading(false);
       setVideoError(err instanceof Error ? err.message : '换源失败');
+    } finally {
+      if (pendingSwitch.current === request) pendingSwitch.current = null;
     }
   };
 
@@ -6593,10 +6601,17 @@ function PlayPageClient() {
   ) => {
     if (!isTVBoxBridgeSource(source)) return;
     const current = detailRef.current;
-    if (!videoError && current?.source === source && current.id === id &&
-        getActiveTVBoxBridgeLine(current)?.name === line) return;
-
     const request = ++switchRequest.current;
+    if (!videoError && current?.source === source && current.id === id &&
+        getActiveTVBoxBridgeLine(current)?.name === line) {
+      if (pendingSwitch.current !== null) {
+        pendingSwitch.current = null;
+        isSourceChangingRef.current = false;
+        if (!episodeTransitionRef.current && artPlayerRef.current?.video?.readyState >= 2) setIsVideoLoading(false);
+      }
+      return;
+    }
+    pendingSwitch.current = request;
     videoErrorRetryRef.current = null;
     setVideoError(null);
     setVideoLoadingStage('sourceChanging');
@@ -6724,6 +6739,8 @@ function PlayPageClient() {
       videoErrorRetryRef.current = () => handleLineChange(source, id, line);
       setIsVideoLoading(false);
       setVideoError(err instanceof Error ? err.message : '切换线路失败');
+    } finally {
+      if (pendingSwitch.current === request) pendingSwitch.current = null;
     }
   };
 
@@ -10740,7 +10757,7 @@ function PlayPageClient() {
               try {
                 const playPromise = fallbackVideo.play();
                 if (playPromise && typeof playPromise.catch === 'function') {
-                  playPromise.catch(() => {});
+                  playPromise.catch(() => undefined);
                 }
               } catch {
                 // ignore
@@ -10815,7 +10832,7 @@ function PlayPageClient() {
               // 桥接地址复用 15 秒，按实际倍速在临近切集时才解析。
               if (bridge && remaining >= 0 && remaining <= 10 * video.playbackRate) {
                 nextEpisodePreCacheTriggeredRef.current = true;
-                void resolveTVBoxBridgePlaybackUrl(url).catch(() => {});
+                void resolveTVBoxBridgePlaybackUrl(url).catch(() => undefined);
               } else if (!bridge && url.includes('m3u8') && video.currentTime >= end * 0.9 &&
                   video.buffered.length && video.buffered.end(video.buffered.length - 1) >= Math.min(end, video.currentTime + 5 * video.playbackRate)) {
                 nextEpisodePreCacheTriggeredRef.current = true;
@@ -10827,7 +10844,7 @@ function PlayPageClient() {
                   const first = (await manifest.text()).split(/\r?\n/).map(line => line.trim())
                     .find(line => line && !line.startsWith('#'));
                   if (first) await fetch(new URL(first, manifest.url), { signal: controller.signal });
-                })().catch(() => {});
+                })().catch(() => undefined);
               }
             }
           }

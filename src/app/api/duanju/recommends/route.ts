@@ -94,20 +94,32 @@ export async function GET(request: NextRequest) {
     if (!sources.length) {
       const bridge = await discoverBridgeDuanjuSources(user, 0);
       for (const source of bridge.sources) {
-        const page = await fetchTVBoxSourceSearchPage({
-          user,
-          specialOnly: false,
-          source: source.key,
-          mode: 'category',
-          categoryId: source.typeId,
-          page: 1,
-          signal: request.signal,
-        }).catch(() => null);
-        if (page?.results.length)
-          return NextResponse.json(
-            { code: 200, message: '获取成功', data: page.results.slice(0, 20) },
-            { headers: { 'Cache-Control': 'private, no-store' } }
-          );
+        if (request.signal.aborted) break;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        request.signal.addEventListener('abort', cancel, { once: true });
+        const timer = setTimeout(cancel, 5000);
+        try {
+          const page = await fetchTVBoxSourceSearchPage({
+            user,
+            specialOnly: false,
+            source: source.key,
+            mode: 'category',
+            categoryId: source.typeId,
+            page: 1,
+            signal: controller.signal,
+          });
+          if (page?.results.length)
+            return NextResponse.json(
+              { code: 200, message: '获取成功', data: page.results.slice(0, 20) },
+              { headers: { 'Cache-Control': 'private, no-store' } }
+            );
+        } catch {
+          // Try the next site's recommendation category.
+        } finally {
+          clearTimeout(timer);
+          request.signal.removeEventListener('abort', cancel);
+        }
       }
       return NextResponse.json({
         code: 200,

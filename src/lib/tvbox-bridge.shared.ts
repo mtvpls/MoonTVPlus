@@ -136,7 +136,7 @@ export function buildTVBoxBridgeSourceValue(siteKey: string) {
 
 /** Only format display text. TVBox requests and cache keys need the original site and line IDs. */
 export function formatTVBoxDisplayName(name: string): string {
-  const prefix = name.match(/^\s*([【\[])\s*\d+(?:\.\d+)?\s*ms\s*(?:[|｜]\s*([^\]】]*))?([\]】])/i);
+  const prefix = name.match(/^\s*([【[])\s*\d+(?:\.\d+)?\s*ms\s*(?:[|｜]\s*([^\]】]*))?([\]】])/i);
   if (!prefix) return name;
   const label = prefix[2]?.trim();
   const rest = name.slice(prefix[0].length);
