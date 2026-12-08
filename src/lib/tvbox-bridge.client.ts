@@ -181,13 +181,13 @@ export async function probeTVBoxBridgePlaybackLines(
   return results;
 }
 
-export async function loadBridgeDetail(source: SearchResult, requestSignal: AbortSignal) {
+export async function loadBridgeDetail(source: SearchResult, requestSignal: AbortSignal, timeoutMs = 15000) {
   const params = new URLSearchParams({ source: source.source, id: source.id, title: source.title });
   const controller = new AbortController();
   const abort = () => controller.abort();
   requestSignal.addEventListener('abort', abort, { once: true });
   if (requestSignal.aborted) abort();
-  const timeout = setTimeout(abort, 15000);
+  const timeout = setTimeout(abort, timeoutMs);
   try {
     const response = await fetch(appendSpecialSourceParam(`/api/source-detail?${params}`), {
       signal: controller.signal,

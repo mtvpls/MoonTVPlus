@@ -91,7 +91,6 @@ import {
   getTVBoxBridgeLines,
   isTVBoxBridgeSource,
   resolveEpisodeIndexForLine,
-  TVBOX_BRIDGE_MAX_SEARCH_SOURCES,
   TVBOX_BRIDGE_MAX_TEST_LINES,
 } from '@/lib/tvbox-bridge.shared';
 import {
@@ -116,8 +115,11 @@ import {
 import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
 import { createPlaySourceMatcher, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle, streamPlaySources } from '@/lib/play-source-search';
-import { collectQuickSamples } from '@/lib/quick-source-preference';
-import { mediaSourceType, probeMedia, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
+import { probeSpeedKBps } from '@/lib/source-probe-order';
+import { observePlaybackQuality } from '@/lib/playback-quality.client';
+import { playbackBandwidthRatio } from '@/lib/playback-bandwidth';
+import { collectQuickSamples, type SampleMedia } from '@/lib/quick-source-preference';
+import { mediaSourceType, probeMedia, qualityFromWidth, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
 import { base58Decode, processImageUrl, SpeedTestError } from '@/lib/utils';
 import {
   isDuanjuTypeName,
@@ -174,6 +176,8 @@ interface WakeLockSentinel {
   removeEventListener(type: 'release', listener: () => void): void;
 }
 
+const BRIDGE_PROBE_TIMEOUT_MS = 15000;
+
 interface PlayFallbackRecommendation {
   key: string;
   item: SearchResult;
@@ -182,7 +186,7 @@ interface PlayFallbackRecommendation {
   doubanId?: number;
 }
 
-type PlaybackSelection = { source: SearchResult; selectedLine?: string };
+type PlaybackSelection = { source: SearchResult; selectedLine?: string; trial?: boolean };
 type SourceBatch = (sources: SearchResult[]) => void;
 
 function canTestPlaybackSource(source: SearchResult) {
@@ -316,6 +320,13 @@ function printLinePreferenceLog(event: string, data: Record<string, unknown>) {
   console.log(`[线路优选] ${event} ${JSON.stringify(data)}`);
 }
 
+// Commit writes in click order even when the next video is already playing.
+function queuePlayerWrite(queue: { current: Promise<void> }, work: () => Promise<void>) {
+  const next = queue.current.then(work);
+  queue.current = next.catch(() => {});
+  return next;
+}
+
 function PlayPageClient() {
   const LOCAL_TRANSCODER_BASE_URL = 'http://localhost:19080';
   const router = useRouter();
@@ -368,6 +379,7 @@ function PlayPageClient() {
     reload: searchParams.get('_reload'),
   }));
   const [error, setError] = useState<string | null>(null);
+  const [startupTrial, setStartupTrial] = useState(false);
   const [detail, setDetail] = useState<SearchResult | null>(null);
 
   // TMDB背景图
@@ -1001,19 +1013,14 @@ function PlayPageClient() {
     return 0;
   });
 
-  // 监听 URL 参数变化，更新集数索引（用于房员跟随换集）
+  // 房员跟随外部 URL 换集；本地选集不会重新应用旧的 episode 参数。
+  const episodeParam = searchParams.get('episode');
   useEffect(() => {
-    const episodeParam = searchParams.get('episode');
     if (episodeParam) {
       const episode = parseInt(episodeParam, 10);
-      const newIndex = episode > 0 ? episode - 1 : 0;
-      console.log('[PlayPage] Checking episode from URL:', { urlEpisode: episode, currentIndex: currentEpisodeIndex, newIndex });
-      if (newIndex !== currentEpisodeIndex) {
-        console.log('[PlayPage] URL episode changed, updating index to:', newIndex);
-        setCurrentEpisodeIndex(newIndex);
-      }
+      setCurrentEpisodeIndex(episode > 0 ? episode - 1 : 0);
     }
-  }, [searchParams, currentEpisodeIndex]);
+  }, [episodeParam]);
 
   // 监听集数变化，移除已显示的跳转按钮
   useEffect(() => {
@@ -1063,6 +1070,9 @@ function PlayPageClient() {
     isSourceChangingRef.current = false;
   }, [searchParams, videoTitle, loading, initialLoadParams.reload]);
 
+  const switchRequest = useRef(0);
+  const skipWrites = useRef(Promise.resolve());
+  const recordWrites = useRef(Promise.resolve());
   const currentSourceRef = useRef(currentSource);
   const currentIdRef = useRef(currentId);
   const videoTitleRef = useRef(videoTitle);
@@ -1092,16 +1102,11 @@ function PlayPageClient() {
   useEffect(() => {
     nextEpisodePreCacheTriggeredRef.current = false;
     nextEpisodeDanmakuPreloadTriggeredRef.current = false;
-    // 清理之前的预缓存 HLS 实例
-    if (nextEpisodePreCacheHlsRef.current) {
-      try {
-        nextEpisodePreCacheHlsRef.current.destroy();
-      } catch (e) {
-        console.error('清理预缓存 HLS 实例失败:', e);
-      }
-      nextEpisodePreCacheHlsRef.current = null;
-    }
-  }, [currentEpisodeIndex]);
+    return () => {
+      nextEpisodePreloadRef.current?.abort();
+      nextEpisodePreloadRef.current = null;
+    };
+  }, [currentEpisodeIndex, currentSource, currentId, detail?.activeLine]);
 
   // 监听剧集切换，自动加载对应的弹幕
   const lastLoadedEpisodeIndexForDanmakuRef = useRef<number | null>(null);
@@ -2378,17 +2383,27 @@ function PlayPageClient() {
   const episodeTransitionRef = useRef<{
     key: string;
     attached: boolean;
+    resumeOnReady?: boolean; // 手动换源延续上一个视频的播放或暂停状态
   } | null>(null);
   const restoringPlaybackRateRef = useRef(true);
   const [needsPlaybackGesture, setNeedsPlaybackGesture] = useState(false);
 
   // 换源相关状态
   const [availableSources, setAvailableSources] = useState<SearchResult[]>([]);
+  // Search batches often contain just a title and ID. Keep the lines discovered during
+  // startup so that every measured card can immediately display its line-keyed samples.
+  const startupDetails = useRef(new Map<string, SearchResult>());
+  const withStartupDetails = useCallback((source: SearchResult) => {
+    if (!isTVBoxBridgeSource(source.source) || source.lines?.length) return source;
+    const detail = startupDetails.current.get(buildSourceTestKey(source.source, source.id));
+    return detail ? { ...source, lines: detail.lines, episodes: detail.episodes,
+      episodes_titles: detail.episodes_titles, activeLine: detail.activeLine, proxyMode: detail.proxyMode } : source;
+  }, []);
   const setSearchedSources = useCallback((sources: SearchResult[]) => {
     setAvailableSources(() =>
-      mergeTVBoxBridgePlaybackSources(sources, detailRef.current)
+      mergeTVBoxBridgePlaybackSources(sources.map(withStartupDetails), detailRef.current)
     );
-  }, []);
+  }, [withStartupDetails]);
   const [sourceSearchLoading, setSourceSearchLoading] = useState(false);
   const [sourceSearchError, setSourceSearchError] = useState<string | null>(
     null
@@ -2456,7 +2471,7 @@ function PlayPageClient() {
     !!initialLoadParams.id &&
     isTVBoxBridgeSource(initialLoadParams.source ?? undefined) &&
     !initialLoadParams.line &&
-    initialLoadParams.prefer !== 'true';
+    initialLoadParams.prefer === null;
 
   // 本地优选开关在水合后才用于加载步骤，确保首帧与服务端标记一致。
   const [showCurrentTVBoxLinePreference, setShowCurrentTVBoxLinePreference] =
@@ -2488,14 +2503,12 @@ function PlayPageClient() {
 
   // 保存优选时的测速结果，避免EpisodeSelector重复测速
   const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
-    Map<string, SourceVideoInfo>
+    Map<number, Map<string, SourceVideoInfo>>
   >(new Map());
 
   // 当前源的视频信息（用于标题旁边显示）
   const [currentSourceVideoInfo, setCurrentSourceVideoInfo] = useState<{
     quality: string;
-    loadSpeed: string;
-    pingTime: number;
     bitrate: string;
   } | null>(null);
 
@@ -2593,7 +2606,7 @@ function PlayPageClient() {
 
   // 下集预缓存相关
   const nextEpisodePreCacheTriggeredRef = useRef<boolean>(false);
-  const nextEpisodePreCacheHlsRef = useRef<any>(null);
+  const nextEpisodePreloadRef = useRef<AbortController | null>(null);
   const nextEpisodeDanmakuPreloadTriggeredRef = useRef<boolean>(false);
 
   const artPlayerRef = useRef<any>(null);
@@ -3269,75 +3282,16 @@ function PlayPageClient() {
     return 'unknown';
   };
 
-  // 获取当前源的视频信息（分辨率和码率）
-  const fetchCurrentSourceVideoInfo = async (force = false) => {
-    if (!detail || !detail.episodes || detail.episodes.length === 0) {
-      return;
-    }
-
-    const cachedInfo = precomputedVideoInfo.get(buildSourceTestKey(
-      detail.source,
-      detail.id,
-      getActiveTVBoxBridgeLine(detail)?.name
-    ));
-    if (!force && cachedInfo) {
-      setCurrentSourceVideoInfo(cachedInfo.hasError || cachedInfo.unsupported ? null : cachedInfo);
-      return;
-    }
-
-    // 获取当前集数的播放地址
-    let episodeUrl = detail.episodes[currentEpisodeIndex];
-    let resolvedMediaType: string | undefined;
-    if (!episodeUrl) {
-      return;
-    }
-    if (episodeUrl.startsWith('/api/tvbox-bridge/play')) {
-      try {
-        const playback = await resolveTVBoxBridgePlaybackUrl(episodeUrl);
-        episodeUrl = playback.url;
-        resolvedMediaType = playback.mediaType;
-      } catch {
-        setCurrentSourceVideoInfo(null);
-        return;
-      }
-    }
-
-    // openlist 的 lazy 播放地址或已确认的单文件直链（如 mkv），解析前无法探测分辨率（内部 hls.js XHR 还会触发 CORS 误报），跳过
-    if (
-      episodeUrl.startsWith('/api/openlist/play') ||
-      videoMediaTypeRef.current === 'file'
-    ) {
-      setCurrentSourceVideoInfo(null);
-      return;
-    }
-
-    // 简单的正则或者后缀判断，如果明确不是 m3u8 (比如 mp4)，则不走 m3u8 代理
-    const isM3u8 = episodeUrl.toLowerCase().includes('.m3u') || !episodeUrl.toLowerCase().match(/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/);
-
-    if (currentSource === 'directplay' && isM3u8) {
-      // 仅当 localStorage 记忆了该域名需要代理时才走代理
-      if (isDirectplayDomainProxied(episodeUrl)) {
-        const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-        episodeUrl = `/api/proxy-m3u8?url=${encodeURIComponent(episodeUrl)}&source=directplay${tokenParam}`;
-      } else {
-        // 直链模式且未走代理：跳过 HLS.js 探测。
-        // getVideoResolutionFromM3u8 内部使用 HLS.js (XMLHttpRequest) 加载，
-        // 而 XHR 受 CORS 限制，探测必然失败。实际播放器通过 <video src> 加载不受 CORS 影响。
-        console.log('[视频信息] 直链直连模式，跳过分辨率探测（避免 CORS 误报）');
-        setCurrentSourceVideoInfo(null);
-        return;
-      }
-    } else if (sourceProxyMode && isM3u8) {
-      episodeUrl = `/api/proxy/vod/m3u8?url=${encodeURIComponent(episodeUrl)}&source=${encodeURIComponent(currentSource)}`;
-    }
-
-    try {
-      const info = await probeMedia({ url: episodeUrl, sourceType: mediaSourceType(episodeUrl, resolvedMediaType) }, 6000);
-      setCurrentSourceVideoInfo(info);
-    } catch (error) {
-      console.error('获取视频信息失败:', error);
-      setCurrentSourceVideoInfo(null);
-    }
+  // 从正片已经解码的画面和当前 HLS 层级读信息，切集不另起媒体请求。
+  const readPlayingVideoInfo = () => {
+    const video = artPlayerRef.current?.video;
+    if (!video?.videoWidth) return;
+    const hls = video.hls;
+    const bps = hls?.levels[hls.currentLevel]?.bitrate;
+    setCurrentSourceVideoInfo({
+      quality: qualityFromWidth(Math.max(video.videoWidth, video.videoHeight)),
+      bitrate: bps > 0 ? `${(bps / 1000000).toFixed(1)} Mbps` : '未知',
+    });
   };
 
   // 播放源优选函数
@@ -3345,11 +3299,13 @@ function PlayPageClient() {
     sources: SearchResult[],
     scope: 'sources' | 'current-source-lines',
     signal: AbortSignal,
+    startupEpisode: (source: SearchResult, count: number) => Promise<number>,
     discover?: (onBatch: SourceBatch) => Promise<SearchResult[]>
   ): Promise<PlaybackSelection | undefined> => {
     const allCurrentSourceLines = scope === 'current-source-lines';
     const quick = preferStrategy === 'fast';
     const preferenceStartedAt = performance.now();
+    const playbackRate = getRoomRemotePlaybackRate() ?? lastPlaybackRateRef.current;
     const logLines = allCurrentSourceLines || sources.some((source) =>
       isTVBoxBridgeSource(source.source)
     );
@@ -3366,7 +3322,7 @@ function PlayPageClient() {
       策略: preferStrategy,
       评分偏好: preferMode,
       原线路: sources[0]?.activeLine,
-      线路解析超时ms: quick ? 15000 : undefined,
+      线路解析超时ms: BRIDGE_PROBE_TIMEOUT_MS,
       媒体测速超时ms: 6000,
       来源: sources.map((source) => ({
         source: source.source,
@@ -3374,126 +3330,41 @@ function PlayPageClient() {
         名称: source.source_name,
       })),
     });
-    if (allCurrentSourceLines && getTVBoxBridgeLines(sources[0]).length <= 1) {
-      logLinePreference('跳过', { 原因: '没有可比较的多条线路' });
-      return { source: sources[0] };
-    }
-    if (!discover && sources.length === 1 && !allCurrentSourceLines && !isTVBoxBridgeSource(sources[0].source)) {
-      return { source: sources[0] };
-    }
-
     type SourceTestResult = {
       source: SearchResult;
       /** 参与测速的线路名（tvbox 源才有） */
       line?: string;
       testResult: SourceVideoInfo;
+      episodeIndex: number;
     };
     type MaybeSourceTestResult = SourceTestResult | null;
 
     const byWeight = (a: SearchResult, b: SearchResult) => (b.weight ?? 0) - (a.weight ?? 0);
-    const sortedByWeight = [...sources].sort(byWeight);
-
-    /**
-     * tvbox 源的线路只有 /api/detail 才知道，而搜索结果里 episodes 一律为空。
-     * 优选前先补一次详情：只补将要参与测速的前 TVBOX_BRIDGE_MAX_SEARCH_SOURCES 个
-     * tvbox 源，并发 4，失败就按「无线路」处理（静默降级，不影响其他源）。
-     */
-    const bridgeSourcesNeedingDetail = sortedByWeight
-      .filter(
-        (source) =>
-          isTVBoxBridgeSource(source.source) &&
-          source.id &&
-          getTVBoxBridgeLines(source).length === 0
-      )
-      .slice(0, TVBOX_BRIDGE_MAX_SEARCH_SOURCES);
-
-    if (!quick && bridgeSourcesNeedingDetail.length > 0) {
-      const detailByKey = new Map<string, SearchResult>();
-      let cursor = 0;
-      const fetchDetailWorker = async () => {
-        while (!signal.aborted && cursor < bridgeSourcesNeedingDetail.length) {
-          const index = cursor++;
-          const source = bridgeSourcesNeedingDetail[index];
-          try {
-            const detail = await loadBridgeDetail(source, signal);
-            if (detail) detailByKey.set(`${source.source}-${source.id}`, detail);
-          } catch (error) {
-            console.warn('[优选] 获取 TVBox 源详情失败，跳过该源:', error);
-          }
-        }
-      };
-
-      await Promise.all(
-        Array.from(
-          { length: Math.min(4, bridgeSourcesNeedingDetail.length) },
-          () => fetchDetailWorker()
-        )
-      );
-
-      sortedByWeight.forEach((source, index) => {
-        const detail = detailByKey.get(`${source.source}-${source.id}`);
-        if (!detail) return;
-        sortedByWeight[index] = {
-          ...source,
-          episodes: detail.episodes,
-          episodes_titles: detail.episodes_titles,
-          lines: detail.lines,
-          activeLine: detail.activeLine,
-          proxyMode: detail.proxyMode,
-        };
-      });
-    }
-
-    /**
-     * 测速条目：tvbox 源是「一源一卡 + 卡内多线路」，
-     * 多源优选时每个 tvbox 源只测前 TVBOX_BRIDGE_MAX_TEST_LINES 条线路，
-     * 且最多 TVBOX_BRIDGE_MAX_SEARCH_SOURCES 个 tvbox 源参与；单源不限线路数，等待各线路完成测速。
-     */
-    const testEntries = (() => {
-      const entries: Array<{ source: SearchResult; line?: string }> = [];
-      if (quick) return entries;
-      let bridgeSourceCount = 0;
-      sortedByWeight.forEach((source) => {
-        const lines = getTVBoxBridgeLines(source);
-        if (lines.length === 0) {
-          entries.push({ source });
-          return;
-        }
-        if (bridgeSourceCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) return;
-        bridgeSourceCount += 1;
-        const linesToTest = allCurrentSourceLines
-          ? lines
-          : lines.slice(0, TVBOX_BRIDGE_MAX_TEST_LINES);
-        linesToTest.forEach((line) => {
-          entries.push({ source, line: line.name });
-        });
-      });
-      return entries;
-    })();
-    logLinePreference('参与测速的线路', {
-      数量: testEntries.length,
-      线路: testEntries.map(({ source, line }) => ({
-        source: source.source,
-        id: source.id,
-        名称: source.source_name,
-        线路: line,
-      })),
-    });
-
-    let resolvedFallback: { source: SearchResult; line?: string } | undefined;
+    const candidates = new Map<string, SearchResult>();
+    const testEntries: Array<{ source: SearchResult; line?: string }> = [];
+    let resolvedFallback: PlaybackSelection | undefined;
     const finalizeSelection = (
-      completedResults: MaybeSourceTestResult[],
-      fallback = sortedByWeight[0]
-    ): PlaybackSelection => {
-      const newVideoInfoMap = new Map<string, SourceVideoInfo>();
-      completedResults.forEach((result) => {
-        if (!result) return;
-        newVideoInfoMap.set(
-          buildSourceTestKey(result.source.source, result.source.id, result.line),
-          result.testResult
-        );
+      completedResults: MaybeSourceTestResult[]
+    ): PlaybackSelection | undefined => {
+      if (signal.aborted || !candidates.size) return;
+      for (const [key, detail] of Array.from(candidates)) {
+        if (getTVBoxBridgeLines(detail).length) startupDetails.current.set(key, detail);
+      }
+      setAvailableSources(previous => previous.map(withStartupDetails));
+      const byEpisode = new Map<number, Map<string, SourceVideoInfo>>();
+      for (const result of completedResults) {
+        if (!result) continue;
+        const info = byEpisode.get(result.episodeIndex) ?? new Map<string, SourceVideoInfo>();
+        info.set(buildSourceTestKey(result.source.source, result.source.id, result.line), result.testResult);
+        byEpisode.set(result.episodeIndex, info);
+      }
+      setPrecomputedVideoInfo(previous => {
+        const next = new Map(previous);
+        byEpisode.forEach((info, index) => next.set(index, new Map([
+          ...Array.from(previous.get(index) ?? []), ...Array.from(info)
+        ])));
+        return next;
       });
-      setPrecomputedVideoInfo(newVideoInfoMap);
 
       const successfulResults = completedResults.filter(
         (result): result is SourceTestResult =>
@@ -3536,73 +3407,56 @@ function PlayPageClient() {
 
       if (successfulResults.length === 0) {
         logSummary();
-        // 浏览器可能无法测速；有桥接地址的候选仍然可以交给播放器尝试。
-        if ((quick || !allCurrentSourceLines) && isTVBoxBridgeSource(fallback.source) && resolvedFallback) {
-          fallback = {
-            ...resolvedFallback.source,
-            activeLine: resolvedFallback.line ?? resolvedFallback.source.activeLine,
-          };
-        }
-        logLinePreference('回退到备选线路', {
-          原因: '没有测通的线路',
-          source: fallback.source,
-          id: fallback.id,
-          线路: getActiveTVBoxBridgeLine(fallback)?.name,
-        });
-        console.warn(
-          allCurrentSourceLines
-            ? '当前源线路未测通，保留原线路'
-            : '所有播放源测速都失败，尝试备选播放源'
-        );
-        return {
-          source: fallback,
-          selectedLine: quick && resolvedFallback?.source.source === fallback.source &&
-            resolvedFallback.source.id === fallback.id ? resolvedFallback.line : undefined,
-        };
+        const ordered = Array.from(candidates.values()).sort(byWeight);
+        const fallback = ordered.find(source => canTestPlaybackSource(source) && source.episodes?.length)
+          ?? ordered.find(source => source.episodes?.length) ?? ordered[0];
+        const selection = !allCurrentSourceLines && isTVBoxBridgeSource(fallback.source) && resolvedFallback
+          ? resolvedFallback
+          : { source: fallback, selectedLine: getActiveTVBoxBridgeLine(fallback)?.name };
+        logLinePreference('备选试播', { source: selection.source.source, id: selection.source.id, 线路: selection.selectedLine });
+        return { ...selection, trial: true };
       }
 
-      const validSpeeds = successfulResults
-        .map((result) => {
-          const speedStr = result.testResult.loadSpeed;
-          if (speedStr === '未知' || speedStr === '测量中...') return 0;
-
-          const match = speedStr.match(/^([\d.]+)\s*(KB\/s|MB\/s)$/);
-          if (!match) return 0;
-
-          const value = parseFloat(match[1]);
-          const unit = match[2];
-          return unit === 'MB/s' ? value * 1024 : value;
-        })
-        .filter((speed) => speed > 0);
-
-      const maxSpeed = validSpeeds.length > 0 ? Math.max(...validSpeeds) : 1024;
+      const maxSpeed = Math.max(1, ...successfulResults.map(result => probeSpeedKBps(result.testResult)));
 
       const validPings = successfulResults
-        .map((result) => result.testResult.pingTime)
+        .map((result) => result.testResult.firstFrameMs ?? result.testResult.pingTime)
         .filter((ping) => ping > 0);
 
       const minPing = validPings.length > 0 ? Math.min(...validPings) : 50;
       const maxPing = validPings.length > 0 ? Math.max(...validPings) : 1000;
 
-      const resultsWithScore = successfulResults.map((result) => ({
+      const ranked = successfulResults.map((result) => ({
         ...result,
+        bandwidthRatio: playbackBandwidthRatio(result.testResult, playbackRate),
         score: calculateSourceScore(
           result.testResult,
           maxSpeed,
           minPing,
-          maxPing,
-          result.source.weight ?? 0
+          maxPing
         ),
       }));
 
-      resultsWithScore.sort((a, b) => b.score - a.score);
-      logSummary(new Map(resultsWithScore.map((result) => [
+      // 有足够带宽的实测样本时，先从这些候选里选。未测出带宽也可以试播。
+      const hasSufficient = ranked.some(result => (result.bandwidthRatio ?? 0) >= 1);
+      ranked.sort((a, b) => {
+        if (hasSufficient) {
+          const sufficient = Number((b.bandwidthRatio ?? 0) >= 1) - Number((a.bandwidthRatio ?? 0) >= 1);
+          if (sufficient) return sufficient;
+        }
+        if (preferMode === 'speed') {
+          const speedDelta = probeSpeedKBps(b.testResult) - probeSpeedKBps(a.testResult);
+          if (speedDelta) return speedDelta;
+        }
+        return b.score - a.score || byWeight(a.source, b.source);
+      });
+      logSummary(new Map(ranked.map((result) => [
         buildSourceTestKey(result.source.source, result.source.id, result.line),
         result.score,
       ])));
 
       console.log('播放源评分排序结果:');
-      resultsWithScore.forEach((result, index) => {
+      ranked.forEach((result, index) => {
         console.log(
           `${index + 1}. ${result.source.source_name}${
             result.line ? ` [${result.line}]` : ''
@@ -3613,7 +3467,7 @@ function PlayPageClient() {
 
       // 命中的是某条线路时，把该线路的剧集与选中标记一起带回去
       // （否则播放地址还是第一条线路的，与测速结果对不上）
-      const winner = resultsWithScore[0];
+      const winner = ranked[0];
       logLinePreference('最终选中', {
         source: winner.source.source,
         id: winner.source.id,
@@ -3621,42 +3475,22 @@ function PlayPageClient() {
         评分: winner.score,
         速度: winner.testResult.loadSpeed,
         分辨率: winner.testResult.quality,
-        延迟ms: winner.testResult.pingTime,
+        首帧ms: winner.testResult.firstFrameMs,
+        带宽与倍速需求比值: winner.bandwidthRatio,
       });
       return { source: winner.source, selectedLine: winner.line };
     };
 
-    const testEpisodeUrl = (entry: { source: SearchResult; line?: string }) => {
-      const episodes = entry.line
-        ? getTVBoxBridgeLines(entry.source).find((line) => line.name === entry.line)?.episodes
-        : entry.source.episodes;
-      const index = resolveEpisodeIndexForLine(episodes?.length || 0, currentEpisodeIndexRef.current);
-      return episodes?.[index] || '';
-    };
-    // 快速线路优选边解析边测速，避免一条慢线路阻塞已解析完成的线路。
-    const batchParseStartedAt = performance.now();
-    if (!quick) {
-      logLinePreference('批量解析开始', { 数量: testEntries.length });
-    }
-    const bridgeProbeResults = quick
-      ? new Map()
-      : await probeTVBoxBridgePlaybackLines(testEntries.map(testEpisodeUrl), signal);
-    if (!quick) {
-      logLinePreference('批量解析完成', {
-        解析耗时ms: Math.round(performance.now() - batchParseStartedAt),
-        解析成功数量: Array.from(bridgeProbeResults.values()).filter((result) => result.ok).length,
-      });
-    }
-
     const testSingleSource = async (
       entry: { source: SearchResult; line?: string },
-      signal?: AbortSignal,
-      onResolved?: () => void
+      signal: AbortSignal,
+      sampleMedia: SampleMedia
     ): Promise<MaybeSourceTestResult> => {
       const { source, line } = entry;
       const testStartedAt = performance.now();
       const testContext = { source: source.source, id: source.id, 线路: line };
       let testPhase = '准备';
+      let episodeIndex = 0;
       startedTestKeys.add(buildSourceTestKey(source.source, source.id, line));
       logLinePreference('线路任务开始', testContext);
       const failedResult = (info: Partial<SourceVideoInfo> = {}): SourceTestResult => {
@@ -3670,6 +3504,7 @@ function PlayPageClient() {
         return {
           source,
           line,
+          episodeIndex,
           testResult: {
             quality: '错误', loadSpeed: '未知', pingTime: 0, bitrate: '未知',
             hasError: true, errorType: 'unreachable', ...info,
@@ -3682,23 +3517,16 @@ function PlayPageClient() {
           ? getTVBoxBridgeLines(source).find((item) => item.name === line)
           : undefined;
         const episodes = lineInfo ? lineInfo.episodes : source.episodes;
+        episodeIndex = await startupEpisode(source, episodes?.length || 0);
         if (!episodes || episodes.length === 0) {
           console.warn(`播放源 ${source.source_name} 没有可用的播放地址`);
           return failedResult({ reason: '无剧集' });
         }
 
-        let episodeUrl = testEpisodeUrl(entry);
+        let episodeUrl = episodes[episodeIndex];
+        if (signal?.aborted) return null;
+        if (!episodeUrl) return failedResult({ reason: '当前集没有可用地址' });
         let resolvedMediaType: string | undefined;
-
-        const isM3u8 = episodeUrl.toLowerCase().includes('.m3u') || !episodeUrl.toLowerCase().match(/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/);
-        if (source.source === 'directplay' && isM3u8) {
-          if (isDirectplayDomainProxied(episodeUrl)) {
-            const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-            episodeUrl = `/api/proxy-m3u8?url=${encodeURIComponent(episodeUrl)}&source=directplay${tokenParam}`;
-          }
-        } else if (source.proxyMode && isM3u8) {
-          episodeUrl = `/api/proxy/vod/m3u8?url=${encodeURIComponent(episodeUrl)}&source=${encodeURIComponent(source.source)}`;
-        }
 
         // 解析后下载真实媒体分片测速；快速优选不等待其他线路的解析。
         if (episodeUrl.startsWith('/api/tvbox-bridge/play')) {
@@ -3706,13 +3534,10 @@ function PlayPageClient() {
           const parseStartedAt = performance.now();
           logLinePreference('线路解析开始', {
             ...testContext,
-            已批量解析: !quick,
           });
-          const result = quick
-            ? (await probeTVBoxBridgePlaybackLines([episodeUrl], signal, 15000)).get(
-                episodeUrl
-              )
-            : bridgeProbeResults.get(testEpisodeUrl(entry));
+          const result = (await probeTVBoxBridgePlaybackLines(
+            [episodeUrl], signal, BRIDGE_PROBE_TIMEOUT_MS
+          )).get(episodeUrl);
           if (!result?.ok) {
             return failedResult(result?.unsupported
               ? { hasError: false, unsupported: true, reason: result.reason }
@@ -3722,9 +3547,8 @@ function PlayPageClient() {
           resolvedMediaType = result.mediaType;
           if (!resolvedFallback || byWeight(source, resolvedFallback.source) < 0 ||
               (source === resolvedFallback.source && line === source.activeLine)) {
-            resolvedFallback = entry;
+            resolvedFallback = { source, selectedLine: line };
           }
-          onResolved?.();
           logLinePreference('线路解析完成', {
             ...testContext,
             解析耗时ms: Math.round(performance.now() - parseStartedAt),
@@ -3732,9 +3556,15 @@ function PlayPageClient() {
           });
         }
 
-        // 单文件不是 HLS 清单。快选保留已解析的地址供起播，避免用 HLS.js 拉整部 MP4 测速。
-        if (quick && resolvedMediaType === 'mp4') {
-          return null; // 起播使用已解析的备选；换源时再按原生视频测速。
+        const sourceType = mediaSourceType(episodeUrl, resolvedMediaType);
+        // 网页播放器使用原生 video 播放单文件，代理只接收 HLS。
+        if (sourceType === 'm3u8') {
+          if (source.source === 'directplay' && isDirectplayDomainProxied(episodeUrl)) {
+            const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
+            episodeUrl = `/api/proxy-m3u8?url=${encodeURIComponent(episodeUrl)}&source=directplay${tokenParam}`;
+          } else if (source.proxyMode) {
+            episodeUrl = `/api/proxy/vod/m3u8?url=${encodeURIComponent(episodeUrl)}&source=${encodeURIComponent(source.source)}`;
+          }
         }
 
         testPhase = '媒体测速';
@@ -3756,7 +3586,14 @@ function PlayPageClient() {
               : '媒体直连',
           页面协议: window.location.protocol,
         });
-        const testResult = await probeMedia({ url: episodeUrl, sourceType: mediaSourceType(episodeUrl, resolvedMediaType) }, mediaTimeoutMs, signal);
+        const resolutionMs = Math.round(mediaStartedAt - testStartedAt);
+        const testResult = await sampleMedia(markProgress => probeMedia({
+          url: episodeUrl,
+          sourceType: sourceType === 'flv' ? 'native' : sourceType,
+          quickSample: quick,
+          onMediaProgress: capacity => markProgress(capacity === undefined ? undefined : capacity >= 2 * playbackRate),
+        }, mediaTimeoutMs, signal));
+        testResult.firstFrameMs += resolutionMs;
         logLinePreference('媒体测速完成', {
           ...testContext,
           测速耗时ms: Math.round(performance.now() - mediaStartedAt),
@@ -3770,6 +3607,7 @@ function PlayPageClient() {
         return {
           source,
           line,
+          episodeIndex,
           testResult,
         };
       } catch (error) {
@@ -3789,100 +3627,65 @@ function PlayPageClient() {
       }
     };
 
-    if (quick) {
-      const seen = new Set<string>();
-      let fallback: SearchResult | undefined;
-      let detailedFallback: SearchResult | undefined;
-      let bridgeCount = 0;
-      const samples = await collectQuickSamples<SourceTestResult>(
-        async (enqueue, noteFallback) => {
-          const queueSources: SourceBatch = (batch) => {
-            for (const source of [...batch].sort(byWeight)) {
-              if (signal.aborted) break;
-              const key = buildSourceTestKey(source.source, source.id);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              if (!fallback || byWeight(source, fallback) < 0) fallback = source;
-              noteFallback('candidate');
-              if (!canTestPlaybackSource(source)) continue;
-              const bridge = isTVBoxBridgeSource(source.source);
-              if (bridge && bridgeCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) continue;
-              const weight = source.weight ?? 0;
-              const queueLines = (detail: SearchResult) => {
-                if (detail.episodes?.length && (!detailedFallback || byWeight(detail, detailedFallback) < 0)) {
-                  detailedFallback = detail;
+    const compared = new Set<string>();
+    let hasBandwidth = false;
+    const samples = await collectQuickSamples<SourceTestResult>(
+      async (enqueue) => {
+        const queueSources: SourceBatch = (batch) => {
+          for (const source of [...batch].sort(byWeight)) {
+            if (signal.aborted) break;
+            const key = buildSourceTestKey(source.source, source.id);
+            if (candidates.has(key)) continue;
+            candidates.set(key, source);
+            if (!canTestPlaybackSource(source)) continue;
+            const bridge = isTVBoxBridgeSource(source.source);
+            const weight = source.weight ?? 0;
+            const queueLines = (detail: SearchResult) => {
+              candidates.set(key, detail);
+              const lines = getTVBoxBridgeLines(detail);
+              const entries = lines.length
+                ? lines.map((line) => ({ source: detail, line: line.name }))
+                : [{ source: detail }];
+              entries.forEach((entry, index) => {
+                testEntries.push(entry);
+                enqueue(weight, async (probeSignal, sampleMedia) =>
+                  (await testSingleSource(entry, probeSignal, sampleMedia)) ?? undefined,
+                  index < TVBOX_BRIDGE_MAX_TEST_LINES ? 'line' : 'extra', source.source
+                );
+              });
+            };
+            if (bridge && !getTVBoxBridgeLines(source).length) {
+              enqueue(weight, async (detailSignal) => {
+                let detail: SearchResult | undefined;
+                try {
+                  detail = await loadBridgeDetail(source, detailSignal, BRIDGE_PROBE_TIMEOUT_MS);
+                } catch (error) {
+                  if (!detailSignal.aborted) console.warn('[优选] 获取 TVBox 详情失败:', error);
                 }
-                // 详情失败的同名条目没有可测线路，不能消耗可参与测速的源名额。
-                if (bridge) {
-                  if (bridgeCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) return;
-                  bridgeCount++;
-                }
-                const lines = getTVBoxBridgeLines(detail);
-                const selected = allCurrentSourceLines ? lines : lines.slice(0, TVBOX_BRIDGE_MAX_TEST_LINES);
-                const entries = selected.length
-                  ? selected.map((line) => ({ source: detail, line: line.name }))
-                  : [{ source: detail }];
-                for (const entry of entries) {
-                  testEntries.push(entry);
-                  enqueue(weight, async (probeSignal) =>
-                    (await testSingleSource(entry, probeSignal, () => noteFallback('resolved'))) ?? undefined
-                  );
-                }
-              };
-              if (bridge && !getTVBoxBridgeLines(source).length) {
-                enqueue(weight, async (detailSignal) => {
-                  if (bridgeCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) return;
-                  const detail = await loadBridgeDetail(source, detailSignal);
-                  if (detail && !detailSignal.aborted) {
-                    if (fallback === source) fallback = detail;
-                    queueLines(detail);
-                  }
-                  return undefined;
-                }, true);
-              } else {
-                queueLines(source);
-              }
+                if (!detailSignal.aborted) queueLines(detail ?? source);
+                return undefined;
+              }, 'detail', source.source);
+            } else {
+              queueLines(source);
             }
-          };
-          queueSources(sources);
-          if (discover) await discover(queueSources);
-        },
-        (sample) => !sample.testResult.hasError && !sample.testResult.unsupported &&
-          (!isTVBoxBridgeSource(sample.source.source) || sample.testResult.loadSpeed !== '未知'),
-        signal,
-        allCurrentSourceLines ? 2 : 4
-      );
-      if (signal.aborted || !fallback) return;
-      const bestFallback = isTVBoxBridgeSource(fallback.source) && !fallback.episodes?.length
-        ? detailedFallback ?? fallback : fallback;
-      return finalizeSelection(samples, bestFallback);
-    }
-
-    const maxConcurrency = allCurrentSourceLines
-      ? 2
-      : Math.max(1, Math.ceil(testEntries.length / 2));
-
-    const runAllWithSameConcurrency = async (): Promise<MaybeSourceTestResult[]> => {
-      const results: MaybeSourceTestResult[] = new Array(testEntries.length);
-      let nextIndex = 0;
-
-      const worker = async () => {
-        while (!signal.aborted && nextIndex < testEntries.length) {
-          const currentIndex = nextIndex++;
-          results[currentIndex] = await testSingleSource(testEntries[currentIndex], signal);
-        }
-      };
-
-      await Promise.all(
-        Array.from({ length: Math.min(maxConcurrency, testEntries.length) }, () =>
-          worker()
-        )
-      );
-
-      return results;
-    };
-
-    return finalizeSelection(await runAllWithSameConcurrency());
+          }
+        };
+        queueSources(sources);
+        if (discover) await discover(queueSources);
+      },
+      (sample) => !sample.testResult.hasError && !sample.testResult.unsupported,
+      signal,
+      allCurrentSourceLines ? 2 : 4,
+      quick ? sample => {
+        const key = allCurrentSourceLines
+          ? buildSourceTestKey(sample.source.source, sample.source.id, sample.line) : sample.source.source;
+        if (preferMode !== 'speed' || probeSpeedKBps(sample.testResult) > 0) compared.add(key);
+        if ((playbackBandwidthRatio(sample.testResult, playbackRate) ?? 0) >= 1) hasBandwidth = true;
+        if (compared.size >= 2 && hasBandwidth) return 350;
+        return compared.size >= 3 ? 1200 : 3000;
+      } : null
+    );
+    return finalizeSelection(samples);
   };
 
   // 计算播放源综合评分
@@ -3891,16 +3694,15 @@ function PlayPageClient() {
       quality: string;
       loadSpeed: string;
       pingTime: number;
+      firstFrameMs?: number;
     },
     maxSpeed: number,
     minPing: number,
-    maxPing: number,
-    weight = 0
+    maxPing: number
   ): number => {
     let score = 0;
 
-    // 根据优选偏好确定各维度权重（三项相加恒为 1，保证基础分维持 0-100 量级，
-    // 权重加分的相对影响在不同偏好下保持一致）
+    // 三项实测指标加权在 0–100 分内，站点权重只用于调度和同分排序。
     const dimensionWeights = (() => {
       switch (preferMode) {
         case 'resolution': // 分辨率优先
@@ -3954,7 +3756,7 @@ function PlayPageClient() {
 
     // 网络延迟评分 - 基于延迟范围线性映射
     const pingScore = (() => {
-      const ping = testResult.pingTime;
+      const ping = testResult.firstFrameMs ?? testResult.pingTime;
       if (ping <= 0) return 0; // 无效延迟给默认分
 
       // 如果所有延迟都相同，给满分
@@ -3965,9 +3767,6 @@ function PlayPageClient() {
       return Math.min(100, Math.max(0, pingRatio * 100));
     })();
     score += pingScore * dimensionWeights.ping;
-
-    // 权重加分 - 直接加到总分上（0-100分）
-    score += weight;
 
     return Math.round(score * 100) / 100; // 保留两位小数
   };
@@ -4627,6 +4426,7 @@ function PlayPageClient() {
     const isEpisodeSwitchRequest = lastVideoRequestKeyRef.current !== requestKey;
     lastVideoRequestKeyRef.current = requestKey;
     const requestSeq = ++videoUrlRequestSeqRef.current;
+    setCurrentSourceVideoInfo(null);
     videoErrorRetryRef.current = null;
     videoMediaTypeRef.current = '';
     mediaCorsFallbackRef.current = false;
@@ -4637,7 +4437,7 @@ function PlayPageClient() {
     const isTVBoxLazyPlayUrl = newUrl.startsWith('/api/tvbox-bridge/play');
 
     if (isEpisodeSwitchRequest && (isXiaoyaLazyPlayUrl || isTVBoxLazyPlayUrl)) {
-      setVideoLoadingStage('episodeChanging');
+      if (episodeTransitionRef.current && episodeTransitionRef.current.resumeOnReady === undefined) setVideoLoadingStage('episodeChanging');
       setIsVideoLoading(true);
       setVideoError(null);
       setCorsFailedUrl(null);
@@ -4700,8 +4500,9 @@ function PlayPageClient() {
         }
         if (data.url) {
           newUrl = data.url;
-          if (isTVBoxLazyPlayUrl && data.mediaType === 'hls' && !data.needsParse) {
-            videoMediaTypeRef.current = 'hls';
+          if (isTVBoxLazyPlayUrl && !data.needsParse) {
+            if (data.mediaType === 'hls') videoMediaTypeRef.current = 'hls';
+            if (data.mediaType === 'mp4') videoMediaTypeRef.current = 'file';
           }
           // 记录服务端探测出的媒体类型（openlist: hls/file），供单文件直连分流
           if (originalLazyUrl.startsWith('/api/openlist/play')) {
@@ -4888,7 +4689,7 @@ function PlayPageClient() {
       } else {
         const isM3u8 = newUrl.toLowerCase().includes('.m3u') || !newUrl.toLowerCase().match(/\.(mp4|flv|webm|mkv|avi|mov)(\?.*)?$/);
 
-        if (sourceProxyMode && newUrl && isM3u8) {
+        if (sourceProxyMode && newUrl && isM3u8 && videoMediaTypeRef.current !== 'file') {
           // 如果视频源启用了代理模式,且不是本地下载,则通过代理播放
           newUrl = `/api/proxy/vod/m3u8?url=${encodeURIComponent(newUrl)}&source=${encodeURIComponent(currentSource)}`;
           console.log('使用代理模式播放:', newUrl);
@@ -5552,12 +5353,14 @@ function PlayPageClient() {
     intro_time: number;
     outro_time: number;
   }) => {
-    if (!currentSourceRef.current || !currentIdRef.current) return;
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    if (!source || !id) return;
 
     try {
       setSkipConfig(newConfig);
       if (!newConfig.enable && !newConfig.intro_time && !newConfig.outro_time) {
-        await deleteSkipConfig(currentSourceRef.current, currentIdRef.current);
+        await queuePlayerWrite(skipWrites, () => deleteSkipConfig(source, id));
 
         // 安全地更新播放器设置，仅在播放器存在时执行
         if (artPlayerRef.current && artPlayerRef.current.setting) {
@@ -5589,11 +5392,7 @@ function PlayPageClient() {
           }
         }
       } else {
-        await saveSkipConfig(
-          currentSourceRef.current,
-          currentIdRef.current,
-          newConfig
-        );
+        await queuePlayerWrite(skipWrites, () => saveSkipConfig(source, id, newConfig));
       }
       console.log('跳过片头片尾配置已保存:', newConfig);
     } catch (err) {
@@ -5910,6 +5709,7 @@ function PlayPageClient() {
           allResults = (data.results || []) as SearchResult[];
         }
         const results = await matchBatch(allResults);
+        await cachedMatches;
         if (signal.aborted) return [];
         writeCompleteSearchCache(query, allResults);
         setHasCompletedSearchRequest(true);
@@ -6034,24 +5834,50 @@ function PlayPageClient() {
       let detailData: SearchResult | null = null;
       let sourcesInfo: SearchResult[] = [];
       let selectedLine: string | undefined;
+      let backgroundSearch: Promise<SearchResult[]> | undefined;
+      let onBackgroundBatch: SourceBatch | undefined;
+      const backgroundMatches: SearchResult[] = [];
+      const discoverBackground = async (onBatch: SourceBatch) => {
+        onBackgroundBatch = onBatch;
+        onBatch(backgroundMatches);
+        const results = await backgroundSearch ?? [];
+        onBatch(results);
+        return results;
+      };
+      let fallbackEpisode: number | undefined;
+      let trial = false;
 
-      const streamPreference = optimizationEnabled && preferStrategy === 'fast' &&
+      // 测速和续播共用本次进入页面时的记录，避免测了第一集却播放另一集。
+      const startupRecords = getAllPlayRecords().catch((error): Awaited<ReturnType<typeof getAllPlayRecords>> => {
+        console.warn('[Play] 读取播放记录失败:', error);
+        return {};
+      });
+      const requestedEpisode = searchParams.get('episode');
+      const startupEpisode = async (source: SearchResult, count: number) => {
+        if (requestedEpisode) return currentEpisodeIndex;
+        if (fallbackEpisode !== undefined) return fallbackEpisode;
+        const record = (await startupRecords)[generateStorageKey(source.source, source.id)];
+        const index = source.initialEpisodeIndex ?? ((record?.index ?? 1) - 1);
+        return index >= 0 && index < count ? index : 0;
+      };
+
+      const streamPreference = optimizationEnabled &&
         (!currentSource || !currentId) && !initialLoadParams.line;
 
       if (streamPreference) {
         let selecting = true;
-        const selection = await preferBestSource([], 'sources', signal, (onBatch) =>
+        const selection = await preferBestSource([], 'sources', signal, startupEpisode, (onBatch) =>
           fetchSourcesData(searchTitle || videoTitle, (batch) => {
             if (selecting && batch.length) {
               setLoadingStage('preferring');
-              setLoadingMessage('⚡ 正在优选最佳播放源...');
+              setLoadingMessage(preferStrategy === 'full' ? '⚡ 正在完整测速并比较播放源...' : '⚡ 正在优选最佳播放源...');
               onBatch(batch);
             }
           })
-        );
+        ).finally(() => { selecting = false; });
         detailData = selection?.source ?? null;
         selectedLine = selection?.selectedLine;
-        selecting = false;
+        trial = !!selection?.trial;
         if (signal.aborted) return;
         if (detailData) sourcesInfo = [detailData];
       } else if (currentSource && currentId) {
@@ -6087,7 +5913,10 @@ function PlayPageClient() {
 
         // 异步获取其他源信息，不阻塞播放
         setBackgroundSourcesLoading(true);
-        fetchSourcesData(searchTitle || videoTitle).then((sources) => {
+        backgroundSearch = fetchSourcesData(searchTitle || videoTitle, (batch) => {
+          backgroundMatches.push(...batch);
+          onBackgroundBatch?.(batch);
+        }).then((sources) => {
           // 合并当前源和搜索到的其他源。
           // 注意：命中缓存时 sourcesInfo 已经是完整源列表，直接拼接会和搜索结果重复，
           // 必须按 source+id 去重（当前源的详情保留在前，信息更全）。
@@ -6098,19 +5927,24 @@ function PlayPageClient() {
               mergedSources.set(key, source);
             }
           });
-          setSearchedSources(
-            applyCorrectionsToSources(Array.from(mergedSources.values()))
-          );
-          setBackgroundSourcesLoading(false);
+          const merged = applyCorrectionsToSources(Array.from(mergedSources.values()));
+          if (!signal.aborted) setSearchedSources(merged);
+          return merged;
         }).catch((err) => {
           console.error('异步获取其他源失败:', err);
-          setBackgroundSourcesLoading(false);
+          return sourcesInfo;
+        }).finally(() => {
+          if (!signal.aborted) setBackgroundSourcesLoading(false);
         });
       } else {
         // 没有source和id，正常搜索流程
         sourcesInfo = await fetchSourcesData(searchTitle || videoTitle);
       }
 
+      if (!detailData && !sourcesInfo.length && backgroundSearch && needPreferRef.current) {
+        sourcesInfo = await backgroundSearch;
+        if (signal.aborted) return;
+      }
       if (!detailData && sourcesInfo.length === 0) {
         setError('未找到匹配结果');
         setLoading(false);
@@ -6152,19 +5986,14 @@ function PlayPageClient() {
         setLoadingStage('preferring');
         setLoadingMessage(preferStrategy === 'full' ? '⚡ 正在完整测速并比较播放源...' : '⚡ 正在优选最佳播放源...');
 
-        const sourcesToTest = sourcesInfo.filter(canTestPlaybackSource);
-        const excludedSources = sourcesInfo.filter((source) => !canTestPlaybackSource(source));
-
-        if (sourcesToTest.length > 0) {
-          const selection = await preferBestSource(sourcesToTest, 'sources', signal);
-          detailData = selection?.source ?? detailData;
-          selectedLine = selection?.selectedLine;
-        } else if (excludedSources.length > 0) {
-          // 如果只有懒加载详情的源，直接使用第一个
-          detailData = excludedSources[0];
-        } else {
-          detailData = sourcesInfo[0];
-        }
+        const selection = await preferBestSource(
+          sourcesInfo, 'sources', signal, startupEpisode, backgroundSearch ? discoverBackground : undefined
+        );
+        onBackgroundBatch = undefined;
+        if (!selection) return;
+        detailData = selection.source;
+        selectedLine = selection.selectedLine;
+        trial = !!selection.trial;
       }
 
       console.log(detailData.source, detailData.id);
@@ -6194,24 +6023,14 @@ function PlayPageClient() {
       detailData = await restoreTVBoxBridgePlaybackLine(
         detailData,
         requestedLine || selectedLine || null,
-        async () => {
-          try {
-            const records = await getAllPlayRecords();
-            return records[generateStorageKey(selectedSource, selectedId)]
-              ?.line;
-          } catch (err) {
-            console.warn('[Play] 读取线路记录失败:', err);
-            return undefined;
-          }
-        }
+        async () => (await startupRecords)[generateStorageKey(selectedSource, selectedId)]?.line
       );
 
-      // 先恢复记录作为测速失败时的回退，再优选当前源全部线路，避免记录覆盖优选结果。
+      // 自动优选在恢复历史线路后执行，以实测线路为准。
       const preferCurrentLines =
         shouldPreferCurrentTVBoxLines &&
         detailData.source === initialLoadParams.source &&
-        detailData.id === initialLoadParams.id &&
-        getTVBoxBridgeLines(detailData).length > 0;
+        detailData.id === initialLoadParams.id;
       if (isTVBoxBridgeSource(detailData.source)) {
         printLinePreferenceLog('入口判断', {
           source: detailData.source,
@@ -6228,12 +6047,24 @@ function PlayPageClient() {
       if (preferCurrentLines) {
         setLoadingStage('preferring');
         setLoadingMessage('⚡ 正在优选当前源的播放线路...');
-        const selection = await preferBestSource([detailData], 'current-source-lines', signal);
-        if (selection?.selectedLine) {
-          detailData = await restoreTVBoxBridgePlaybackLine(
-            selection.source, selection.selectedLine, async () => undefined
+        let selection = await preferBestSource([detailData], 'current-source-lines', signal, startupEpisode);
+        if (selection?.trial && !signal.aborted) {
+          setLoadingMessage('当前源线路未测通，正在检查其他匹配片源...');
+          fallbackEpisode = await startupEpisode(detailData, detailData.episodes.length);
+          const alternate = await preferBestSource([], 'sources', signal, startupEpisode, onBatch =>
+            discoverBackground(batch => onBatch(batch.filter(
+              source => source.source !== selectedSource || source.id !== selectedId
+            )))
           );
+          onBackgroundBatch = undefined;
+          if (alternate && !alternate.trial) selection = alternate;
         }
+        if (signal.aborted) return;
+        if (!selection) return;
+        trial = !!selection.trial;
+        detailData = await restoreTVBoxBridgePlaybackLine(
+          selection.source, selection.selectedLine || null, async () => undefined
+        );
       }
 
       if (signal.aborted) return;
@@ -6268,12 +6099,13 @@ function PlayPageClient() {
       setVideoCover(detailData.poster);
       setVideoDoubanId(detailData.douban_id || 0);
 
+      const initialIndex = await startupEpisode(detailData, detailData.episodes.length);
+      if (signal.aborted) return;
+      setCurrentEpisodeIndex(initialIndex);
+      currentEpisodeIndexRef.current = initialIndex;
       detailRef.current = detailData;
       setDetail(detailData);
       setSourceProxyMode(detailData.proxyMode || false); // 从 detail 数据中读取代理模式
-      if (currentEpisodeIndex >= detailData.episodes.length) {
-        setCurrentEpisodeIndex(0);
-      }
 
       // 搜索可能先完成或后完成，均保留恢复后的当前播放卡。
       if (getTVBoxBridgeLines(detailData).length > 0) {
@@ -6307,8 +6139,9 @@ function PlayPageClient() {
       }
       window.history.replaceState({}, '', newUrl.toString());
 
+      setStartupTrial(trial);
       setLoadingStage('ready');
-      setLoadingMessage('✨ 准备就绪，即将开始播放...');
+      setLoadingMessage(trial ? '测速未确认，正在试播备选线路...' : '✨ 准备就绪，即将开始播放...');
 
       // 加载播放记录
       try {
@@ -6319,78 +6152,21 @@ function PlayPageClient() {
           year: initialEpisodeProgressYear,
           searchType,
         });
-        const allRecords = await getAllPlayRecords();
+        const allRecords = await startupRecords;
         const key = generateStorageKey(detailData.source, detailData.id);
         const record = allRecords[key];
 
-        // 确定初始集数索引
-        let initialIndex = 0;
-        let shouldResumeTime = false;
-
-        if (record) {
-          // 有播放记录
-          const recordIndex = record.index - 1;
-          const recordTime = getEpisodeResumeTime(
-            record.play_time, record.total_time,
-            skipConfigRef.current.enable ? skipConfigRef.current.outro_time : 0
-          );
-
-          // 如果有initialEpisodeIndex（用户从文件点击进入）
-          if (detailData.initialEpisodeIndex !== undefined) {
-            // 如果播放记录的集数和点击的文件集数一致，则使用播放记录的时间
-            if (recordIndex === detailData.initialEpisodeIndex) {
-              initialIndex = recordIndex;
-              shouldResumeTime = true;
-              resumeTimeRef.current = recordTime;
-              console.log('[Play] 播放记录集数与点击文件一致，恢复播放进度:', recordTime);
-            } else {
-              // 否则使用点击的文件集数，从头开始播放
-              initialIndex = detailData.initialEpisodeIndex;
-              const localEpisodeTime = loadLocalEpisodeProgress(
-                detailEpisodeProgressContentKey,
-                initialIndex
-              );
-              resumeTimeRef.current = localEpisodeTime;
-              console.log('[Play] 使用点击的文件集数:', initialIndex);
-            }
-          } else {
-            // 没有initialEpisodeIndex，使用播放记录
-            initialIndex = recordIndex;
-            shouldResumeTime = true;
-            resumeTimeRef.current = recordTime;
-            console.log('[Play] 使用播放记录集数:', initialIndex);
-          }
-        } else {
-          // 没有播放记录
-          if (detailData.initialEpisodeIndex !== undefined) {
-            // 使用点击的文件集数
-            initialIndex = detailData.initialEpisodeIndex;
-            resumeTimeRef.current = loadLocalEpisodeProgress(
-              detailEpisodeProgressContentKey,
-              initialIndex
-            );
-            console.log('[Play] 没有播放记录，使用点击的文件集数:', initialIndex);
-          } else {
-            // 默认从第0集开始
-            initialIndex = 0;
-            resumeTimeRef.current = loadLocalEpisodeProgress(
-              detailEpisodeProgressContentKey,
-              initialIndex
-            );
-            console.log('[Play] 没有播放记录，从第0集开始');
-          }
-        }
-
-        // 更新当前选集索引
-        if (initialIndex < detailData.episodes.length && initialIndex >= 0) {
-          setCurrentEpisodeIndex(initialIndex);
-          currentEpisodeIndexRef.current = initialIndex;
-        }
+        resumeTimeRef.current = record?.index === initialIndex + 1
+          ? getEpisodeResumeTime(
+              record.play_time, record.total_time,
+              skipConfigRef.current.enable ? skipConfigRef.current.outro_time : 0
+            )
+          : loadLocalEpisodeProgress(detailEpisodeProgressContentKey, initialIndex);
       } catch (err) {
         console.error('读取播放记录失败:', err);
       }
 
-      await persistTVBoxPlaybackLine(detailData, currentEpisodeIndexRef.current);
+      if (!trial) await persistTVBoxPlaybackLine(detailData, currentEpisodeIndexRef.current);
       if (isTVBoxBridgeSource(detailData.source)) {
         printLinePreferenceLog('播放线路已应用', {
           source: detailData.source,
@@ -6419,7 +6195,7 @@ function PlayPageClient() {
 
       try {
         const config = await getSkipConfig(currentSource, currentId);
-        if (config) {
+        if (config && currentSourceRef.current === currentSource && currentIdRef.current === currentId) {
           setSkipConfig(config);
         }
       } catch (err) {
@@ -6451,6 +6227,7 @@ function PlayPageClient() {
       );
 
       if (targetSource) {
+        switchRequest.current++;
         // 记录当前播放进度
         const currentPlayTime = artPlayerRef.current?.currentTime || 0;
 
@@ -6485,13 +6262,6 @@ function PlayPageClient() {
       }
     }
   }, [searchParams, currentSource, currentId, availableSources, currentEpisodeIndex, loading]);
-
-  // 监听 detail 和 currentEpisodeIndex 变化，自动获取视频信息
-  useEffect(() => {
-    if (detail && detail.episodes && detail.episodes.length > 0) {
-      fetchCurrentSourceVideoInfo();
-    }
-  }, [detail, currentEpisodeIndex]);
 
   // 监听 detail 和 currentEpisodeIndex 变化，动态更新字幕
   useEffect(() => {
@@ -6551,13 +6321,29 @@ function PlayPageClient() {
     );
   };
 
+  // TVBox 换源/换线路沿用已获播放授权的 video，与切集共用挂载和就绪校验。
+  const prepareBridgeSwitch = (target: SearchResult, index: number) => {
+    const player = artPlayerRef.current;
+    if (!player || !isTVBoxBridgeSource(currentSourceRef.current) || !isTVBoxBridgeSource(target.source)) return;
+    const key = `${target.source}|${target.id}|${index}|${target.activeLine || ''}`;
+    if (key === lastVideoRequestKeyRef.current) return;
+    episodeTransitionRef.current = {
+      key, attached: false,
+      resumeOnReady: episodeTransitionRef.current?.resumeOnReady ?? (!!videoError || !player.video.paused),
+    };
+    restoringPlaybackRateRef.current = true;
+    setNeedsPlaybackGesture(false);
+  };
+
   // 处理换源
   const handleSourceChange = async (
     newSource: string,
     newId: string,
     newTitle: string,
-    newLine?: string
+    newLine?: string,
+    selectedDetail?: SearchResult | Promise<SearchResult | null>
   ) => {
+    const request = ++switchRequest.current;
     try {
       // 标记正在换源，防止 title 变化触发页面刷新
       isSourceChangingRef.current = true;
@@ -6574,21 +6360,22 @@ function PlayPageClient() {
       const currentPlayTime = artPlayerRef.current?.currentTime || 0;
       console.log('换源前当前播放时间:', currentPlayTime);
 
-      let newDetail: SearchResult | undefined = availableSources.find(
-        (source) => source.source === newSource && source.id === newId
+      let newDetail = selectedDetail ? await selectedDetail : availableSources.find(
+        source => source.source === newSource && source.id === newId
       );
-      if (!newDetail) {
-        throw new Error('未找到匹配结果');
+      if (request !== switchRequest.current) return;
+      if (!newDetail || newDetail.source !== newSource || newDetail.id !== newId) {
+        throw new Error('获取目标源详情失败，请重试');
       }
 
       // 这类源统一通过详情接口补全播放数据
       if (
         (isLazyDetailSource(newDetail.source) && !newDetail.episodes?.length) ||
         (isTVBoxBridgeSource(newDetail.source) &&
-          getTVBoxBridgeLines(newDetail).length === 0)
+          getTVBoxBridgeLines(newDetail).length === 0 && !selectedDetail)
       ) {
         try {
-          const detailResponse = await fetch(appendSpecialSourceParam(`/api/source-detail?source=${newSource}&id=${newId}&title=${encodeURIComponent(newTitle)}`));
+          const detailResponse = await fetch(appendSpecialSourceParam(`/api/source-detail?${new URLSearchParams({ source: newSource, id: newId, title: newTitle })}`));
           if (detailResponse.ok) {
             const detailData = await detailResponse.json();
             if (!detailData) {
@@ -6603,6 +6390,8 @@ function PlayPageClient() {
           throw new Error('获取视频详情失败，请重试');
         }
       }
+
+      if (request !== switchRequest.current) return;
 
       // 再次确认 newDetail 不为空（类型守卫）
       if (!newDetail) {
@@ -6629,19 +6418,6 @@ function PlayPageClient() {
 
       if (!Array.isArray(newDetail.episodes) || newDetail.episodes.length === 0) {
         throw new Error('该播放源没有可播放的剧集');
-      }
-
-      // 详情有效后再迁移配置，失败时保留当前源的播放状态。
-      if (currentSourceRef.current && currentIdRef.current) {
-        try {
-          await deleteSkipConfig(
-            currentSourceRef.current,
-            currentIdRef.current
-          );
-          await saveSkipConfig(newSource, newId, skipConfigRef.current);
-        } catch (err) {
-          console.error('清除跳过片头片尾配置失败:', err);
-        }
       }
 
       const newEpisodeProgressContentKey = buildEpisodeProgressContentKey({
@@ -6681,12 +6457,14 @@ function PlayPageClient() {
             newEpisodeProgressContentKey,
             targetIndex
           );
+      if (request !== switchRequest.current) return;
       resumeTimeRef.current = resumeTime;
 
       // 更新URL参数（不刷新页面）
       const newUrl = new URL(window.location.href);
       newUrl.searchParams.set('source', newSource);
       newUrl.searchParams.set('id', newId);
+      if (newUrl.searchParams.has('episode')) newUrl.searchParams.set('episode', String(targetIndex + 1));
       newUrl.searchParams.set('year', newDetail.year);
       newUrl.searchParams.set('title', newDetail.title || newTitle);
       // 线路跟着源走：tvbox 带当前线路，其它源清掉
@@ -6726,6 +6504,7 @@ function PlayPageClient() {
       setCorrectedDesc(finalDesc);
       setVideoDoubanId(newDetail.douban_id || 0);
 
+      let recordWrite: (() => Promise<void>) | undefined;
       if (isSameEpisodeSwitch && resumeTime && resumeTime > 1) {
         const currentDuration = artPlayerRef.current?.duration || 0;
         saveLocalEpisodeProgress(
@@ -6735,38 +6514,27 @@ function PlayPageClient() {
           currentDuration
         );
 
-        try {
-          const migratedRecord = {
-            title: finalTitle,
-            source_name: newDetail.source_name || '',
-            year: newDetail.year || '',
-            cover: finalCover || '',
-            index: targetIndex + 1,
-            total_episodes: newDetail.episodes?.length || 1,
-            play_time: Math.floor(resumeTime),
-            total_time: Math.floor(currentDuration),
-            save_time: Date.now(),
-            search_title: searchTitle,
-            // 换到 tvbox 的某条线路时一起记下来（同集换源时原记录才会迁移）
-            line: newDetail.activeLine || undefined,
-          };
+        const migratedRecord = {
+          title: finalTitle,
+          source_name: newDetail.source_name || '',
+          year: newDetail.year || '',
+          cover: finalCover || '',
+          index: targetIndex + 1,
+          total_episodes: newDetail.episodes?.length || 1,
+          play_time: Math.floor(resumeTime),
+          total_time: Math.floor(currentDuration),
+          save_time: Date.now(),
+          search_title: searchTitle,
+          // 换到 tvbox 的某条线路时一起记下来（同集换源时原记录才会迁移）
+          line: newDetail.activeLine || undefined,
+        };
 
-          if (previousSource && previousId) {
-            await migratePlayRecord(
-              previousSource,
-              previousId,
-              newSource,
-              newId,
-              migratedRecord
-            );
-          } else {
-            await savePlayRecord(newSource, newId, migratedRecord);
-          }
-        } catch (error) {
-          console.warn('[Play] Failed to migrate source-switch play record:', error);
-        }
+        recordWrite = () => previousSource && previousId
+          ? migratePlayRecord(previousSource, previousId, newSource, newId, migratedRecord)
+          : savePlayRecord(newSource, newId, migratedRecord);
       }
 
+      prepareBridgeSwitch(newDetail, targetIndex);
       // newSource 已经是完整格式
       setCurrentSource(newSource);
       setCurrentId(newId);
@@ -6789,8 +6557,19 @@ function PlayPageClient() {
             : item
         )
       );
-      await persistTVBoxPlaybackLine(newDetail, targetIndex);
+      // The URL and player can switch now. Persist one history entry for this transition.
+      const selected = newDetail;
+      void queuePlayerWrite(recordWrites, recordWrite ?? (() => persistTVBoxPlaybackLine(selected, targetIndex)))
+        .catch(error => console.warn('[Play] 保存换源记录失败:', error));
+      if (previousSource && previousId && (previousSource !== newSource || previousId !== newId)) {
+        const config = { ...skipConfigRef.current };
+        void queuePlayerWrite(skipWrites, async () => {
+          await deleteSkipConfig(previousSource, previousId);
+          await saveSkipConfig(newSource, newId, config);
+        }).catch(error => console.warn('[Play] 迁移片头片尾配置失败:', error));
+      }
     } catch (err) {
+      if (request !== switchRequest.current) return;
       // 换源失败只影响播放器；保留详情、URL 和换源面板，并重试失败的目标源。
       isSourceChangingRef.current = false;
       videoErrorRetryRef.current = () =>
@@ -6809,17 +6588,22 @@ function PlayPageClient() {
   const handleLineChange = async (
     source: string,
     id: string,
-    line: string
+    line: string,
+    selectedDetail?: SearchResult
   ) => {
     if (!isTVBoxBridgeSource(source)) return;
+    const current = detailRef.current;
+    if (!videoError && current?.source === source && current.id === id &&
+        getActiveTVBoxBridgeLine(current)?.name === line) return;
 
+    const request = ++switchRequest.current;
     videoErrorRetryRef.current = null;
     setVideoError(null);
     setVideoLoadingStage('sourceChanging');
     setIsVideoLoading(true);
 
     try {
-      let target = availableSources.find(
+      let target = selectedDetail ?? availableSources.find(
         (item) => item.source === source && item.id === id
       );
 
@@ -6844,7 +6628,8 @@ function PlayPageClient() {
         }
       }
 
-      if (!target) {
+      if (request !== switchRequest.current) return;
+      if (!target || target.source !== source || target.id !== id) {
         throw new Error('未找到匹配结果');
       }
 
@@ -6882,37 +6667,14 @@ function PlayPageClient() {
 
       // URL 带上网选线路，分享/刷新都从这条线路进
       const newUrl = new URL(window.location.href);
+      if (newUrl.searchParams.has('episode')) newUrl.searchParams.set('episode', String(targetIndex + 1));
       newUrl.searchParams.set('line', lineInfo.name);
       window.history.replaceState({}, '', newUrl.toString());
 
-      // 立即把线路写进播放记录：选集沿用原记录，只换线路
-      try {
-        const allRecords = await getAllPlayRecords();
-        const existing = allRecords[generateStorageKey(source, id)];
-        await savePlayRecord(source, id, {
-          ...(existing || {
-            title: target.title || videoTitleRef.current,
-            source_name: target.source_name || '',
-            year: target.year || '',
-            cover: target.poster || '',
-            index: targetIndex + 1,
-            total_episodes: lineInfo.episodes.length,
-            play_time: Math.max(0, Math.floor(currentPlayTime)),
-            total_time: Math.floor(artPlayerRef.current?.duration || 0),
-            search_title: searchTitle,
-          }),
-          index: targetIndex + 1,
-          total_episodes: lineInfo.episodes.length,
-          save_time: Date.now(),
-          line: lineInfo.name,
-          // 已有记录里可能是竖屏页打的动漫/短剧标记，换线路时保留
-          is_anime: existing?.is_anime,
-          is_duanju: existing?.is_duanju,
-        });
-      } catch (err) {
-        console.warn('[Play] 保存线路到播放记录失败:', err);
-      }
-
+      const sameEpisode = targetIndex === currentEpisodeIndexRef.current;
+      const switchDuration = sameEpisode ? Math.floor(artPlayerRef.current?.duration || 0) : 0;
+      const switchPosition = resumeTimeRef.current;
+      prepareBridgeSwitch(nextDetail, targetIndex);
       // 同一集号换线路不必切集：清掉「切集中」标记，让进度走续播而不是切集恢复
       suppressPlayRecordJumpOnNextEpisodeChangeRef.current = false;
 
@@ -6936,7 +6698,28 @@ function PlayPageClient() {
             : item
         )
       );
+      // 立即把线路写进播放记录：选集沿用原记录，只换线路
+      void queuePlayerWrite(recordWrites, async () => {
+        const allRecords = await getAllPlayRecords();
+        const existing = allRecords[generateStorageKey(source, id)];
+        const sameRecord = existing?.index === targetIndex + 1;
+        await savePlayRecord(source, id, {
+          ...existing,
+          title: nextDetail.title || videoTitle,
+          source_name: nextDetail.source_name || '',
+          year: nextDetail.year || '',
+          cover: nextDetail.poster || '',
+          index: targetIndex + 1,
+          total_episodes: lineInfo.episodes.length,
+          play_time: Math.floor(switchPosition ?? (sameRecord ? existing.play_time : 0)),
+          total_time: switchDuration || (sameRecord ? existing.total_time : 0),
+          search_title: searchTitle,
+          save_time: Date.now(),
+          line: lineInfo.name,
+        });
+      }).catch(err => console.warn('[Play] 保存线路到播放记录失败:', err));
     } catch (err) {
+      if (request !== switchRequest.current) return;
       console.error('切换线路失败:', err);
       videoErrorRetryRef.current = () => handleLineChange(source, id, line);
       setIsVideoLoading(false);
@@ -7026,10 +6809,16 @@ function PlayPageClient() {
       episodeNumber === currentEpisodeIndexRef.current) return;
     const key = `${current.source}|${current.id}|${episodeNumber}|${current.activeLine || ''}`;
     if (episodeTransitionRef.current?.key === key) return;
+    switchRequest.current++;
     prepareEpisodeSwitch();
     primeEpisodeResumeState(episodeNumber);
     episodeTransitionRef.current = { key, attached: false };
     setNeedsPlaybackGesture(false);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('episode')) {
+      url.searchParams.set('episode', String(episodeNumber + 1));
+      window.history.replaceState(window.history.state, '', url);
+    }
     setCurrentEpisodeIndex(episodeNumber);
   };
 
@@ -7871,7 +7660,9 @@ function PlayPageClient() {
         duration
       );
 
-      await savePlayRecord(currentSourceRef.current, currentIdRef.current, {
+      const source = currentSourceRef.current;
+      const id = currentIdRef.current;
+      const record = {
         title: videoTitleRef.current,
         source_name: detailRef.current?.source_name || '',
         year: detailRef.current?.year,
@@ -7894,7 +7685,8 @@ function PlayPageClient() {
           ) || undefined,
         // 记住线路，下次续播还从这条线路进
         line: getActiveTVBoxBridgeLine(detailRef.current)?.name,
-      });
+      };
+      await queuePlayerWrite(recordWrites, () => savePlayRecord(source, id, record));
 
       lastSavedPlayRecordKeyRef.current = saveKey;
       lastSaveTimeRef.current = Date.now();
@@ -10596,7 +10388,7 @@ function PlayPageClient() {
           resumeTimeRef.current = null;
 
           const shouldResumePlaying =
-            resumePlayingAfterHlsModeSwitchRef.current;
+            resumePlayingAfterHlsModeSwitchRef.current ?? transition?.resumeOnReady;
           resumePlayingAfterHlsModeSwitchRef.current = null;
           if (transition) episodeTransitionRef.current = null;
           if (shouldResumePlaying === false) {
@@ -10605,7 +10397,7 @@ function PlayPageClient() {
             readyVideo.play().catch((error) => {
               if (isCurrentMedia() && error.name === 'NotAllowedError' && readyVideo.paused) {
                 setNeedsPlaybackGesture(true);
-                artPlayerRef.current.notice.show = '点击播放以继续下一集';
+                artPlayerRef.current.notice.show = '点击继续播放';
               }
             });
           } else if (shouldResumePlaying === true) {
@@ -10669,6 +10461,9 @@ function PlayPageClient() {
             setCorsFailedUrl(null);
           }
         });
+
+        artPlayerRef.current.on('video:loadeddata', readPlayingVideoInfo);
+        artPlayerRef.current.on('video:resize', readPlayingVideoInfo);
 
         // 监听视频播放事件，检查是否需要显示播放记录跳转按钮
         artPlayerRef.current.on('video:playing', () => {
@@ -11005,76 +10800,35 @@ function PlayPageClient() {
             ? localStorage.getItem('nextEpisodePreCache') === 'true'
             : false;
 
-          if (nextEpisodePreCacheEnabled) {
-            const currentTime = artPlayerRef.current?.currentTime || 0;
-            const duration = artPlayerRef.current?.duration || 0;
-            const progress = duration > 0 ? currentTime / duration : 0;
-
-            // 检查是否已经到达90%播放进度
-            if (duration > 0 && progress >= 0.9 && !nextEpisodePreCacheTriggeredRef.current) {
-              // 标记已触发，防止重复执行
-              nextEpisodePreCacheTriggeredRef.current = true;
-
-              // 获取下一集信息
-              const currentIdx = currentEpisodeIndexRef.current;
-              const episodes = detailRef.current?.episodes;
-
-              if (!episodes || currentIdx >= episodes.length - 1) {
-                return;
+          if (nextEpisodePreCacheEnabled && !nextEpisodePreCacheTriggeredRef.current) {
+            const video = artPlayerRef.current?.video;
+            const current = detailRef.current;
+            let next = currentEpisodeIndexRef.current + 1;
+            while (current && next < current.episodes.length &&
+              isEpisodeFilteredByTitle(current.episodes_titles?.[next] || '')) next++;
+            const url = current?.episodes[next];
+            if (video && url && Number.isFinite(video.duration) && video.duration > 0) {
+              const bridge = url.startsWith('/api/tvbox-bridge/play');
+              const { enable, outro_time } = skipConfigRef.current;
+              const end = video.duration + (enable ? Math.min(0, outro_time || 0) : 0);
+              const remaining = end - video.currentTime;
+              // 桥接地址复用 15 秒，按实际倍速在临近切集时才解析。
+              if (bridge && remaining >= 0 && remaining <= 10 * video.playbackRate) {
+                nextEpisodePreCacheTriggeredRef.current = true;
+                void resolveTVBoxBridgePlaybackUrl(url).catch(() => {});
+              } else if (!bridge && url.includes('m3u8') && video.currentTime >= end * 0.9 &&
+                  video.buffered.length && video.buffered.end(video.buffered.length - 1) >= Math.min(end, video.currentTime + 5 * video.playbackRate)) {
+                nextEpisodePreCacheTriggeredRef.current = true;
+                const controller = new AbortController();
+                nextEpisodePreloadRef.current = controller;
+                void (async () => {
+                  const manifest = await fetch(url, { signal: controller.signal });
+                  if (!manifest.ok) return;
+                  const first = (await manifest.text()).split(/\r?\n/).map(line => line.trim())
+                    .find(line => line && !line.startsWith('#'));
+                  if (first) await fetch(new URL(first, manifest.url), { signal: controller.signal });
+                })().catch(() => {});
               }
-
-              const nextEpisodeIndex = currentIdx + 1;
-              const nextEpisodeUrl = episodes[nextEpisodeIndex];
-
-              if (!nextEpisodeUrl) {
-                return;
-              }
-
-              // 使用 fetch 预加载资源，利用浏览器缓存
-              const preloadNextEpisode = async () => {
-                try {
-                  // 判断是否是m3u8流
-                  if (nextEpisodeUrl.includes('.m3u8') || nextEpisodeUrl.includes('m3u8')) {
-                    // 1. 先fetch m3u8文件
-                    const m3u8Response = await fetch(nextEpisodeUrl);
-                    const m3u8Text = await m3u8Response.text();
-
-                    // 2. 解析m3u8，提取ts分片URL
-                    const lines = m3u8Text.split('\n');
-                    const tsUrls: string[] = [];
-                    const baseUrl = nextEpisodeUrl.substring(0, nextEpisodeUrl.lastIndexOf('/') + 1);
-
-                    for (const line of lines) {
-                      const trimmedLine = line.trim();
-                      // 跳过注释和空行
-                      if (!trimmedLine || trimmedLine.startsWith('#')) {
-                        continue;
-                      }
-                      // 构建完整的ts URL
-                      const tsUrl = trimmedLine.startsWith('http')
-                        ? trimmedLine
-                        : baseUrl + trimmedLine;
-                      tsUrls.push(tsUrl);
-                    }
-
-                    // 3. 预加载前20个ts分片
-                    const maxFragmentsToPreload = Math.min(20, tsUrls.length);
-
-                    for (let i = 0; i < maxFragmentsToPreload; i++) {
-                      try {
-                        await fetch(tsUrls[i]);
-                      } catch (err) {
-                        // 静默处理分片加载失败
-                      }
-                    }
-                  }
-                } catch (error) {
-                  // 静默处理预缓冲失败
-                }
-              };
-
-              // 异步执行预缓冲
-              preloadNextEpisode();
             }
           }
 
@@ -11139,9 +10893,24 @@ function PlayPageClient() {
     netdiskHlsPlaybackMode,
   ]);
 
+  useEffect(() => {
+    const container = artRef.current;
+    const source = detailRef.current;
+    if (!container || loading || !source || !resolvedVideoKey || resolvedVideoKey !== lastVideoRequestKeyRef.current) return;
+    const key = buildSourceTestKey(source.source, source.id, getActiveTVBoxBridgeLine(source)?.name);
+    const tested = precomputedVideoInfo.get(currentEpisodeIndexRef.current);
+    return observePlaybackQuality(container, () => {
+      if (lastVideoRequestKeyRef.current !== resolvedVideoKey || playSyncRef.current?.shouldDisableControls) return;
+      const alternative = Array.from(tested ?? []).some(([other, info]) =>
+        other !== key && !info.hasError && !info.unsupported);
+      if (alternative) setToast({ message: '当前线路连续卡顿，可在换源面板选择已测通的备线。', type: 'info', onClose: () => setToast(null) });
+    });
+  }, [loading, resolvedVideoKey, precomputedVideoInfo]);
+
   // 当组件卸载时清理定时器、Wake Lock 和播放器资源
   useEffect(() => {
     return () => {
+      switchRequest.current++;
       // 清理定时器
       if (saveIntervalRef.current) {
         clearInterval(saveIntervalRef.current);
@@ -11198,7 +10967,7 @@ function PlayPageClient() {
       ? '切换播放源'
       : videoLoadingStage === 'episodeChanging'
         ? '切换剧集'
-        : '视频加载中';
+        : startupTrial ? '测速未确认，正在试播备选线路' : '视频加载中';
 
   if (loading) {
     return (
@@ -11807,9 +11576,7 @@ function PlayPageClient() {
                               {/* 换源消息 */}
                               <div className='space-y-2'>
                                 <p className='text-xl font-semibold text-white animate-pulse'>
-                                  {videoLoadingStage === 'sourceChanging'
-                                    ? '🔄 切换播放源...'
-                                    : '🔄 视频加载中...'}
+                                  🔄 {videoLoadMessage}...
                                 </p>
                               </div>
                             </>
@@ -12481,6 +12248,7 @@ function PlayPageClient() {
                 onRetrySourceSearch={
                   sourceSearchLoading ? undefined : handleRetrySourceActivate
                 }
+                playbackLoading={isVideoLoading && !videoError}
                 backgroundSourcesLoading={backgroundSourcesLoading}
                 onBridgeDetail={(filled) => {
                   // 当前就是这张 tvbox 卡：把线路/剧集补进详情，选集与换源才有数据。
@@ -12503,7 +12271,7 @@ function PlayPageClient() {
                       : prev
                   );
                 }}
-                precomputedVideoInfo={precomputedVideoInfo}
+                precomputedVideoInfo={precomputedVideoInfo.get(currentEpisodeIndex)}
                 useLightTextOnBackdrop={!!tmdbBackdrop}
                 onDanmakuSelect={(selection) => handleDanmakuSelect(selection, true)}
                 onDanmakuEpisodesLoaded={applyDanmakuEpisodes}
@@ -12687,7 +12455,7 @@ function PlayPageClient() {
                       <span
                         className={`relative group cursor-pointer border px-2 py-[1px] rounded ${detail.source === 'xiaoya' ? 'border-blue-500' : isNetdiskSource(detail.source) ? 'border-purple-500' : detail.source === 'openlist' || detail.source === 'emby' || detail.source?.startsWith('emby_') ? 'border-yellow-500' : isTVBoxBridgeSource(detail.source) ? 'border-cyan-500' : 'border-gray-500/60'
                           }`}
-                        onClick={() => fetchCurrentSourceVideoInfo(true)}
+                        onClick={readPlayingVideoInfo}
                       >
                         {detail.source_name}
                         {/* 视频信息悬浮提示 */}

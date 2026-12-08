@@ -11,7 +11,7 @@ type MediaProbeInfo = Awaited<ReturnType<typeof getVideoResolutionFromM3u8>>;
 
 export class UnsupportedMediaProbeError extends Error {}
 
-function qualityFromWidth(width: number) {
+export function qualityFromWidth(width: number) {
   if (width >= 3840) return '4K';
   if (width >= 2560) return '2K';
   if (width >= 1920) return '1080p';
@@ -40,7 +40,8 @@ async function probeVideoElement(
   url: string,
   type: 'native' | 'flv',
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onMediaProgress?: (capacityAtNormalSpeed?: number) => void
 ): Promise<MediaProbeInfo> {
   const flvModule = type === 'flv' ? await import('flv.js') : null;
   const flvjs = flvModule?.default;
@@ -51,7 +52,7 @@ async function probeVideoElement(
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
     video.muted = true;
-    video.preload = type === 'native' ? 'metadata' : 'auto';
+    video.preload = 'auto';
     video.setAttribute('playsinline', 'true');
     const started = performance.now();
     let metadataTime = 0;
@@ -70,6 +71,7 @@ async function probeVideoElement(
         ),
         // 原生视频未暴露传输字节数时，不伪造下载速度或码率。
         loadSpeed,
+        firstFrameMs: Math.round(performance.now() - started),
         pingTime: Math.round(metadataTime || performance.now() - started),
         bitrate: '未知',
       };
@@ -92,9 +94,11 @@ async function probeVideoElement(
     signal?.addEventListener('abort', abort, { once: true });
     video.onloadedmetadata = () => {
       metadataTime = performance.now() - started;
-      if (type === 'native') finish();
+      onMediaProgress?.();
     };
-    video.onloadeddata = () => finish();
+    video.onloadeddata = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) finish();
+    };
     video.onerror = () => {
       finish(
         video.error?.code === 4
@@ -141,6 +145,8 @@ export async function probeMedia(
     url: string;
     sourceType?: 'native' | 'flv' | 'm3u8';
     live?: boolean;
+    quickSample?: boolean;
+    onMediaProgress?: (capacityAtNormalSpeed?: number) => void;
   },
   timeoutMs = 8000,
   signal?: AbortSignal
@@ -149,21 +155,21 @@ export async function probeMedia(
   if (playback.live) throw new UnsupportedMediaProbeError('直播线路');
   const type = playback.sourceType || mediaSourceType(playback.url);
   if (type !== 'm3u8')
-    return probeVideoElement(playback.url, type, timeoutMs, signal);
+    return probeVideoElement(playback.url, type, timeoutMs, signal, playback.onMediaProgress);
 
   const video = document.createElement('video');
   const nativeHls = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
   const { default: Hls } = await import('hls.js');
   if (Hls.isSupported()) {
     try {
-      return await getVideoResolutionFromM3u8(playback.url, timeoutMs, signal);
+      return await getVideoResolutionFromM3u8(playback.url, timeoutMs, signal, playback.quickSample, playback.onMediaProgress);
     } catch (error) {
       if (signal?.aborted || !nativeHls) throw error;
     }
   } else if (!nativeHls) {
     throw new UnsupportedMediaProbeError('当前设备不支持 HLS 测速');
   }
-  return probeVideoElement(playback.url, 'native', timeoutMs, signal);
+  return probeVideoElement(playback.url, 'native', timeoutMs, signal, playback.onMediaProgress);
 }
 
 export async function measureSourceEpisode(

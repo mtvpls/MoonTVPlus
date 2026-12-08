@@ -1192,15 +1192,13 @@ export async function migratePlayRecord(
       );
     };
 
-    persistMove().catch((err) => {
+    try {
+      await persistMove();
+    } catch (err) {
       console.warn('迁移播放记录到数据库失败，稍后重试:', err);
-
-      window.setTimeout(() => {
-        persistMove().catch((retryErr) => {
-          console.warn('迁移播放记录后台重试失败:', retryErr);
-        });
-      }, 3000);
-    });
+      await new Promise(resolve => window.setTimeout(resolve, 3000));
+      await persistMove();
+    }
     return;
   }
 

@@ -67,7 +67,7 @@ function DuanjuCatalog() {
 
   return (
     <PageLayout activePath='/duanju'>
-      <div className='px-4 py-4 sm:px-10 sm:py-8'>
+      <div className='px-4 py-4 sm:px-10 sm:py-8 md:pt-16'>
         <div className='mb-6 flex items-center justify-between gap-4'>
           <h1 className='text-2xl font-bold text-gray-800 dark:text-gray-200'>
             短剧

@@ -4046,7 +4046,7 @@ export const UserMenu: React.FC = () => {
                             >
                               <CircleHelp className='h-3.5 w-3.5' />
                               <span className='pointer-events-none absolute left-1/2 top-full z-50 mt-2 hidden w-56 -translate-x-1/2 rounded-lg bg-gray-900 px-3 py-2 text-left text-xs leading-relaxed text-white shadow-lg group-hover:block group-focus:block dark:bg-gray-700'>
-                                快速策略：快速优选高权重播放源
+                                快速策略：优先测高权重源，短时间内比较多个可播候选
                                 <br />
                                 全量策略：全量优选全部源
                               </span>
@@ -4094,7 +4094,7 @@ export const UserMenu: React.FC = () => {
                                 <br />
                                 分辨率优先：优选时给分辨率加权重
                                 <br />
-                                网速优先：优选时给网速加权重
+                                网速优先：在满足当前倍速的候选中优先选实测下载速度更高的线路
                               </span>
                             </button>
                           </span>

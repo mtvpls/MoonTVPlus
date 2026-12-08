@@ -19,7 +19,7 @@ function status(info?: SourceVideoInfo) {
   return info.hasError ? 3 : 0;
 }
 
-function speed(info?: SourceVideoInfo) {
+export function probeSpeedKBps(info?: SourceVideoInfo) {
   const match = info?.loadSpeed.match(/^([\d.]+)\s*(KB|MB)\/s$/);
   return match ? Number(match[1]) * (match[2] === 'MB' ? 1024 : 1) : 0;
 }
@@ -28,7 +28,7 @@ export function compareProbeResults(a?: SourceVideoInfo, b?: SourceVideoInfo) {
   const order = status(a) - status(b);
   if (order || !a || !b || status(a) !== 0) return order;
   return (
-    speed(b) - speed(a) ||
+    probeSpeedKBps(b) - probeSpeedKBps(a) ||
     (a.pingTime || Number.MAX_VALUE) - (b.pingTime || Number.MAX_VALUE)
   );
 }
