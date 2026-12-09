@@ -1202,9 +1202,14 @@ function DuanjuPlayClient() {
     const controller = new AbortController();
     const { signal } = controller;
     const verified = new Map<string, SearchResult>();
+    const checkedDetails = new Set<string>();
     const createMatcher = () => createPlaySourceMatcher(
       { title: searchTitle, type: 'tv', year: yearParam, shortDrama: true },
-      item => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
+      async item => {
+        if (signal.aborted) return;
+        checkedDetails.add(JSON.stringify([item.source, item.id]));
+        return loadBridgeDetail(item, signal);
+      },
       items => {
         if (signal.aborted) return;
         for (const item of items) {
@@ -1227,10 +1232,14 @@ function DuanjuPlayClient() {
           // A completed homepage search is still valid when its sole hit is
           // already playing. Exclude it from the drawer, not from discovery.
           if (isHongguoEntry) {
-            const current = cached.results.filter(item =>
-              item.source === detail.source && item.id === detail.id);
-            if (current.length && (matches.length || current.length === cached.results.length)) {
-              return [detail, ...matches];
+            // Unrelated titles and trailers rejected before detail lookup are
+            // not failed alternatives. Only retry a real candidate's lookup.
+            const needsRetry = !matches.length && cached.results.some(item =>
+              checkedDetails.has(JSON.stringify([item.source, item.id])));
+            if (!needsRetry) {
+              const hasCurrent = cached.results.some(item =>
+                item.source === detail.source && item.id === detail.id);
+              return hasCurrent ? [detail, ...matches] : matches;
             }
           }
           if (matches.length) return matches;
