@@ -136,8 +136,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       { douban_id?: number; episodes?: number; source_names: string[] }
     >
   >(new Map());
-  // 强制刷新状态
-  const [forceRefresh, setForceRefresh] = useState(false);
+  // Consume each click once. Resetting a boolean in the search effect would
+  // immediately start an ordinary request and close the refresh stream.
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const handledRefresh = useRef(0);
   // 是否使用了缓存结果
   const [isFromCache, setIsFromCache] = useState(false);
   // 精确搜索开关
@@ -1212,6 +1214,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       }
     }
 
+    const forceRefresh = handledRefresh.current !== refreshVersion;
+    handledRefresh.current = refreshVersion;
     currentQueryRef.current = query.trim();
 
     const typeParam = searchParams.get('type');
@@ -1242,9 +1246,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       } else {
         setShowResults(false);
         setShowSuggestions(false);
-      }
-      if (forceRefresh) {
-        setForceRefresh(false);
       }
       return;
     }
@@ -1278,10 +1279,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       }
 
       // 如果是强制刷新，清除缓存
-      if (forceRefresh) {
-        clearCachedResults(trimmed);
-        setForceRefresh(false);
-      }
+      if (forceRefresh) clearCachedResults(trimmed);
 
       // 开始新搜索时，重置缓存标记
       setIsFromCache(false);
@@ -1468,7 +1466,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     }
   }, [
     searchParams,
-    forceRefresh,
+    refreshVersion,
     converterReady,
     privateLibraryOnlyReady,
     privateLibraryOnly,
@@ -2099,7 +2097,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                       {searchQuery && (
                         <button
                           onClick={() => {
-                            setForceRefresh(true);
+                            setRefreshVersion(version => version + 1);
                           }}
                           disabled={isLoading}
                           className='flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-gray-600 transition-colors hover:bg-green-50 hover:text-green-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-700/50 dark:hover:text-green-400'
