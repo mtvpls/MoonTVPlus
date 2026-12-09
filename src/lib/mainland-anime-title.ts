@@ -1,16 +1,38 @@
-// Match complete titles, retaining kana and other scripts used in original names.
-export function animeTitleKey(title: string) {
-  return title.normalize('NFKC').toLowerCase().replace(/[\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e・·「」『』《》【】、。]/g, '');
-}
+// Preserve the season when matching, but a catalogue can be queried by the series
+// name if it cannot find a title containing a textual season suffix.
+const seasonSuffix = /(?:第([零〇一二两三四五六七八九十\d]+)季|\bseason\s*(\d+)|\bS(\d+)|\b(\d+)(?:st|nd|rd|th)\s+season)$/i;
 
-function seasonNumber(title: string) {
-  const match = title.normalize('NFKC').match(/第([零〇一二两三四五六七八九十\d]+)[季期部]|(?:\bseason\s*|\bS)(\d+)|\b(\d+)(?:st|nd|rd|th)\s+season/i);
-  if (!match) return;
-  const value = (match[1] || match[2] || match[3]).replace(/两/g, '二').replace(/〇/g, '零');
+function readSeasonNumber(value: string) {
+  value = value.replace(/两/g, '二').replace(/〇/g, '零');
   if (/^\d+$/.test(value)) return Number(value);
   const digits = '零一二三四五六七八九';
   const [tens, ones] = value.split('十');
   return ones === undefined ? digits.indexOf(tens) : (tens ? digits.indexOf(tens) : 1) * 10 + (ones ? digits.indexOf(ones) : 0);
+}
+
+function numberedSeason(title: string) {
+  const normalized = title.normalize('NFKC').trim();
+  const match = normalized.match(seasonSuffix);
+  if (!match || match.index === undefined) return;
+  const base = normalized.slice(0, match.index).trim();
+  const number = readSeasonNumber(match[1] || match[2] || match[3] || match[4]);
+  if (base && number > 0) return { base, number };
+}
+
+export function animeSeriesQuery(title: string) {
+  const base = numberedSeason(title)?.base;
+  return base && base.length >= 2 ? base : undefined;
+}
+
+export function animeTitleKey(title: string) {
+  const season = numberedSeason(title);
+  const canonical = season ? `${season.base}第${season.number}季` : title;
+  return canonical.normalize('NFKC').toLowerCase().replace(/[\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e・·「」『』《》【】、。]/g, '');
+}
+
+function seasonNumber(title: string) {
+  const match = title.normalize('NFKC').match(/第([零〇一二两三四五六七八九十\d]+)[季期部]|(?:\bseason\s*|\bS)(\d+)|\b(\d+)(?:st|nd|rd|th)\s+season/i);
+  if (match) return readSeasonNumber(match[1] || match[2] || match[3]);
 }
 
 function editionMarkers(title: string) {
@@ -29,7 +51,7 @@ export async function getMainlandAnimeTitle(id: string, month: string, displayTi
   signal.addEventListener('abort', cancel, { once: true });
   const timeout = setTimeout(cancel, 4500);
   try {
-    const params = new URLSearchParams({ month });
+    const params = new URLSearchParams({ month, v: '2' });
     const res = await fetch(`/api/bangumi/mainland-title/${id}?${params}`, { signal: controller.signal });
     if (!res.ok) return;
     const data = await res.json();

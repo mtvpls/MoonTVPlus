@@ -114,7 +114,7 @@ import {
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
-import { animeTitleKey, getMainlandAnimeTitle } from '@/lib/mainland-anime-title';
+import { animeSeriesQuery, animeTitleKey, getMainlandAnimeTitle } from '@/lib/mainland-anime-title';
 import { fetchPlaySearch, readPlaySearchCache, writePlaySearchCache } from '@/lib/play-catalog-search.client';
 import { type AnimeSourceIdentity, createPlaySourceMatcher, matchesAnimeSource, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle } from '@/lib/play-source-search';
 import { probeSpeedKBps } from '@/lib/source-probe-order';
@@ -5661,6 +5661,7 @@ function PlayPageClient() {
           let displaySearch: Promise<SearchResult[] | void> | undefined;
           const searchDisplayTitle = () => {
             if (!signal.aborted) displaySearch ??= searchTitle(query);
+            return displaySearch;
           };
 
           // Give the verified domestic name a head start. A slow catalogue or
@@ -5677,16 +5678,20 @@ function PlayPageClient() {
               anime.movie = record.movie;
               anime.titles.add(animeTitleKey(record.title));
             }
-            if (record && animeTitleKey(record.title) !== animeTitleKey(query)) {
-              // Recheck early display-title responses against the newly verified title.
-              const earlyMatches = matchBatch(Array.from(seen.values()));
-              await searchTitle(record.title);
-              await earlyMatches;
-              if (preferStrategy === 'full' || confirmed.size < (onBatch ? 2 : 1)) searchDisplayTitle();
-            } else {
-              searchDisplayTitle();
-              await matchBatch(Array.from(seen.values()));
+            const domesticKey = record && animeTitleKey(record.title);
+            const distinctTitle = record && domesticKey !== animeTitleKey(query);
+            const earlyMatches = matchBatch(Array.from(seen.values()));
+            if (distinctTitle) await searchTitle(record.title);
+            else await searchDisplayTitle();
+            await earlyMatches;
+            if (record && !signal.aborted) {
+              const base = animeSeriesQuery(record.title);
+              // The broader query only discovers candidates. The matcher still requires the full season title.
+              if (base && !Array.from(confirmed.values()).some(item => animeTitleKey(item.title) === domesticKey)) {
+                await searchTitle(base);
+              }
             }
+            if (distinctTitle && (preferStrategy === 'full' || confirmed.size < (onBatch ? 2 : 1))) searchDisplayTitle();
           } finally {
             clearTimeout(fallbackTimer);
           }
