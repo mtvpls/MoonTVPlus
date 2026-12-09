@@ -1040,19 +1040,26 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         !panel.candidates.size || !panel.checksLeft) return;
     // Check one early contender before slow retries, then compare a wider field.
     const pending = retestingSources.size > 0;
+    // Several lines can share one sample. Pick a non-playing representative
+    // and charge at most one verification, even when an alias arrives later.
+    const seen = new Set<VideoInfo>();
     const best = Array.from(panel.candidates)
-      .filter(([key]) => key !== playingKey && videoInfoMap.get(key)?.sampledOnly)
+      .filter(([key, { sample }]) => {
+        if (key === playingKey || videoInfoMap.get(key) !== sample ||
+            panel.checked.has(sample) || seen.has(sample)) return false;
+        seen.add(sample);
+        return true;
+      })
       .sort(([a], [b]) => compareProbeResults(videoInfoMap.get(a), videoInfoMap.get(b), playbackRate));
     if (!best.length || (pending && best.length < (panel.checksLeft === 2 ? 3 : 8))) return;
     const selected = best.slice(0, pending ? 1 : panel.checksLeft);
     panel.checksLeft -= selected.length;
     setVerifying(previous => new Set([...Array.from(previous), ...selected.map(([key]) => key)]));
-    for (const [key, verify] of selected) {
+    for (const [key, { sample, verify }] of selected) {
       panel.candidates.delete(key);
-      const sample = videoInfoMap.get(key);
-      if (!sample) continue;
+      panel.checked.add(sample);
       void verify().then(info => {
-        if (panel.signal.aborted || probes.snapshot().get(key) !== sample) return;
+        if (panel.signal.aborted) return;
         probes.replaceSample(sample, {
           ...info,
           estimatedSpeed: info.loadSpeed === '未知' && sample.loadSpeed !== '未知',
@@ -1060,7 +1067,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           bitrate: info.bitrate === '未知' ? sample.bitrate : info.bitrate,
         });
       }).catch(error => {
-        if (panel.signal.aborted || probes.snapshot().get(key) !== sample) return;
+        if (panel.signal.aborted) return;
         const status = error instanceof MediaDecodeError ? 'decode-error'
           : error instanceof SpeedTestError && error.type === 'timeout' ? 'timeout' : 'unconfirmed';
         probes.recordFrameFailure(sample, status);

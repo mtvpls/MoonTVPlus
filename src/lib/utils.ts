@@ -721,7 +721,8 @@ export async function getVideoResolutionFromM3u8(
   quickSample = false,
   onMediaProgress?: (capacityAtNormalSpeed?: number) => void,
   firstFrameOnly = false,
-  adFilter?: { source: string; code: string }
+  adFilter?: { source: string; code: string },
+  deadline?: number
 ): Promise<{
   firstFrameMs: number;
   quality: string; // 如720p、1080p等
@@ -830,7 +831,7 @@ export async function getVideoResolutionFromM3u8(
             new SpeedTestError('timeout', '等待视频首帧超时')
           );
         }
-      });
+      }, undefined, deadline === undefined ? undefined : Math.max(0, deadline - performance.now()));
       signal?.addEventListener('abort', onAbort, { once: true });
 
       video.onerror = () => {
@@ -946,6 +947,12 @@ export async function getVideoResolutionFromM3u8(
         })}`);
         if (data.fatal) {
           cleanup();
+          // A native fallback can still decode codecs unsupported by MediaSource.
+          if (firstFrameOnly && details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR &&
+              !video.canPlayType('application/vnd.apple.mpegurl')) {
+            reject(new MediaDecodeError('当前设备不支持清单中的编码'));
+            return;
+          }
           // HLS 的 *TimeOut 类 details（manifestLoadTimeOut 等）归为超时，
           // 其余致命错误（网络不可达、404、解析失败）归为无法访问
           const isTimeout = details.toLowerCase().includes('timeout');

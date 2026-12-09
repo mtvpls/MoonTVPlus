@@ -36,7 +36,8 @@ export function catalogSpellings(title: string) {
 export async function searchCatalogTitle(
   title: string,
   signal: AbortSignal,
-  search: (term: string) => Promise<SearchResult[]>
+  search: (term: string) => Promise<SearchResult[]>,
+  strategy: 'fast' | 'full' = 'fast'
 ): Promise<SearchResult[]> {
   const terms = catalogSpellings(title);
   if (signal.aborted || !terms.length) return [];
@@ -62,7 +63,7 @@ export async function searchCatalogTitle(
   if (series && terms.length > 1) {
     merge(await lookup(terms[0]));
     if (signal.aborted) return [];
-    if (new Set(Array.from(matches.values(), item => item.source)).size >= 2) {
+    if (strategy === 'fast' && new Set(Array.from(matches.values(), item => item.source)).size >= 2) {
       return Array.from(matches.values());
     }
     terms.shift();

@@ -181,7 +181,8 @@ export function createPanelProbes(signal: AbortSignal, buffering = () => false) 
   return {
     signal, prepare, media,
     samples: new PanelSamples(),
-    candidates: new Map<string, () => Promise<SourceVideoInfo>>(),
+    candidates: new Map<string, { sample: SourceVideoInfo; verify: () => Promise<SourceVideoInfo> }>(),
+    checked: new WeakSet<SourceVideoInfo>(),
     checksLeft: 2,
   };
 }

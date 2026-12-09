@@ -122,7 +122,7 @@ function playTitleKey(title: string) {
   const name = title.normalize('NFKC').trim()
     .replace(/第\s*([零〇一二两三四五六七八九十\d]+)\s*季$/, '第$1季')
     .replace(/([a-z0-9])(season\s*\d+)$/i, '$1 $2')
-    .replace(/([A-Za-z0-9])(S\d{2,3})$/, '$1 $2');
+    .replace(/([a-z0-9])(s\d{2,3})$/i, '$1 $2');
   // Retain kana, Hangul and accented letters when comparing compact spellings.
   return canonicalSeasonTitle(name).toLowerCase().replace(/[^\p{L}\p{N}_]/gu, '');
 }

@@ -180,7 +180,7 @@ export async function probeMedia(
       const remaining = timeLeft();
       // Reserve up to two seconds for native HLS within the panel's overall deadline.
       const nativeBudget = nativeHls && !playback.firstFrameOnly && playback.deadline !== undefined ? Math.min(2000, remaining / 3) : 0;
-      return await getVideoResolutionFromM3u8(playback.url, remaining - nativeBudget, signal, playback.quickSample, playback.onMediaProgress, playback.firstFrameOnly, playback.adFilter);
+      return await getVideoResolutionFromM3u8(playback.url, remaining - nativeBudget, signal, playback.quickSample, playback.onMediaProgress, playback.firstFrameOnly, playback.adFilter, playback.deadline);
     } catch (error) {
       if (signal?.aborted || !nativeHls) throw error;
       if (playback.firstFrameOnly && (error instanceof MediaDecodeError ||
@@ -242,7 +242,7 @@ export async function measureSourceEpisode(
       ...playback, deadline: performance.now() + timeoutMs, firstFrameOnly: true,
     }, timeoutMs, options.panel.signal);
 
-    return await samples.run(mediaKey, async shared => {
+    const result = await samples.run(mediaKey, async shared => {
       const { media, signal: panelSignal } = options.panel;
       const controller = new AbortController();
       const abort = () => controller.abort();
@@ -267,11 +267,7 @@ export async function measureSourceEpisode(
         }
       }, options.representative, target);
       try {
-        const sample = await samplePanelMedia(playback.url, hls, controller.signal, filter, request);
-        if (options.panel.checksLeft) options.panel.candidates.set(options.key, () =>
-          media.verify(source.source, verify, playback.url)
-        );
-        return sample;
+        return await samplePanelMedia(playback.url, hls, controller.signal, filter, request);
       } catch (error) {
         if (panelSignal.aborted) throw error;
         if (controller.signal.aborted) throw new SpeedTestError('timeout', '分片采样超时');
@@ -285,6 +281,13 @@ export async function measureSourceEpisode(
         throw error;
       }
     });
+    if (result.sampledOnly && options.panel.checksLeft && !options.panel.signal.aborted) {
+      options.panel.candidates.set(options.key, {
+        sample: result,
+        verify: () => options.panel.media.verify(source.source, verify, playback.url),
+      });
+    }
+    return result;
   } catch (error) {
     if (signal?.aborted) throw new DOMException('测速已取消', 'AbortError');
     const info = {

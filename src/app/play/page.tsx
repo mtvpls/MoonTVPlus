@@ -5707,7 +5707,7 @@ function PlayPageClient() {
         } else if (refresh) {
           orderedResults = await search(videoSearchTerm(query));
         } else if (isHongguoEntry || animeSeriesQuery(query) || (!initialLoadParams.source && !initialLoadParams.id && !searchTitle)) {
-          orderedResults = await searchCatalogTitle(query, signal, search);
+          orderedResults = await searchCatalogTitle(query, signal, search, preferStrategy);
         } else {
           orderedResults = await search(query);
         }
@@ -5871,13 +5871,11 @@ function PlayPageClient() {
       if (streamPreference) {
         let selecting = true;
         const query = searchTitle || videoTitle;
-        const attempted = new Set<string>();
         let selection = await preferBestSource([], 'sources', signal, startupEpisode, (onBatch) =>
           fetchSourcesData(query, (batch) => {
             if (selecting && batch.length) {
               setLoadingStage('preferring');
               setLoadingMessage(preferStrategy === 'full' ? '⚡ 正在完整测速并比较播放源...' : '⚡ 正在优选最佳播放源...');
-              for (const item of batch) attempted.add(buildSourceTestKey(item.source, item.id));
               onBatch(batch);
             }
           })
@@ -5890,9 +5888,8 @@ function PlayPageClient() {
         if (selection?.trial && !signal.aborted && !anime && !isHongguoEntry &&
             recovery && !requestedTerms.has(recovery)) {
           const fresh = await preferBestSource([], 'sources', signal, startupEpisode, onBatch =>
-            fetchSourcesData(recovery, batch => onBatch(batch.filter(item =>
-              !attempted.has(buildSourceTestKey(item.source, item.id))
-            )), true)
+            // The same CMS ID may now point to a new URL. Deduplicate within this fresh round only.
+            fetchSourcesData(recovery, onBatch, true)
           );
           if (fresh && !fresh.trial) selection = fresh;
         }

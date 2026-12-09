@@ -1227,9 +1227,11 @@ function DuanjuPlayClient() {
           // A completed homepage search is still valid when its sole hit is
           // already playing. Exclude it from the drawer, not from discovery.
           if (isHongguoEntry) {
-            const hasCurrent = cached.results.some(item =>
+            const current = cached.results.filter(item =>
               item.source === detail.source && item.id === detail.id);
-            return hasCurrent ? [detail, ...matches] : matches;
+            if (current.length && (matches.length || current.length === cached.results.length)) {
+              return [detail, ...matches];
+            }
           }
           if (matches.length) return matches;
           matchAlternatives = createMatcher();

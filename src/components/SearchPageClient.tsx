@@ -156,7 +156,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       privateLibraryOnly ? 'private' : '',
     ].filter(Boolean);
     const suffix = suffixParts.length > 0 ? `_${suffixParts.join('_')}` : '';
-    return `search_cache_${privateLibraryOnly ? query.trim() : videoSearchTerm(query)}${suffix}`;
+    return `search_cache_${query.trim()}${suffix}`;
   };
 
   // 从 sessionStorage 获取完整缓存的搜索结果（partial 只给播放页快速启动使用）
@@ -1254,7 +1254,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
       const trimmed = query.trim();
       const term = privateLibraryOnly ? trimmed : videoSearchTerm(trimmed);
-      const retry = forceRefresh ? `&retry=${Date.now()}` : '';
+      const params = new URLSearchParams({ q: term });
+      if (term !== trimmed) params.set('privateQuery', trimmed);
+      if (privateLibraryOnly) params.set('privateOnly', '1');
+      if (forceRefresh) params.set('retry', String(Date.now()));
 
       // 检查是否有缓存且不是强制刷新
       if (!forceRefresh) {
@@ -1323,9 +1326,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
       if (currentFluidSearch) {
         // 流式搜索：打开新的流式连接
-        const searchUrl = `/api/search/ws?q=${encodeURIComponent(term)}${retry}${
-          privateLibraryOnly ? '&privateOnly=1' : ''
-        }`;
+        const searchUrl = `/api/search/ws?${params}`;
         const es = new EventSource(appendSpecialSourceParam(searchUrl));
         eventSourceRef.current = es;
 
@@ -1431,9 +1432,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         };
       } else {
         // 传统搜索：使用普通接口
-        const searchUrl = `/api/search?q=${encodeURIComponent(term)}${retry}${
-          privateLibraryOnly ? '&privateOnly=1' : ''
-        }`;
+        const searchUrl = `/api/search?${params}`;
         fetch(appendSpecialSourceParam(searchUrl))
           .then((response) => response.json())
           .then((data) => {
