@@ -194,7 +194,7 @@ export async function loadBridgeDetail(source: SearchResult, requestSignal: Abor
     });
     if (!response.ok) return;
     const detail = await response.json() as SearchResult;
-    if (getTVBoxBridgeLines(detail).some((line) => line.episodes.length)) return { ...source, ...detail };
+    if (detail.episodes?.length || getTVBoxBridgeLines(detail).some((line) => line.episodes.length)) return { ...source, ...detail };
   } finally {
     clearTimeout(timeout);
     requestSignal.removeEventListener('abort', abort);

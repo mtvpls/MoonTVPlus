@@ -377,6 +377,7 @@ export interface SearchResult {
 
 // 豆瓣数据结构
 export interface DoubanItem {
+  bangumiDate?: string;
   id: string;
   title: string;
   poster: string;

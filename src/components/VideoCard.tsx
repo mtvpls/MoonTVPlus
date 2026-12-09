@@ -113,6 +113,7 @@ export interface VideoCardProps {
   };
   onBeforeNavigate?: () => void;
   hongguoId?: string;
+  bangumiDate?: string;
   isDuanju?: boolean; // 短剧标识，用于播放页跳过"上次播放到"提示
 }
 
@@ -160,6 +161,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       cmsData,
       onBeforeNavigate,
       hongguoId,
+      bangumiDate,
       isDuanju,
     }: VideoCardProps,
     ref
@@ -429,7 +431,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
 
     const catalogParams = hongguoId
       ? `&hongguo=${encodeURIComponent(hongguoId)}`
-      : '';
+      : isBangumi && douban_id ? `&bangumi=${encodeURIComponent(douban_id)}${bangumiDate ? `&bgmMonth=${encodeURIComponent(bangumiDate.slice(0, 7))}` : ''}` : '';
     const savedLineParam = from === 'playrecord' && actualSource?.startsWith('tvbox:') && line
       ? `&line=${encodeURIComponent(line)}`
       : '';

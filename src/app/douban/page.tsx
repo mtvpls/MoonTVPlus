@@ -326,6 +326,7 @@ function DoubanPageClient() {
               .map((item) => ({
                 id: item.id?.toString() || '',
                 title: item.name_cn || item.name,
+                bangumiDate: item.air_date,
                 poster:
                   item.images.large ||
                   item.images.common ||
@@ -847,6 +848,7 @@ function DoubanPageClient() {
                         rate={item.rate}
                         year={item.year}
                         type={type === 'movie' ? 'movie' : ''} // 电影类型严格控制，tv 不控
+                        bangumiDate={item.bangumiDate}
                         isBangumi={
                           type === 'anime' && primarySelection === '每日放送'
                         }

@@ -33,6 +33,7 @@ import {
 } from '@/lib/hls-ad-filter.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { restoreTVBoxBridgePlaybackLine } from '@/lib/tvbox-bridge.playback';
+import { fetchPlaySearch, readPlaySearchCache, writePlaySearchCache } from '@/lib/play-catalog-search.client';
 import { createPlaySourceMatcher } from '@/lib/play-source-search';
 import { loadBridgeDetail, resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
 import { measureSourceWithFallback } from '@/lib/media-probe.client';
@@ -258,6 +259,7 @@ html:has(#djplayer), body:has(#djplayer) { height:100%; overflow:hidden; overscr
   transition: transform .3s cubic-bezier(.2,.8,.25,1);
   inset: auto var(--col-x) 0 var(--col-x); max-height:78vh; border-radius:18px 18px 0 0; transform: translateY(101%);
 }
+#djplayer .drawer:not(.on) { visibility:hidden; pointer-events:none; }
 #djplayer .drawer.on { transform: translateY(0); }
 #djplayer .drawer .dhead {
   display:flex; align-items:center; gap:10px; padding:14px 16px;
@@ -1196,40 +1198,38 @@ function DuanjuPlayClient() {
     if (!detail || !searchTitle) return;
     const controller = new AbortController();
     const { signal } = controller;
-    (async () => {
-      try {
-        const res = await fetch(appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(searchTitle)}`), { signal });
-        if (!res.ok) return;
-        const data = await res.json();
-        const list: SearchResult[] = Array.isArray(data?.results) ? data.results : [];
+    const verified = new Map<string, SearchResult>();
+    const matchAlternatives = createPlaySourceMatcher(
+      { title: searchTitle, type: 'tv', year: yearParam, shortDrama: true },
+      item => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
+      items => {
         if (signal.aborted) return;
-        if (isHongguoEntry) {
-          const verified = new Map<string, SearchResult>();
-          const match = createPlaySourceMatcher(
-            { title: searchTitle, type: 'tv', year: yearParam, shortDrama: true },
-            item => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
-            items => {
-              if (signal.aborted) return;
-              for (const item of items) {
-                if (item.source !== detail.source || item.id !== detail.id) {
-                  verified.set(JSON.stringify([item.source,item.id]),item);
-                }
-              }
-              setSources([detail, ...Array.from(verified.values())]);
-            }
-          );
-          await match(list);
-        } else {
-          const related = list.filter(r => r.episodes?.length > 0 &&
-            (r.title === detail.title || r.title.includes(detail.title) || detail.title.includes(r.title)));
-          setSources([detail, ...related.filter(r => r.source !== detail.source || r.id !== detail.id)]);
+        for (const item of items) {
+          verified.set(JSON.stringify([item.source, item.id]), item);
         }
-      } catch {
-        /* 保留当前源 */
+        setSources([detail, ...Array.from(verified.values())]);
       }
-    })();
+    );
+    const match = (items: SearchResult[]) => matchAlternatives(
+      items.filter(item => item.source !== detail.source || item.id !== detail.id)
+    );
+    const discover = async () => {
+      const cached = readPlaySearchCache(searchTitle);
+      if (cached) {
+        const checked = match(cached.results);
+        if (cached.status === 'complete') {
+          await checked;
+          if (signal.aborted || verified.size) return;
+        }
+      }
+      const list = await fetchPlaySearch(searchTitle, signal, items => { void match(items); }, cached?.status === 'complete');
+      if (signal.aborted) return;
+      writePlaySearchCache(searchTitle, list, 'complete');
+      await match(list);
+    };
+    void discover().catch(() => { /* Keep the current source and any confirmed alternatives. */ });
     return () => controller.abort();
-  }, [detail, searchTitle, yearParam, isHongguoEntry]);
+  }, [detail, searchTitle, yearParam]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1383,17 +1383,17 @@ function DuanjuPlayClient() {
     (s: SearchResult, episodeIdx?: number, switchingSource = false) => {
       saveCurrentProgress();
       setDrawer('');
-      const p = new URLSearchParams({ source: s.source, id: s.id, title: s.title });
+      const p = new URLSearchParams({ source: s.source, id: s.id, title: switchingSource ? searchTitle : s.title });
       if (switchingSource && isHongguoEntry) {
         p.set('hongguo', hongguoId);
       }
       if (switchingSource && s.activeLine) p.set('line', s.activeLine);
-      const y = s.year || '';
+      const y = switchingSource ? yearParam : s.year;
       if (y) p.set('year', y);
       if (typeof episodeIdx === 'number') p.set('episode', String(episodeIdx));
       router.push(`/duanju/play?${p.toString()}`);
     },
-    [router, saveCurrentProgress, isHongguoEntry, hongguoId]
+    [router, saveCurrentProgress, isHongguoEntry, hongguoId, searchTitle, yearParam]
   );
 
   const backToNormalPlayer = useCallback(() => {
@@ -1931,7 +1931,7 @@ function DuanjuPlayClient() {
       <div className={`scrim ${drawer ? 'on' : ''}`} onClick={() => setDrawer('')} />
 
       {/* 选集 */}
-      <div className={`drawer ${drawer === 'ep' ? 'on' : ''}`} role='dialog' aria-label='选集' aria-modal='true'>
+      <div className={`drawer ${drawer === 'ep' ? 'on' : ''}`} role='dialog' aria-hidden={drawer !== 'ep'} aria-label='选集' aria-modal='true'>
         <div className='grab' />
         <div className='dhead'>
           <span className='dtitle'>选集</span>
@@ -1980,7 +1980,7 @@ function DuanjuPlayClient() {
       </div>
 
       {/* 换源 */}
-      <div className={`drawer ${drawer === 'src' ? 'on' : ''}`} role='dialog' aria-label='换源' aria-modal='true'>
+      <div className={`drawer ${drawer === 'src' ? 'on' : ''}`} role='dialog' aria-hidden={drawer !== 'src'} aria-label='换源' aria-modal='true'>
         <div className='grab' />
         <div className='dhead'>
           <span className='dtitle'>换源</span>
@@ -2055,7 +2055,7 @@ function DuanjuPlayClient() {
       </div>
 
       {/* 详情 */}
-      <div className={`drawer ${drawer === 'detail' ? 'on' : ''}`} role='dialog' aria-label='剧集详情' aria-modal='true'>
+      <div className={`drawer ${drawer === 'detail' ? 'on' : ''}`} role='dialog' aria-hidden={drawer !== 'detail'} aria-label='剧集详情' aria-modal='true'>
         <div className='grab' />
         <div className='dhead'>
           <span className='dtitle'>剧集详情</span>

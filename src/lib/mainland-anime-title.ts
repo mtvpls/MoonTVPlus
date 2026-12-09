@@ -1,0 +1,51 @@
+// Match complete titles, retaining kana and other scripts used in original names.
+export function animeTitleKey(title: string) {
+  return title.normalize('NFKC').toLowerCase().replace(/[\s・·:：!！?？「」『』《》【】()[\]（）"'.,，。_-]/g, '');
+}
+
+function seasonNumber(title: string) {
+  const match = title.normalize('NFKC').match(/第([零〇一二两三四五六七八九十\d]+)[季期部]|(?:\bseason\s*|\bS)(\d+)|\b(\d+)(?:st|nd|rd|th)\s+season/i);
+  if (!match) return;
+  const value = (match[1] || match[2] || match[3]).replace(/两/g, '二').replace(/〇/g, '零');
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits = '零一二三四五六七八九';
+  const [tens, ones] = value.split('十');
+  return ones === undefined ? digits.indexOf(tens) : (tens ? digits.indexOf(tens) : 1) * 10 + (ones ? digits.indexOf(ones) : 0);
+}
+
+function editionMarkers(title: string) {
+  return {
+    season: /第.{1,5}[季期部]|(?:season|part)\s*\d+|\d+(?:st|nd|rd|th)\s+season|\bS\d+\b/i.test(title),
+    arc: /篇(?:章)?(?:$|[ ！!])|\barc\b/i.test(title),
+    film: /剧场版|劇場版|the movie/i.test(title),
+    remake: /重制版|重製版|remake/i.test(title),
+  };
+}
+
+export async function getMainlandAnimeTitle(id: string, month: string, displayTitle: string, signal: AbortSignal) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal.aborted) return;
+  signal.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(cancel, 4500);
+  try {
+    const params = new URLSearchParams({ month });
+    const res = await fetch(`/api/bangumi/mainland-title/${id}?${params}`, { signal: controller.signal });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (typeof data.title !== 'string' || !data.title.trim() || data.title.length > 160) return;
+    const edition = editionMarkers(displayTitle);
+    const candidate = editionMarkers(data.title);
+    const season = seasonNumber(displayTitle);
+    const domesticSeason = seasonNumber(data.title);
+    if ((season ?? 1) !== (domesticSeason ?? 1)) return;
+    if ((edition.season && !candidate.season) || (edition.arc && !candidate.arc) ||
+        (edition.film && !candidate.film) || (edition.remake && !candidate.remake)) return;
+    return { title: data.title.trim() as string, movie: data.type === 'movie' };
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', cancel);
+  }
+}

@@ -1,3 +1,4 @@
+import { animeTitleKey } from './mainland-anime-title';
 import { inferTVSearchType } from './tv-search';
 import { getTVBoxBridgeLines, isTVBoxBridgeSource } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
@@ -132,19 +133,37 @@ function catalogTitle(title: string) {
       `第${'一二三四五六七八九'.indexOf(digit) + 1}季`);
 }
 
+export interface AnimeSourceIdentity {
+  titles: Set<string>;
+  movie?: boolean;
+}
+
+export function matchesAnimeSource(item: SearchResult, anime: AnimeSourceIdentity, year: string) {
+  if (!anime.titles.has(animeTitleKey(item.title))) return false;
+  const category = [item.type_name, item.class].filter(Boolean).join(' ');
+  if (/真人/.test(category)) return false;
+  if (!/动漫|動畫|动画|動漫|anime/i.test(category) && /日剧|美剧|韩国剧|国产剧|综艺|电视剧/.test(category)) return false;
+  if (anime.movie !== true && /电影|劇場版|剧场版|movie|film/i.test(category)) return false;
+  const sourceYear = item.year?.trim();
+  return !year || !sourceYear || !/^\d{4}$/.test(sourceYear) || sourceYear === year;
+}
+
 /** 筛选同名候选。仅当搜索摘要缺少类型时补详情，先确认的源可以先起播。 */
 export function createPlaySourceMatcher(
-  selector: { title: string; year: string; type: string; shortDrama?: boolean },
+  selector: { title: string; year: string; type: string; shortDrama?: boolean; anime?: AnimeSourceIdentity },
   load: (item: SearchResult) => Promise<SearchResult | undefined>,
   publish: (items: SearchResult[]) => void
 ) {
   const detailFor = createPlayDetailLookup(load);
   const title = selector.shortDrama ? catalogTitle(selector.title) : selector.title;
-  const matches = (item: SearchResult) => matchesPlayTitleAndYear(
-    selector.shortDrama ? { ...item, title: catalogTitle(item.title) } : item,
-    title,
-    selector.year
-  );
+  const matches = (item: SearchResult) => {
+    if (selector.anime) return matchesAnimeSource(item, selector.anime, selector.year);
+    return matchesPlayTitleAndYear(
+      selector.shortDrama ? { ...item, title: catalogTitle(item.title) } : item,
+      title,
+      selector.year
+    );
+  };
   const matchingSource = (item: SearchResult) => {
     if (!selector.shortDrama) {
       return !selector.type || inferPlayType(item) === selector.type ? item : undefined;
@@ -177,6 +196,7 @@ export function createPlaySourceMatcher(
     const ordered: Array<SearchResult | Promise<SearchResult | undefined>> = [];
     for (const item of items) {
       if (!matches(item)) continue;
+      if (selector.shortDrama && inferTVSearchType({ type_name: item.type_name, class: item.class }) === 'movie') continue;
       if (selector.shortDrama && isTVBoxBridgeSource(item.source) && !item.episodes?.length) {
         ordered.push(resolveUnknown(item));
         continue;

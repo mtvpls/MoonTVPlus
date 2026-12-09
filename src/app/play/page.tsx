@@ -67,7 +67,7 @@ import {
 } from '@/lib/db.client';
 import { getDoubanDetail } from '@/lib/douban.client';
 import { isEpisodeHiddenByFilter, normalizeEpisodeFilterConfig } from '@/lib/episode-filter';
-import { appendSpecialSourceParam, isSpecialSourceContext } from '@/lib/special-source.client';
+import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import {
   buildEpisodeProgressContentKey,
   getEpisodeResumeTime,
@@ -114,7 +114,9 @@ import {
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
-import { createPlaySourceMatcher, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle, streamPlaySources } from '@/lib/play-source-search';
+import { animeTitleKey, getMainlandAnimeTitle } from '@/lib/mainland-anime-title';
+import { fetchPlaySearch, readPlaySearchCache, writePlaySearchCache } from '@/lib/play-catalog-search.client';
+import { type AnimeSourceIdentity, createPlaySourceMatcher, matchesAnimeSource, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle } from '@/lib/play-source-search';
 import { probeSpeedKBps } from '@/lib/source-probe-order';
 import { observePlaybackQuality } from '@/lib/playback-quality.client';
 import { playbackBandwidthRatio } from '@/lib/playback-bandwidth';
@@ -192,13 +194,6 @@ type SourceBatch = (sources: SearchResult[]) => void;
 function canTestPlaybackSource(source: SearchResult) {
   return !['openlist', 'emby', 'xiaoya'].includes(source.source) &&
     !source.source.startsWith('emby_') && !source.source.startsWith('script:');
-}
-
-interface SearchCachePayload {
-  status: 'complete' | 'partial';
-  results: SearchResult[];
-  query: string;
-  updatedAt: number;
 }
 
 type CustomSubtitleEngine = 'native' | 'jassub' | 'bitsub';
@@ -5594,45 +5589,11 @@ function PlayPageClient() {
         .slice(0, 12);
     };
 
-    const readSearchCache = (query: string): SearchCachePayload | null => {
-      if (typeof window === 'undefined' || !query.trim()) {
-        return null;
-      }
-
-      try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
-        const cached = sessionStorage.getItem(cacheKey);
-        if (!cached) return null;
-
-        const parsed = JSON.parse(cached) as SearchCachePayload;
-        if (
-          (parsed?.status === 'complete' || parsed?.status === 'partial') &&
-          Array.isArray(parsed.results)
-        ) {
-          return parsed;
-        }
-      } catch (error) {
-        console.error('[Play] 读取缓存失败:', error);
-      }
-      return null;
-    };
-
-    const writeCompleteSearchCache = (query: string, results: SearchResult[]) => {
-      if (typeof window === 'undefined' || !query.trim()) return;
-
-      try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
-        const payload: SearchCachePayload = {
-          status: 'complete',
-          results,
-          query: query.trim(),
-          updatedAt: Date.now(),
-        };
-        sessionStorage.setItem(cacheKey, JSON.stringify(payload));
-      } catch (error) {
-        console.error('[Play] 写入缓存失败:', error);
-      }
-    };
+    const bangumiId = searchParams.get('bangumi') || '';
+    const anime: AnimeSourceIdentity | undefined = /^[1-9]\d{0,9}$/.test(bangumiId)
+      ? { titles: new Set([animeTitleKey(videoTitle)]) } : undefined;
+    let mainlandLookup: ReturnType<typeof getMainlandAnimeTitle> | undefined;
+    const shortDramaCandidates = new Map<string, SearchResult>();
 
     const fetchSourcesData = async (query: string, onBatch?: SourceBatch): Promise<SearchResult[]> => {
       // 根据搜索词获取全部源信息
@@ -5648,6 +5609,7 @@ function PlayPageClient() {
           const key = buildSourceTestKey(item.source, item.id);
           if (confirmed.has(key)) return false;
           confirmed.set(key, item);
+          if (isHongguoEntry) shortDramaCandidates.set(key, item);
           return true;
         });
         if (!fresh.length) return;
@@ -5660,100 +5622,89 @@ function PlayPageClient() {
         }
       };
       const createMatcher = () => createPlaySourceMatcher(
-        { title: videoTitleRef.current, year: videoYearRef.current, type: searchType, shortDrama: isHongguoEntry },
+        { title: videoTitleRef.current, year: anime ? initialEpisodeProgressYear : videoYearRef.current, type: searchType, shortDrama: isHongguoEntry, anime },
         (item) => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
         publish
       );
       let matchBatch = createMatcher();
+      let orderedResults: SearchResult[] | undefined;
 
-      const streamed = new Map<string, SearchResult>();
-      const searchParams = new URLSearchParams({ q: query.trim() });
-      let cachedMatches: Promise<SearchResult[]> | undefined;
+      const seen = new Map<string, SearchResult>();
+      const receive = (items: SearchResult[]) => {
+        for (const item of items) seen.set(buildSourceTestKey(item.source, item.id), item);
+        return matchBatch(items);
+      };
+      const search = async (term: string) => {
+        const cached = readPlaySearchCache(term);
+        const cachedMatches = cached && receive(cached.results);
+        if (cached?.status === 'complete') {
+          const matches = await cachedMatches;
+          if (signal.aborted || matches?.length || !isHongguoEntry) return matches ?? [];
+          matchBatch = createMatcher();
+        }
+        const results = await fetchPlaySearch(term, signal, onBatch ? items => { void receive(items); } : undefined, cached?.status === 'complete');
+        const matches = await receive(results);
+        await cachedMatches;
+        if (!signal.aborted) writePlaySearchCache(term, results, 'complete');
+        return matches;
+      };
       try {
         setSourceSearchError(null);
         setSourceSearchLoading(true);
-        const cachedPayload = readSearchCache(query);
-        if (cachedPayload) {
-          setFallbackRecommendations(buildFallbackRecommendations(cachedPayload.results, query));
-          cachedMatches = matchBatch(cachedPayload.results);
-          if (cachedPayload.status === 'complete') {
-            const results = await cachedMatches;
-            if (signal.aborted) return [];
-            if (results.length || !isHongguoEntry) {
-              setHasCompletedSearchRequest(true);
-              setSearchedSources(applyCorrectionsToSources(results));
-              return results;
+        if (anime) {
+          let searchError: unknown;
+          const primary = search(query).catch(error => { searchError = error; });
+          mainlandLookup ??= getMainlandAnimeTitle(bangumiId, searchParams.get('bgmMonth') || '', videoTitle, signal);
+          const domestic = mainlandLookup.then(async record => {
+            if (!record || signal.aborted || finished) return;
+            anime.movie = record.movie;
+            anime.titles.add(animeTitleKey(record.title));
+            await matchBatch(Array.from(seen.values()));
+            return record.title;
+          });
+          // A fast display-title hit can start playback before a cold catalogue lookup finishes.
+          const desiredSources = onBatch ? 2 : 1;
+          await Promise.race([primary, domestic]);
+          if (!signal.aborted && confirmed.size < desiredSources) {
+            const name = await domestic;
+            if (name && !signal.aborted && animeTitleKey(name) !== animeTitleKey(query) && confirmed.size < desiredSources) {
+              try { await search(name); } catch (error) { searchError ??= error; }
             }
-            // A completed aggregate can contain failed sites or missing detail responses.
-            // Give this network search its own detail lookups after a cached miss.
-            matchBatch = createMatcher();
-            searchParams.set('retry', String(Date.now()));
           }
+          await primary;
+          if (searchError && !confirmed.size) throw searchError;
+        } else {
+          orderedResults = await search(query);
         }
-
-        let allResults: SearchResult[] | undefined;
-        const fluidSetting = localStorage.getItem('fluidSearch');
-        const fluidSearch = fluidSetting === null
-          ? (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false
-          : fluidSetting === 'true';
-        if (onBatch && fluidSearch) {
-          try {
-            await streamPlaySources(
-              appendSpecialSourceParam(`/api/search/ws?${searchParams}`),
-              (batch) => {
-                for (const item of batch) streamed.set(buildSourceTestKey(item.source, item.id), item);
-                void matchBatch(batch);
-              },
-              signal
-            );
-            allResults = Array.from(streamed.values()).sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
-          } catch (error) {
-            if (signal.aborted) return [];
-            console.warn('[Play] 流式搜索中断，使用完整搜索', error);
-          }
-        }
-        if (!allResults) {
-          const response = await fetch(appendSpecialSourceParam(`/api/search?${searchParams}`), { signal });
-          if (!response.ok) throw new Error('搜索失败');
-          const data = await response.json();
-          allResults = (data.results || []) as SearchResult[];
-        }
-        const results = await matchBatch(allResults);
-        await cachedMatches;
         if (signal.aborted) return [];
-        writeCompleteSearchCache(query, allResults);
         setHasCompletedSearchRequest(true);
-        setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
-
-        setSearchedSources(applyCorrectionsToSources(results));
-        return results;
       } catch (err) {
         if (signal.aborted) return [];
         setSourceSearchError(err instanceof Error ? err.message : '搜索失败');
-        await cachedMatches;
-        await matchBatch(Array.from(streamed.values()));
-        if (signal.aborted) return [];
-        const results = Array.from(confirmed.values());
-        if (results.length) setSearchedSources(applyCorrectionsToSources(results));
-        return results;
+        await matchBatch(Array.from(seen.values()));
       } finally {
+        if (!signal.aborted) {
+          setFallbackRecommendations(buildFallbackRecommendations(Array.from(seen.values()), query));
+          setSearchedSources(applyCorrectionsToSources(orderedResults ?? Array.from(confirmed.values())));
+        }
         finished = true;
         clearTimeout(flushTimer);
         if (!signal.aborted) setSourceSearchLoading(false);
       }
+      return orderedResults ?? Array.from(confirmed.values());
     };
 
     fetchSourcesDataRef.current = fetchSourcesData;
 
     const getCachedSourcesData = (query: string): SearchResult[] => {
-      const cachedPayload = readSearchCache(query);
+      const cachedPayload = readPlaySearchCache(query);
       if (!cachedPayload) {
         return [];
       }
 
       return applyCorrectionsToSources(
         cachedPayload.results.filter((item) =>
-          matchesPlayTitleAndYear(item, videoTitleRef.current, videoYearRef.current) &&
+          (anime ? matchesAnimeSource(item, anime, initialEpisodeProgressYear) : matchesPlayTitleAndYear(item, videoTitleRef.current, videoYearRef.current)) &&
           (!searchType || inferPlayType(item) === searchType)
         )
       );
@@ -6085,7 +6036,9 @@ function PlayPageClient() {
       if (signal.aborted) return;
       if (isHongguoEntry && detailData.episodes?.length && !isDuanjuVerticalDisabled() && !playSyncRef.current?.isInRoom) {
         const params = new URLSearchParams({ source: detailData.source, id: detailData.id, title: videoTitle || detailData.title,
-          year: detailData.year || '', stype: 'tv', hongguo: hongguoId });
+          stype: 'tv', hongguo: hongguoId });
+        if (initialEpisodeProgressYear) params.set('year', initialEpisodeProgressYear);
+        writePlaySearchCache(videoTitle || detailData.title, [detailData, ...Array.from(shortDramaCandidates.values())], 'partial');
         if (requestedEpisode) params.set('episode', String(await startupEpisode(detailData, detailData.episodes.length)));
         if (signal.aborted) return;
         if (detailData.activeLine) params.set('line', detailData.activeLine);
