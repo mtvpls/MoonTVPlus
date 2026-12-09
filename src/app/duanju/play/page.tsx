@@ -214,6 +214,7 @@ html:has(#djplayer), body:has(#djplayer) { height:100%; overflow:hidden; overscr
 /* 右上角「更多」菜单 */
 #djplayer .menu {
   position:absolute; top: calc(52px + env(safe-area-inset-top, 0px)); right:12px; z-index:7; width:194px;
+  max-height:calc(100% - 64px - env(safe-area-inset-top, 0px)); overflow-y:auto;
   background: rgba(18,20,26,0.96); backdrop-filter: blur(10px);
   border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:6px;
   display:none; box-shadow:0 16px 40px -18px rgba(0,0,0,0.85);
@@ -393,7 +394,7 @@ html:has(#djplayer), body:has(#djplayer) { height:100%; overflow:hidden; overscr
 }
 `;
 
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const EP_PER_PAGE = 50;
 
 function fmtSpeed(v: number): string {
@@ -573,6 +574,7 @@ function EpisodeSlide({
     const video = ref.current;
     if (!video) return;
     try {
+      video.defaultPlaybackRate = speed;
       video.playbackRate = speed;
     } catch {
       /* noop */
