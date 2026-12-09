@@ -26,6 +26,7 @@ import { createPortal } from 'react-dom';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { searchTitleText, videoSearchTerm } from '@/lib/catalog-title-search';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -155,7 +156,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       privateLibraryOnly ? 'private' : '',
     ].filter(Boolean);
     const suffix = suffixParts.length > 0 ? `_${suffixParts.join('_')}` : '';
-    return `search_cache_${query.trim()}${suffix}`;
+    return `search_cache_${privateLibraryOnly ? query.trim() : videoSearchTerm(query)}${suffix}`;
   };
 
   // 从 sessionStorage 获取完整缓存的搜索结果（partial 只给播放页快速启动使用）
@@ -338,10 +339,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
   // 在“无排序”场景用于每个源批次的预排序：完全匹配标题优先，其次年份倒序，未知年份最后
   const sortBatchForNoOrder = (items: SearchResult[]) => {
-    const q = currentQueryRef.current.trim();
+    const q = searchTitleText(currentQueryRef.current);
     return items.slice().sort((a, b) => {
-      const aExact = (a.title || '').trim() === q;
-      const bExact = (b.title || '').trim() === q;
+      const aExact = searchTitleText(a.title || '') === q;
+      const bExact = searchTitleText(b.title || '') === q;
       if (aExact && !bExact) return -1;
       if (!aExact && bExact) return 1;
 
@@ -385,8 +386,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     if (!exactSearch) return true; // 如果未开启精确搜索，不过滤
     if (!query || !title) return true; // 如果没有搜索词或标题，不过滤
 
-    const normalizedTitle = title.toLowerCase();
-    const normalizedQuery = query.toLowerCase();
+    const normalizedTitle = searchTitleText(title);
+    const normalizedQuery = searchTitleText(query);
 
     return normalizedTitle.includes(normalizedQuery);
   };
@@ -697,8 +698,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a.title === searchQuery.trim();
-      const bExactMatch = b.title === searchQuery.trim();
+      const aExactMatch = searchTitleText(a.title) === searchTitleText(searchQuery);
+      const bExactMatch = searchTitleText(b.title) === searchTitleText(searchQuery);
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -737,8 +738,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a[1][0].title === searchQuery.trim();
-      const bExactMatch = b[1][0].title === searchQuery.trim();
+      const aExactMatch = searchTitleText(a[1][0].title) === searchTitleText(searchQuery);
+      const bExactMatch = searchTitleText(b[1][0].title) === searchTitleText(searchQuery);
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -1252,6 +1253,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       setSearchQuery(query);
 
       const trimmed = query.trim();
+      const term = privateLibraryOnly ? trimmed : videoSearchTerm(trimmed);
+      const retry = forceRefresh ? `&retry=${Date.now()}` : '';
 
       // 检查是否有缓存且不是强制刷新
       if (!forceRefresh) {
@@ -1320,7 +1323,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
       if (currentFluidSearch) {
         // 流式搜索：打开新的流式连接
-        const searchUrl = `/api/search/ws?q=${encodeURIComponent(trimmed)}${
+        const searchUrl = `/api/search/ws?q=${encodeURIComponent(term)}${retry}${
           privateLibraryOnly ? '&privateOnly=1' : ''
         }`;
         const es = new EventSource(appendSpecialSourceParam(searchUrl));
@@ -1428,7 +1431,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         };
       } else {
         // 传统搜索：使用普通接口
-        const searchUrl = `/api/search?q=${encodeURIComponent(trimmed)}${
+        const searchUrl = `/api/search?q=${encodeURIComponent(term)}${retry}${
           privateLibraryOnly ? '&privateOnly=1' : ''
         }`;
         fetch(appendSpecialSourceParam(searchUrl))

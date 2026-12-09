@@ -1,3 +1,4 @@
+import { playbackBandwidthRatio } from './playback-bandwidth';
 import {
   buildSourceTestKey,
   getActiveTVBoxBridgeLine,
@@ -13,10 +14,13 @@ export function sourceProbeKey(source: SearchResult) {
   );
 }
 
-function status(info?: SourceVideoInfo) {
-  if (!info) return 1;
-  if (info.unsupported) return 2;
-  return info.hasError ? 3 : 0;
+/** A decoded frame confirms playback, not sustained capacity at the requested rate. */
+export function probeTier(info: SourceVideoInfo | undefined, rate: number) {
+  if (!info) return 3;
+  if (info.frameCheck === 'decode-error') return 5;
+  if (info.unsupported || info.hasError) return info.unsupported ? 4 : 5;
+  if ((playbackBandwidthRatio(info, rate) ?? 0) >= 1) return 0;
+  return probeSpeedKBps(info) > 0 ? 1 : 2;
 }
 
 export function probeSpeedKBps(info?: SourceVideoInfo) {
@@ -24,12 +28,22 @@ export function probeSpeedKBps(info?: SourceVideoInfo) {
   return match ? Number(match[1]) * (match[2] === 'MB' ? 1024 : 1) : 0;
 }
 
-export function compareProbeResults(a?: SourceVideoInfo, b?: SourceVideoInfo) {
-  const order = status(a) - status(b);
-  if (order || !a || !b || status(a) !== 0) return order;
+function resolution(quality: string) {
+  if (quality === '4K') return 2160;
+  if (quality === '2K') return 1440;
+  return parseInt(quality, 10) || 0;
+}
+
+export function compareProbeResults(a?: SourceVideoInfo, b?: SourceVideoInfo, rate = 1) {
+  // Prefer measured bandwidth over a decoded frame with unknown speed.
+  const order = probeTier(a, rate) - probeTier(b, rate);
+  if (order || !a || !b || a.hasError || a.unsupported || a.frameCheck === 'decode-error') return order;
   return (
+    Number(!!a.unstable) - Number(!!b.unstable) ||
     probeSpeedKBps(b) - probeSpeedKBps(a) ||
-    (a.pingTime || Number.MAX_VALUE) - (b.pingTime || Number.MAX_VALUE)
+    Number(!!a.sampledOnly) - Number(!!b.sampledOnly) ||
+    resolution(b.quality) - resolution(a.quality) ||
+    (a.firstFrameMs || a.pingTime || Number.MAX_VALUE) - (b.firstFrameMs || b.pingTime || Number.MAX_VALUE)
   );
 }
 
@@ -38,7 +52,8 @@ export function rankSourceCards(
   sources: SearchResult[],
   results: Map<string, SourceVideoInfo>,
   currentSource?: string,
-  currentId?: string
+  currentId?: string,
+  playbackRate = 1
 ) {
   const current = (s: SearchResult) =>
     s.source === currentSource && s.id === currentId;
@@ -51,7 +66,7 @@ export function rankSourceCards(
       const active = getActiveTVBoxBridgeLine(source) ?? original[0];
       const lines = [...original].sort(
         (a, b) =>
-          compareProbeResults(result(a.name), result(b.name)) ||
+          compareProbeResults(result(a.name), result(b.name), playbackRate) ||
           Number(b.name === active.name) - Number(a.name === active.name)
       );
       const line = current(source) ? active : lines[0];
@@ -68,7 +83,8 @@ export function rankSourceCards(
         Number(current(b)) - Number(current(a)) ||
         compareProbeResults(
           results.get(sourceProbeKey(a)),
-          results.get(sourceProbeKey(b))
+          results.get(sourceProbeKey(b)),
+          playbackRate
         )
     );
 }

@@ -33,6 +33,7 @@ import {
 } from '@/lib/hls-ad-filter.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
 import { restoreTVBoxBridgePlaybackLine } from '@/lib/tvbox-bridge.playback';
+import { searchCatalogTitle } from '@/lib/catalog-title-search';
 import { fetchPlaySearch, readPlaySearchCache, writePlaySearchCache } from '@/lib/play-catalog-search.client';
 import { createPlaySourceMatcher } from '@/lib/play-source-search';
 import { loadBridgeDetail, resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
@@ -1216,24 +1217,35 @@ function DuanjuPlayClient() {
     const match = (items: SearchResult[]) => matchAlternatives(
       items.filter(item => item.source !== detail.source || item.id !== detail.id)
     );
-    const discover = async () => {
-      const cached = readPlaySearchCache(searchTitle);
+    const discover = async (term: string) => {
+      const cached = readPlaySearchCache(term);
       if (cached) {
         const checked = match(cached.results);
         if (cached.status === 'complete') {
-          await checked;
-          if (signal.aborted || verified.size) return;
+          const matches = await checked;
+          if (signal.aborted) return [];
+          // A completed homepage search is still valid when its sole hit is
+          // already playing. Exclude it from the drawer, not from discovery.
+          if (isHongguoEntry) {
+            const hasCurrent = cached.results.some(item =>
+              item.source === detail.source && item.id === detail.id);
+            return hasCurrent ? [detail, ...matches] : matches;
+          }
+          if (matches.length) return matches;
           matchAlternatives = createMatcher();
         }
       }
-      const list = await fetchPlaySearch(searchTitle, signal, items => { void match(items); }, cached?.status === 'complete');
-      if (signal.aborted) return;
-      writePlaySearchCache(searchTitle, list, 'complete');
-      await match(list);
+      const list = await fetchPlaySearch(term, signal, items => { void match(items); }, cached?.status === 'complete');
+      if (signal.aborted) return [];
+      writePlaySearchCache(term, list, 'complete');
+      return match(list);
     };
-    void discover().catch(() => { /* Keep the current source and any confirmed alternatives. */ });
+    const discovery = isHongguoEntry
+      ? searchCatalogTitle(searchTitle, signal, discover)
+      : discover(searchTitle);
+    void discovery.catch(() => { /* Keep the current source and any confirmed alternatives. */ });
     return () => controller.abort();
-  }, [detail, searchTitle, yearParam]);
+  }, [detail, searchTitle, yearParam, isHongguoEntry]);
 
   useEffect(() => {
     let cancelled = false;

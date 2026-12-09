@@ -1,4 +1,4 @@
-import { animeTitleKey } from './mainland-anime-title';
+import { animeTitleKey, canonicalSeasonTitle } from './mainland-anime-title';
 import { inferTVSearchType } from './tv-search';
 import { getTVBoxBridgeLines, isTVBoxBridgeSource } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
@@ -118,9 +118,19 @@ function createPlayDetailLookup(load: (item: SearchResult) => Promise<SearchResu
   };
 }
 
+function playTitleKey(title: string) {
+  const name = title.normalize('NFKC').trim()
+    .replace(/第\s*([零〇一二两三四五六七八九十\d]+)\s*季$/, '第$1季')
+    .replace(/([a-z0-9])(season\s*\d+)$/i, '$1 $2')
+    .replace(/([A-Za-z0-9])(S\d{2,3})$/, '$1 $2');
+  // Retain kana, Hangul and accented letters when comparing compact spellings.
+  return canonicalSeasonTitle(name).toLowerCase().replace(/[^\p{L}\p{N}_]/gu, '');
+}
+
 export function matchesPlayTitleAndYear(item: SearchResult, title: string, year: string) {
   const itemYear = item.year?.trim();
-  return normalizePlayTitle(item.title).toLowerCase() === normalizePlayTitle(title).toLowerCase() &&
+  const expected = playTitleKey(title);
+  return !!expected && playTitleKey(item.title) === expected &&
     (!year || !itemYear || !/^\d{4}$/.test(itemYear) || itemYear === year);
 }
 

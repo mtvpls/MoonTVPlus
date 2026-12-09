@@ -5,6 +5,10 @@ import type { TVBoxBridgeLine } from './tvbox-bridge.shared';
 
 // 播放源测速结果，失败和不支持测速同样作为终态缓存。
 export interface SourceVideoInfo {
+  estimatedSpeed?: boolean;
+  frameCheck?: 'timeout' | 'unconfirmed' | 'decode-error';
+  sampledOnly?: boolean; // 分片已响应，尚未验证首帧
+  unstable?: boolean;
   firstFrameMs?: number;
   quality: string;
   loadSpeed: string;

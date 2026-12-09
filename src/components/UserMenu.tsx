@@ -4209,7 +4209,7 @@ export const UserMenu: React.FC = () => {
                         </button>
                       </div>
                       <p className='text-xs text-gray-500 dark:text-gray-400 italic'>
-                        注：此设置仅对换源面板测速生效，优选播放源时仍使用4秒超时
+                        仅用于换源面板。解析、采样和首帧验证分别计时，不含排队。多个站点共用 HLS 地址或请求有进展时，单阶段最多延长到设置值的两倍。
                       </p>
                     </div>
                   )}

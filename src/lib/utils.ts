@@ -2,6 +2,9 @@
 import bs58 from 'bs58';
 import he from 'he';
 
+import { createAdFilteringHlsLoader } from './hls-ad-filter.client';
+import { mediaTimeout } from './media-timeout';
+import { isCachedFragment } from './playback-bandwidth';
 import { getTmdbImageBaseUrl } from './tmdb-image-base';
 
 export type DoubanImageProxyType =
@@ -695,6 +698,8 @@ export function processVideoUrl(originalUrl: string): string {
  */
 export type SpeedTestErrorType = 'timeout' | 'unreachable';
 
+export class MediaDecodeError extends Error {}
+
 export class SpeedTestError extends Error {
   type: SpeedTestErrorType;
   constructor(type: SpeedTestErrorType, message: string) {
@@ -714,7 +719,9 @@ export async function getVideoResolutionFromM3u8(
   timeoutMs = 6000,
   signal?: AbortSignal,
   quickSample = false,
-  onMediaProgress?: (capacityAtNormalSpeed?: number) => void
+  onMediaProgress?: (capacityAtNormalSpeed?: number) => void,
+  firstFrameOnly = false,
+  adFilter?: { source: string; code: string }
 ): Promise<{
   firstFrameMs: number;
   quality: string; // 如720p、1080p等
@@ -737,11 +744,19 @@ export async function getVideoResolutionFromM3u8(
       let pingTime = 0;
       let firstFrameMs = 0;
 
-      // 绕过浏览器缓存，不改写分片 URL，避免破坏 TVBox / 网盘地址的签名。
+      // Panel verification uses the same loader and ad rules as playback.
+      // Leave the startup probe's fetch/cache behavior unchanged.
       const hls = new Hls({
-        loader: FetchLoader,
-        fetchSetup: (context, initParams) =>
-          new Request(context.url, { ...initParams, cache: 'no-store' }),
+        ...(firstFrameOnly ? {
+          lowLatencyMode: false,
+          loader: adFilter
+            ? createAdFilteringHlsLoader(Hls, () => adFilter.source, () => adFilter.code)
+            : Hls.DefaultConfig.loader,
+        } : {
+          loader: FetchLoader,
+          fetchSetup: (context, initParams) =>
+            new Request(context.url, { ...initParams, cache: 'no-store' }),
+        }),
       });
 
       let actualLoadSpeed = '未知';
@@ -753,7 +768,7 @@ export async function getVideoResolutionFromM3u8(
       let samplingTimeout: ReturnType<typeof setTimeout> | undefined;
       const cleanup = () => {
         settled = true;
-        clearTimeout(timeout);
+        timeout.cancel();
         clearTimeout(samplingTimeout);
         clearTimeout(frameGraceTimer);
         video.onloadeddata = null;
@@ -806,7 +821,7 @@ export async function getVideoResolutionFromM3u8(
       };
 
       // 仅在浏览器已解码画面时允许带着未知网速返回。
-      const timeout = setTimeout(() => {
+      const timeout = mediaTimeout(timeoutMs, () => {
         if (hasVideoFrame) {
           resolveCurrentState();
         } else {
@@ -815,13 +830,14 @@ export async function getVideoResolutionFromM3u8(
             new SpeedTestError('timeout', '等待视频首帧超时')
           );
         }
-      }, timeoutMs);
+      });
       signal?.addEventListener('abort', onAbort, { once: true });
 
       video.onerror = () => {
         if (settled) return;
         const mediaError = video.error;
         cleanup();
+        if (mediaError?.code === 3) return reject(new MediaDecodeError('视频解码失败'));
         reject(
           new SpeedTestError(
             'unreachable',
@@ -838,7 +854,7 @@ export async function getVideoResolutionFromM3u8(
       // 检查是否可以相互满足要求
       const checkAndResolve = () => {
         if (hasVideoFrame && hasSpeedCalculated) {
-          clearTimeout(timeout);
+          timeout.cancel();
           resolveCurrentState();
         }
       };
@@ -865,7 +881,10 @@ export async function getVideoResolutionFromM3u8(
 
       hls.on(Hls.Events.MANIFEST_LOADED, (_event, data) => {
         pingTime = data.stats.loading.first - data.stats.loading.start;
+        if (firstFrameOnly) timeout.progress();
       });
+
+      if (firstFrameOnly) hls.on(Hls.Events.LEVEL_LOADED, timeout.progress);
 
       hls.on(Hls.Events.FRAG_LOADING, (_event, data) => {
         if (data.frag.type === 'main' && data.frag.sn !== 'initSegment') onMediaProgress?.();
@@ -881,6 +900,7 @@ export async function getVideoResolutionFromM3u8(
         )
           return;
 
+        if (firstFrameOnly) timeout.progress();
         const size = data.payload.byteLength;
         const { start, end } = (data.part?.stats || data.frag.stats).loading;
         const loadTime = end - start;
@@ -892,18 +912,7 @@ export async function getVideoResolutionFromM3u8(
         }
 
         // 跨域无 Timing-Allow-Origin 时传输大小为 0，不能据此误判缓存。
-        const fromCache = performance
-          .getEntriesByName(data.part?.url || data.frag.url, 'resource')
-          .some((entry) => {
-            const resource = entry as PerformanceResourceTiming;
-            return (
-              resource.startTime >= start &&
-              resource.startTime <= end &&
-              resource.transferSize === 0 &&
-              resource.decodedBodySize > 0
-            );
-          });
-        if (fromCache) return;
+        if (isCachedFragment(data)) return;
 
         sampledBytes += size;
         sampledLoadTime += loadTime;
@@ -954,6 +963,7 @@ export async function getVideoResolutionFromM3u8(
         if (settled || hasVideoFrame || !video.videoWidth || !video.videoHeight) return;
         hasVideoFrame = true;
         firstFrameMs = Math.round(performance.now() - pingStart);
+        if (firstFrameOnly) return resolveCurrentState();
         if (quickSample) frameGraceTimer = setTimeout(resolveCurrentState, 1000);
         checkAndResolve();
       };
@@ -962,6 +972,7 @@ export async function getVideoResolutionFromM3u8(
     });
   } catch (error) {
     if (
+      error instanceof MediaDecodeError ||
       error instanceof SpeedTestError ||
       (error instanceof Error && error.name === 'AbortError')
     ) {

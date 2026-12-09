@@ -114,12 +114,14 @@ import {
 } from '@/lib/subtitle-converter';
 import { getTMDBImageUrl } from '@/lib/tmdb.search';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SearchResult, SourceVideoInfo } from '@/lib/types';
+import { searchCatalogTitle, videoSearchTerm } from '@/lib/catalog-title-search';
 import { animeSeriesQuery, animeTitleKey, getMainlandAnimeTitle } from '@/lib/mainland-anime-title';
 import { fetchPlaySearch, readPlaySearchCache, writePlaySearchCache } from '@/lib/play-catalog-search.client';
 import { type AnimeSourceIdentity, createPlaySourceMatcher, matchesAnimeSource, inferPlayType, isLazyDetailSource, matchesPlayTitleAndYear, normalizePlayTitle } from '@/lib/play-source-search';
-import { probeSpeedKBps } from '@/lib/source-probe-order';
+import { createEpisodeProbeStore } from '@/lib/episode-probes';
+import { probeSpeedKBps, probeTier, sourceProbeKey } from '@/lib/source-probe-order';
 import { observePlaybackQuality } from '@/lib/playback-quality.client';
-import { playbackBandwidthRatio } from '@/lib/playback-bandwidth';
+import { playbackBandwidthRatio, recordPlayingFragment } from '@/lib/playback-bandwidth';
 import { collectQuickSamples, type SampleMedia } from '@/lib/quick-source-preference';
 import { probeMedia, qualityFromWidth, webProbeSourceType, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
 import { base58Decode, processImageUrl, SpeedTestError } from '@/lib/utils';
@@ -2498,10 +2500,8 @@ function PlayPageClient() {
     return 'balanced';
   });
 
-  // 保存优选时的测速结果，避免EpisodeSelector重复测速
-  const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
-    Map<number, Map<string, SourceVideoInfo>>
-  >(new Map());
+  // 首播、正片和换源面板共享同一集的线路结果。
+  const [probesForEpisode] = useState(createEpisodeProbeStore);
 
   // 当前源的视频信息（用于标题旁边显示）
   const [currentSourceVideoInfo, setCurrentSourceVideoInfo] = useState<{
@@ -3357,20 +3357,11 @@ function PlayPageClient() {
         if (getTVBoxBridgeLines(detail).length) startupDetails.current.set(key, detail);
       }
       setAvailableSources(previous => previous.map(withStartupDetails));
-      const byEpisode = new Map<number, Map<string, SourceVideoInfo>>();
       for (const result of completedResults) {
-        if (!result) continue;
-        const info = byEpisode.get(result.episodeIndex) ?? new Map<string, SourceVideoInfo>();
-        info.set(buildSourceTestKey(result.source.source, result.source.id, result.line), result.testResult);
-        byEpisode.set(result.episodeIndex, info);
+        if (!result || result.episodeIndex < 0) continue;
+        const key = buildSourceTestKey(result.source.source, result.source.id, result.line);
+        probesForEpisode(result.episodeIndex).recordStartup(key, result.testResult);
       }
-      setPrecomputedVideoInfo(previous => {
-        const next = new Map(previous);
-        byEpisode.forEach((info, index) => next.set(index, new Map([
-          ...Array.from(previous.get(index) ?? []), ...Array.from(info)
-        ])));
-        return next;
-      });
 
       const successfulResults = completedResults.filter(
         (result): result is SourceTestResult =>
@@ -3443,13 +3434,9 @@ function PlayPageClient() {
         ),
       }));
 
-      // 有足够带宽的实测样本时，先从这些候选里选。未测出带宽也可以试播。
-      const hasSufficient = ranked.some(result => (result.bandwidthRatio ?? 0) >= 1);
       ranked.sort((a, b) => {
-        if (hasSufficient) {
-          const sufficient = Number((b.bandwidthRatio ?? 0) >= 1) - Number((a.bandwidthRatio ?? 0) >= 1);
-          if (sufficient) return sufficient;
-        }
+        const tier = probeTier(a.testResult, playbackRate) - probeTier(b.testResult, playbackRate);
+        if (tier) return tier;
         if (preferMode === 'speed') {
           const speedDelta = probeSpeedKBps(b.testResult) - probeSpeedKBps(a.testResult);
           if (speedDelta) return speedDelta;
@@ -3744,11 +3731,11 @@ function PlayPageClient() {
     // 下载速度评分 - 基于最大速度线性映射
     const speedScore = (() => {
       const speedStr = testResult.loadSpeed;
-      if (speedStr === '未知' || speedStr === '测量中...') return 30;
+      if (speedStr === '未知' || speedStr === '测量中...') return 0;
 
       // 解析速度值
       const match = speedStr.match(/^([\d.]+)\s*(KB\/s|MB\/s)$/);
-      if (!match) return 30;
+      if (!match) return 0;
 
       const value = parseFloat(match[1]);
       const unit = match[2];
@@ -5596,7 +5583,9 @@ function PlayPageClient() {
     let mainlandLookup: ReturnType<typeof getMainlandAnimeTitle> | undefined;
     const shortDramaCandidates = new Map<string, SearchResult>();
 
-    const fetchSourcesData = async (query: string, onBatch?: SourceBatch): Promise<SearchResult[]> => {
+    const cachedTerms = new Set<string>();
+    const requestedTerms = new Set<string>();
+    const fetchSourcesData = async (query: string, onBatch?: SourceBatch, refresh = false): Promise<SearchResult[]> => {
       // 根据搜索词获取全部源信息
       setHasCompletedSearchRequest(false);
       setFallbackRecommendations([]);
@@ -5637,14 +5626,20 @@ function PlayPageClient() {
         return matchBatch(items);
       };
       const search = async (term: string) => {
-        const cached = readPlaySearchCache(term);
+        const cached = refresh ? null : readPlaySearchCache(term);
         const cachedMatches = cached && receive(cached.results);
         if (cached?.status === 'complete') {
           const matches = await cachedMatches;
-          if (signal.aborted || matches?.length || !isHongguoEntry) return matches ?? [];
+          if (signal.aborted) return [];
+          const primarySeason = !anime && term === videoSearchTerm(query) && animeSeriesQuery(query);
+          if (matches?.length || (!isHongguoEntry && !primarySeason)) {
+            cachedTerms.add(term);
+            return matches ?? [];
+          }
           matchBatch = createMatcher();
         }
-        const results = await fetchPlaySearch(term, signal, onBatch ? items => { void receive(items); } : undefined, cached?.status === 'complete');
+        requestedTerms.add(term);
+        const results = await fetchPlaySearch(term, signal, onBatch ? items => { void receive(items); } : undefined, refresh || cached?.status === 'complete');
         const matches = await receive(results);
         await cachedMatches;
         if (!signal.aborted) writePlaySearchCache(term, results, 'complete');
@@ -5709,6 +5704,10 @@ function PlayPageClient() {
           }
           await Promise.all(searches.values());
           if (searchError) throw searchError;
+        } else if (refresh) {
+          orderedResults = await search(videoSearchTerm(query));
+        } else if (isHongguoEntry || animeSeriesQuery(query) || (!initialLoadParams.source && !initialLoadParams.id && !searchTitle)) {
+          orderedResults = await searchCatalogTitle(query, signal, search);
         } else {
           orderedResults = await search(query);
         }
@@ -5722,7 +5721,7 @@ function PlayPageClient() {
       } finally {
         if (!signal.aborted) {
           setFallbackRecommendations(buildFallbackRecommendations(Array.from(seen.values()), query));
-          setSearchedSources(applyCorrectionsToSources(orderedResults ?? Array.from(confirmed.values())), failed);
+          setSearchedSources(applyCorrectionsToSources(orderedResults ?? Array.from(confirmed.values())), failed || refresh);
         }
         finished = true;
         clearTimeout(flushTimer);
@@ -5731,10 +5730,12 @@ function PlayPageClient() {
       return orderedResults ?? Array.from(confirmed.values());
     };
 
-    fetchSourcesDataRef.current = fetchSourcesData;
+    // A user-requested search bypasses both session and HTTP caches. Keep the
+    // current playback and merge late sources as they arrive.
+    fetchSourcesDataRef.current = query => fetchSourcesData(query, () => undefined, true);
 
     const getCachedSourcesData = (query: string): SearchResult[] => {
-      const cachedPayload = readPlaySearchCache(query);
+      const cachedPayload = readPlaySearchCache(videoSearchTerm(query)) ?? readPlaySearchCache(query);
       if (!cachedPayload) {
         return [];
       }
@@ -5869,15 +5870,32 @@ function PlayPageClient() {
 
       if (streamPreference) {
         let selecting = true;
-        const selection = await preferBestSource([], 'sources', signal, startupEpisode, (onBatch) =>
-          fetchSourcesData(searchTitle || videoTitle, (batch) => {
+        const query = searchTitle || videoTitle;
+        const attempted = new Set<string>();
+        let selection = await preferBestSource([], 'sources', signal, startupEpisode, (onBatch) =>
+          fetchSourcesData(query, (batch) => {
             if (selecting && batch.length) {
               setLoadingStage('preferring');
               setLoadingMessage(preferStrategy === 'full' ? '⚡ 正在完整测速并比较播放源...' : '⚡ 正在优选最佳播放源...');
+              for (const item of batch) attempted.add(buildSourceTestKey(item.source, item.id));
               onBatch(batch);
             }
           })
         ).finally(() => { selecting = false; });
+
+        // A completed search can contain only failed sources. Refresh a cached
+        // list once, or discover by series while still matching the full season.
+        const primary = videoSearchTerm(query);
+        const recovery = cachedTerms.has(primary) ? primary : animeSeriesQuery(query);
+        if (selection?.trial && !signal.aborted && !anime && !isHongguoEntry &&
+            recovery && !requestedTerms.has(recovery)) {
+          const fresh = await preferBestSource([], 'sources', signal, startupEpisode, onBatch =>
+            fetchSourcesData(recovery, batch => onBatch(batch.filter(item =>
+              !attempted.has(buildSourceTestKey(item.source, item.id))
+            )), true)
+          );
+          if (fresh && !fresh.trial) selection = fresh;
+        }
         detailData = selection?.source ?? null;
         selectedLine = selection?.selectedLine;
         trial = !!selection?.trial;
@@ -8427,6 +8445,9 @@ function PlayPageClient() {
 
               // 先暴露真实 m3u8 source，供浏览器的投屏/外部播放器在
               // hls.js 将 video.currentSrc 切换为 blob: URL 前完成识别。
+              hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+                if (video.hls === hls) recordPlayingFragment(hls, data);
+              });
               video.hls = hls;
               ensureVideoSource(video, url);
               hls.loadSource(url);
@@ -10924,14 +10945,17 @@ function PlayPageClient() {
     const source = detailRef.current;
     if (!container || loading || !source || !resolvedVideoKey || resolvedVideoKey !== lastVideoRequestKeyRef.current) return;
     const key = buildSourceTestKey(source.source, source.id, getActiveTVBoxBridgeLine(source)?.name);
-    const tested = precomputedVideoInfo.get(currentEpisodeIndexRef.current);
+    const probes = probesForEpisode(currentEpisodeIndexRef.current);
     return observePlaybackQuality(container, () => {
       if (lastVideoRequestKeyRef.current !== resolvedVideoKey || playSyncRef.current?.shouldDisableControls) return;
-      const alternative = Array.from(tested ?? []).some(([other, info]) =>
-        other !== key && !info.hasError && !info.unsupported);
+      const tested = probes.snapshot();
+      const current = tested.get(key);
+      if (current) probes.set(key, { ...current, unstable: true });
+      const alternative = Array.from(tested).some(([other, info]) =>
+        other !== key && !info.sampledOnly && !info.hasError && !info.unsupported);
       if (alternative) setToast({ message: '当前线路连续卡顿，可在换源面板选择已测通的备线。', type: 'info', onClose: () => setToast(null) });
     });
-  }, [loading, resolvedVideoKey, precomputedVideoInfo]);
+  }, [loading, resolvedVideoKey, probesForEpisode]);
 
   // 当组件卸载时清理定时器、Wake Lock 和播放器资源
   useEffect(() => {
@@ -12274,7 +12298,8 @@ function PlayPageClient() {
                 onRetrySourceSearch={
                   sourceSearchLoading ? undefined : handleRetrySourceActivate
                 }
-                playbackLoading={isVideoLoading && !videoError}
+                playbackLoading={!videoError && (isVideoLoading || !resolvedVideoKey ||
+                  resolvedVideoKey !== lastVideoRequestKeyRef.current)}
                 backgroundSourcesLoading={backgroundSourcesLoading}
                 onBridgeDetail={(filled) => {
                   // 当前就是这张 tvbox 卡：把线路/剧集补进详情，选集与换源才有数据。
@@ -12297,7 +12322,12 @@ function PlayPageClient() {
                       : prev
                   );
                 }}
-                precomputedVideoInfo={precomputedVideoInfo.get(currentEpisodeIndex)}
+                probes={probesForEpisode(currentEpisodeIndex)}
+                playingKey={detail ? sourceProbeKey(detail) : buildSourceTestKey(currentSource, currentId)}
+                playerContainer={artRef}
+                probeAdFilter={blockAdEnabled ? customAdFilterCodeRef : undefined}
+                playbackFailed={!!videoError}
+                collapsed={isEpisodeSelectorCollapsed}
                 useLightTextOnBackdrop={!!tmdbBackdrop}
                 onDanmakuSelect={(selection) => handleDanmakuSelect(selection, true)}
                 onDanmakuEpisodesLoaded={applyDanmakuEpisodes}

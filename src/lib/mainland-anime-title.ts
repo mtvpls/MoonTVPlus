@@ -24,9 +24,13 @@ export function animeSeriesQuery(title: string) {
   return base && base.length >= 2 ? base : undefined;
 }
 
-export function animeTitleKey(title: string) {
+export function canonicalSeasonTitle(title: string) {
   const season = numberedSeason(title);
-  const canonical = season ? `${season.base}第${season.number}季` : title;
+  return season ? `${season.base}第${season.number}季` : title;
+}
+
+export function animeTitleKey(title: string) {
+  const canonical = canonicalSeasonTitle(title);
   return canonical.normalize('NFKC').toLowerCase().replace(/[\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e・·「」『』《》【】、。]/g, '');
 }
 
