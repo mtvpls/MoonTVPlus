@@ -9,7 +9,7 @@ let refreshing: Promise<void> | undefined;
 
 async function refreshLinks() {
   const response = await fetch('https://raw.githubusercontent.com/Rhilip/BangumiExtLinker/master/data/anime_map.json', {
-    signal: AbortSignal.timeout(2400),
+    signal: AbortSignal.timeout(3500),
     cache: 'no-store',
   });
   if (!response.ok) throw new Error('动画条目对照表暂时不可用');
@@ -37,7 +37,7 @@ export async function getLinkedDoubanAnime(id: string) {
   if (!link) return;
   const detail = await fetchDoubanData<{
     id: string; title: string; year: string; subtype: string; genres: string[];
-  }>(`https://m.douban.com/rexxar/api/v2/subject/${link.id}`, 1600);
+  }>(`https://m.douban.com/rexxar/api/v2/subject/${link.id}`, 4500);
   if (String(detail.id) !== link.id || String(detail.year) !== link.year ||
       !detail.genres?.includes('动画') || !detail.title?.trim()) return;
   return { title: detail.title.trim(), type: detail.subtype };

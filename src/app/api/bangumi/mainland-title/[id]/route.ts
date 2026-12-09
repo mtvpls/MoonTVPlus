@@ -37,7 +37,7 @@ async function getDoubanReleaseTitle(release: Release, query: string) {
   const originalKey = (name: string) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
   const expected = originalKey(release.title);
   const url = `https://movie.douban.com/j/subject_suggest?q=${encodeURIComponent(query)}`;
-  const hits = await fetchDoubanData<{ title: string; sub_title: string; year: string }[]>(url, 1600);
+  const hits = await fetchDoubanData<{ title: string; sub_title: string; year: string }[]>(url, 4500);
   const matches = hits.filter(hit => hit.year === year && typeof hit.sub_title === 'string' &&
     originalKey(hit.sub_title) === expected && typeof hit.title === 'string' && hit.title.trim());
   if (matches.length === 1) return matches[0].title.trim();

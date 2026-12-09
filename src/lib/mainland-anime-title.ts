@@ -49,7 +49,8 @@ export async function getMainlandAnimeTitle(id: string, month: string, displayTi
   const cancel = () => controller.abort();
   if (signal.aborted) return;
   signal.addEventListener('abort', cancel, { once: true });
-  const timeout = setTimeout(cancel, 4500);
+  // A cold server can load the ID index before connecting to Douban.
+  const timeout = setTimeout(cancel, 10000);
   try {
     const params = new URLSearchParams({ month, v: '2' });
     const res = await fetch(`/api/bangumi/mainland-title/${id}?${params}`, { signal: controller.signal });
