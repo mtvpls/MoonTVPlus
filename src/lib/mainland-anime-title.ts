@@ -44,27 +44,32 @@ function editionMarkers(title: string) {
   };
 }
 
+export function sameAnimeEdition(displayTitle: string, title: string) {
+  const edition = editionMarkers(displayTitle);
+  const candidate = editionMarkers(title);
+  return (seasonNumber(displayTitle) ?? 1) === (seasonNumber(title) ?? 1) &&
+    (!edition.season || candidate.season) &&
+    edition.arc === candidate.arc && edition.film === candidate.film &&
+    edition.remake === candidate.remake;
+}
+
 export async function getMainlandAnimeTitle(id: string, month: string, displayTitle: string, signal: AbortSignal) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   if (signal.aborted) return;
   signal.addEventListener('abort', cancel, { once: true });
-  // A cold server can load the ID index before connecting to Douban.
-  const timeout = setTimeout(cancel, 10000);
+  // Catalogue metadata is optional. A display-title search can start while this runs.
+  const timeout = setTimeout(cancel, 12000);
   try {
-    const params = new URLSearchParams({ month, v: '2' });
+    const params = new URLSearchParams({ month, v: '3' });
     const res = await fetch(`/api/bangumi/mainland-title/${id}?${params}`, { signal: controller.signal });
     if (!res.ok) return;
     const data = await res.json();
     if (typeof data.title !== 'string' || !data.title.trim() || data.title.length > 160) return;
-    const edition = editionMarkers(displayTitle);
-    const candidate = editionMarkers(data.title);
-    const season = seasonNumber(displayTitle);
-    const domesticSeason = seasonNumber(data.title);
-    if ((season ?? 1) !== (domesticSeason ?? 1)) return;
-    if ((edition.season && !candidate.season) || (edition.arc && !candidate.arc) ||
-        (edition.film && !candidate.film) || (edition.remake && !candidate.remake)) return;
-    return { title: data.title.trim() as string, movie: data.type === 'movie' };
+    if (!sameAnimeEdition(displayTitle, data.title)) return;
+    const releaseTitle = typeof data.releaseTitle === 'string' && data.releaseTitle.length <= 160 &&
+      sameAnimeEdition(displayTitle, data.releaseTitle) ? data.releaseTitle.trim() : undefined;
+    return { title: data.title.trim() as string, movie: data.type === 'movie', releaseTitle };
   } catch {
     return;
   } finally {

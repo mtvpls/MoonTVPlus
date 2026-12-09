@@ -5677,19 +5677,24 @@ function PlayPageClient() {
             if (record) {
               anime.movie = record.movie;
               anime.titles.add(animeTitleKey(record.title));
+              if (record.releaseTitle) anime.titles.add(animeTitleKey(record.releaseTitle));
             }
             const domesticKey = record && animeTitleKey(record.title);
             const distinctTitle = record && domesticKey !== animeTitleKey(query);
             const earlyMatches = matchBatch(Array.from(seen.values()));
-            if (distinctTitle) await searchTitle(record.title);
-            else await searchDisplayTitle();
-            await earlyMatches;
-            if (record && !signal.aborted) {
-              const base = animeSeriesQuery(record.title);
-              // The broader query only discovers candidates. The matcher still requires the full season title.
-              if (base && !Array.from(confirmed.values()).some(item => animeTitleKey(item.title) === domesticKey)) {
-                await searchTitle(base);
-              }
+            const domesticSearch = distinctTitle ? searchTitle(record.title) : searchDisplayTitle();
+            const base = record && animeSeriesQuery(record.title);
+            const releaseBase = record?.releaseTitle && animeSeriesQuery(record.releaseTitle);
+            // When the two catalogues differ at the end of the name, look up
+            // their shared series title too. It is never added as a matching title.
+            const sharedBase = base && releaseBase && base !== releaseBase
+              ? [base, releaseBase].find(term => base.startsWith(term) && releaseBase.startsWith(term))
+              : undefined;
+            const seriesSearch = sharedBase ? searchTitle(sharedBase) : undefined;
+            await Promise.all([earlyMatches, domesticSearch, seriesSearch]);
+            if (base && !sharedBase && !signal.aborted &&
+                !Array.from(confirmed.values()).some(item => animeTitleKey(item.title) === domesticKey)) {
+              await searchTitle(base);
             }
             if (distinctTitle && (preferStrategy === 'full' || confirmed.size < (onBatch ? 2 : 1))) searchDisplayTitle();
           } finally {
