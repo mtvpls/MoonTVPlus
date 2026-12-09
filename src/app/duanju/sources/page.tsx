@@ -32,6 +32,7 @@ const DUANJU_STATE_KEY = 'duanju_state';
 interface DuanjuSnapshot {
   sources: DuanjuSource[];
   sourceOffset?: number;
+  sourcePending?: boolean;
   sourceError?: string;
   nextSourceOffset?: number | null;
   selectedSource: string;
@@ -122,11 +123,12 @@ function DuanjuPageClient() {
       pendingScrollTopRef.current = snapshot.scrollTop;
       setSources(snapshot.sources);
       if (snapshot.nextSourceOffset !== undefined) {
-        skipSourceFetchRef.current = true;
+        const pending = snapshot.sourcePending ?? (snapshot.sourceOffset === snapshot.nextSourceOffset && !snapshot.sourceError);
+        skipSourceFetchRef.current = !pending;
         setSourceOffset(snapshot.sourceOffset ?? 0);
         setSourceError(snapshot.sourceError ?? '');
         setNextSourceOffset(snapshot.nextSourceOffset);
-        setIsLoadingSources(false);
+        setIsLoadingSources(pending);
       }
       setSelectedSource(snapshot.selectedSource);
       setCategories(snapshot.categories);
@@ -161,6 +163,7 @@ function DuanjuPageClient() {
   useEffect(() => {
     snapshotRef.current = {
       sources,
+      sourcePending: isLoadingSources,
       sourceOffset,
       sourceError,
       nextSourceOffset,
@@ -176,6 +179,7 @@ function DuanjuPageClient() {
       scrollTop: 0,
     };
   }, [
+    isLoadingSources,
     sourceOffset,
     sourceError,
     nextSourceOffset,
@@ -247,6 +251,7 @@ function DuanjuPageClient() {
   }, [restoreChecked, sourceOffset, sourceRetry]);
 
   const handleSourceChange = (sourceKey: string) => {
+    if (sourceKey === selectedSource) return;
     const source = sources.find((item) => item.key === sourceKey);
     setSelectedSource(sourceKey);
     setCategories([]);
@@ -555,7 +560,7 @@ function DuanjuPageClient() {
             <div className="mt-2 flex items-center gap-3 px-4 text-sm">
               {sourceError && <button disabled={isLoadingSources} onClick={() => setSourceRetry(v => v + 1)}>重新检查</button>}
               {nextSourceOffset !== null && (
-                <button disabled={isLoadingSources} onClick={() => setSourceOffset(nextSourceOffset)}
+                <button disabled={isLoadingSources} onClick={() => { setIsLoadingSources(true); setSourceOffset(nextSourceOffset); }}
                   className="text-blue-600 disabled:text-gray-500">
                   {isLoadingSources ? '正在检查来源…' : '查找更多短剧来源'}
                 </button>

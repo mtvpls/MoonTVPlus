@@ -41,8 +41,7 @@ export async function GET(request: NextRequest) {
 
     // 站点必须仍然对本用户可用（停用 / 权限回收时立刻失效）
     const sites = await resolveTVBoxBridgeSites(
-      authInfo.username,
-      searchParams.get('special') === '1'
+      authInfo.username, searchParams.get('special') === '1', request.signal, 'throw'
     );
     const site = sites.find((item) => item.siteKey === siteKey);
     if (!site) {

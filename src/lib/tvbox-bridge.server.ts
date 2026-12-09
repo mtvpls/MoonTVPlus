@@ -278,6 +278,10 @@ export async function loadTVBoxBridgeConfig(
   );
 }
 
+export class TVBoxSiteListUnavailableError extends Error {
+  constructor() { super('桥接站点列表暂时不可用，请重试'); }
+}
+
 /** 当前配置的站点列表。读桥接快照，不触发拉取。 */
 export async function listTVBoxBridgeSites(
   endpoint: TVBoxBridgeEndpoint,
@@ -293,7 +297,8 @@ export async function listTVBoxBridgeSites(
     const data = await bridgeJson<{ sites: TVBoxBridgeSite[] }>(endpoint, '/api/sites', {
       signal: controller.signal,
     });
-    return Array.isArray(data.sites) ? data.sites : [];
+    if (!Array.isArray(data.sites)) throw new TVBoxSiteListUnavailableError();
+    return data.sites;
   } finally {
     callerSignal?.removeEventListener('abort', abort);
     deadline.removeEventListener('abort', abort);
@@ -670,7 +675,8 @@ function isSearchableSite(site: TVBoxBridgeSite) {
 export async function resolveTVBoxBridgeSites(
   user?: string,
   specialOnly = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onUnavailable: 'skip' | 'throw' = 'skip'
 ): Promise<TVBoxBridgeResolvedSite[]> {
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!endpoint) return [];
@@ -679,7 +685,11 @@ export async function resolveTVBoxBridgeSites(
   try {
     sites = await listTVBoxBridgeSites(endpoint, signal);
   } catch (error) {
-    console.warn('[TVBoxBridge] 获取站点列表失败，静默降级:', error);
+    console.warn('[TVBoxBridge] 获取站点列表失败:', error);
+    if (onUnavailable === 'throw') {
+      if (signal?.aborted) throw signal.reason;
+      throw new TVBoxSiteListUnavailableError();
+    }
     return [];
   }
 

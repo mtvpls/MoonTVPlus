@@ -1,6 +1,6 @@
 // Match complete titles, retaining kana and other scripts used in original names.
 export function animeTitleKey(title: string) {
-  return title.normalize('NFKC').toLowerCase().replace(/[\s・·:：!！?？「」『』《》【】()[\]（）"'.,，。_-]/g, '');
+  return title.normalize('NFKC').toLowerCase().replace(/[\s\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e・·「」『』《》【】、。]/g, '');
 }
 
 function seasonNumber(title: string) {

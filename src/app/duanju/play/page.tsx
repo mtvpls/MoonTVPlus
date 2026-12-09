@@ -1199,7 +1199,7 @@ function DuanjuPlayClient() {
     const controller = new AbortController();
     const { signal } = controller;
     const verified = new Map<string, SearchResult>();
-    const matchAlternatives = createPlaySourceMatcher(
+    const createMatcher = () => createPlaySourceMatcher(
       { title: searchTitle, type: 'tv', year: yearParam, shortDrama: true },
       item => signal.aborted ? Promise.resolve(undefined) : loadBridgeDetail(item, signal),
       items => {
@@ -1210,6 +1210,7 @@ function DuanjuPlayClient() {
         setSources([detail, ...Array.from(verified.values())]);
       }
     );
+    let matchAlternatives = createMatcher();
     const match = (items: SearchResult[]) => matchAlternatives(
       items.filter(item => item.source !== detail.source || item.id !== detail.id)
     );
@@ -1220,6 +1221,7 @@ function DuanjuPlayClient() {
         if (cached.status === 'complete') {
           await checked;
           if (signal.aborted || verified.size) return;
+          matchAlternatives = createMatcher();
         }
       }
       const list = await fetchPlaySearch(searchTitle, signal, items => { void match(items); }, cached?.status === 'complete');
@@ -1703,6 +1705,7 @@ function DuanjuPlayClient() {
                     speed={speed}
                     register={registerVideo}
                     onFatal={() => {
+                      if (ep !== episodeIndexRef.current) return;
                       // 源彻底拉不动了，别再转圈
                       setVideoLoading(false);
                       showToast('播放失败，可尝试换源');

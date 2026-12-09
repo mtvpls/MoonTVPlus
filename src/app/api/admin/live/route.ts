@@ -69,6 +69,7 @@ export async function POST(request: NextRequest) {
 
         try {
           const nums = await refreshLiveChannels(liveInfo);
+          if (nums === null) return NextResponse.json({ error: '直播源已变更，请刷新后重试' }, { status: 409 });
           liveInfo.channelNumber = nums;
         } catch (error) {
           console.error('刷新直播源失败:', error);
@@ -141,6 +142,7 @@ export async function POST(request: NextRequest) {
         // 刷新频道数
         try {
           const nums = await refreshLiveChannels(editSource);
+          if (nums === null) return NextResponse.json({ error: '直播源已变更，请刷新后重试' }, { status: 409 });
           editSource.channelNumber = nums;
         } catch (error) {
           console.error('刷新直播源失败:', error);

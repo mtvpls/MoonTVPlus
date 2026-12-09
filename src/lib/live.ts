@@ -70,7 +70,7 @@ export interface LiveChannels {
 const cachedLiveChannels: { [key: string]: LiveChannels } = {};
 const cachedLiveRevisions: { [key: string]: string } = {};
 const emptyUntil = new Map<string, number>();
-const liveRefreshes = new Map<string, { revision: string; request: Promise<number> }>();
+const liveRefreshes = new Map<string, { revision: string; request: Promise<number | null> }>();
 const epgRetries = new WeakMap<LiveChannels, { after: number; request?: Promise<void> }>();
 
 function liveRevision(source: LiveSource) {
@@ -107,7 +107,7 @@ export async function getCachedLiveChannels(
   if (!cached || cachedLiveRevisions[key] !== revision ||
       (!cached.channelNumber && (emptyUntil.get(key) ?? 0) <= Date.now())) {
     const count = await refreshLiveChannels(liveInfo);
-    if (count && cachedLiveRevisions[key] === revision && liveInfo.channelNumber !== count) {
+    if (count !== null && cachedLiveRevisions[key] === revision && liveInfo.channelNumber !== count) {
       const config = await getConfig();
       const configured = config.LiveConfig?.find(source => source.key === key);
       if (configured && liveRevision(configured) === revision && cachedLiveRevisions[key] === revision) {
@@ -127,24 +127,52 @@ export async function getCachedLiveChannels(
 
 export async function refreshLiveChannels(
   liveInfo: LiveSource
-): Promise<number> {
+): Promise<number | null> {
   const key = liveInfo.key;
   const revision = liveRevision(liveInfo);
   const pending = liveRefreshes.get(key);
   if (pending?.revision === revision) return pending.request;
   const snapshot = structuredClone(liveInfo);
-  const request = loadLiveChannels(snapshot).then(data => {
-    if (liveRefreshes.get(key)?.request !== request || liveRevision(liveInfo) !== revision) return 0;
+  const current = () => liveRefreshes.get(key)?.request === request && liveRevision(liveInfo) === revision;
+  const request: Promise<number | null> = loadLiveChannels(snapshot).then(data => {
+    if (!current()) return null;
     cachedLiveChannels[key] = data;
     cachedLiveRevisions[key] = revision;
     if (data.channelNumber) emptyUntil.delete(key);
     else emptyUntil.set(key, Date.now() + 30000);
     return data.channelNumber;
+  }, error => {
+    if (!current()) return null;
+    throw error;
   }).finally(() => {
     if (liveRefreshes.get(key)?.request === request) liveRefreshes.delete(key);
   });
   liveRefreshes.set(key, { revision, request });
   return request;
+}
+
+/** Apply counts to the current configuration after all upstream requests finish. */
+export async function refreshEnabledLiveChannelCounts() {
+  const config = await getConfig();
+  const sources = (config.LiveConfig || []).filter(source =>
+    !source.disabled && (!source.tvbox || config.TVBoxBridgeConfig?.Enabled)
+  );
+  const results = await Promise.all(sources.map(async source => {
+    const revision = liveRevision(source);
+    const count = await refreshLiveChannels(source).catch(() => 0);
+    return { key: source.key, revision, count };
+  }));
+  const latest = await getConfig();
+  let changed = false;
+  for (const { key, revision, count } of results) {
+    if (count === null) continue;
+    const source = latest.LiveConfig?.find(item => item.key === key);
+    if (source && !source.disabled && liveRevision(source) === revision && source.channelNumber !== count) {
+      source.channelNumber = count;
+      changed = true;
+    }
+  }
+  if (changed) await db.saveAdminConfig(latest);
 }
 
 async function loadLiveChannels(liveInfo: LiveSource): Promise<LiveChannels> {

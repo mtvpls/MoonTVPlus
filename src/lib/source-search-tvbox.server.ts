@@ -22,7 +22,7 @@ export async function fetchTVBoxSourceSearchPage(input: {
   page?: number;
   signal?: AbortSignal;
 }) {
-  const sites = await resolveTVBoxBridgeSites(input.user, input.specialOnly, input.signal);
+  const sites = await resolveTVBoxBridgeSites(input.user, input.specialOnly, input.signal, 'throw');
   const site = sites.find((item) => item.key === input.source);
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!site || !endpoint) return null;

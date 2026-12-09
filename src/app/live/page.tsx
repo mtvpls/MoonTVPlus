@@ -463,21 +463,19 @@ function LivePageClient() {
   const saveChannelHistory = (source: LiveSource, channel: LiveChannel) => {
     if (!isLivePlayRecordSavingEnabled()) return;
     const selectedAt = Date.now();
-    historyWrites.current = historyWrites.current.then(() =>
-      savePlayRecord(`live_${source.key}`, `live_${channel.id}`, {
-        title: channel.name,
-        source_name: source.name,
-        cover: getLogoUrl(channel.logo, source.key),
-        year: '',
-        index: 1,
-        total_episodes: 1,
-        play_time: 0,
-        total_time: 0,
-        save_time: selectedAt,
-        search_title: '',
-        origin: 'live',
-      })
-    ).catch(err => console.error('保存播放记录失败:', err));
+    void savePlayRecord(`live_${source.key}`, `live_${channel.id}`, {
+      title: channel.name,
+      source_name: source.name,
+      cover: getLogoUrl(channel.logo, source.key),
+      year: '',
+      index: 1,
+      total_episodes: 1,
+      play_time: 0,
+      total_time: 0,
+      save_time: selectedAt,
+      search_title: '',
+      origin: 'live',
+    }, historyWrites).catch(err => console.error('保存播放记录失败:', err));
   };
 
   const fetchChannels = async (source: LiveSource, requestId = ++channelRequestRef.current) => {

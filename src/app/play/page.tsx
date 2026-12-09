@@ -2395,10 +2395,14 @@ function PlayPageClient() {
     return detail ? { ...source, lines: detail.lines, episodes: detail.episodes,
       episodes_titles: detail.episodes_titles, activeLine: detail.activeLine, proxyMode: detail.proxyMode } : source;
   }, []);
-  const setSearchedSources = useCallback((sources: SearchResult[]) => {
-    setAvailableSources(() =>
-      mergeTVBoxBridgePlaybackSources(sources.map(withStartupDetails), detailRef.current)
-    );
+  const setSearchedSources = useCallback((sources: SearchResult[], keepExisting = false) => {
+    setAvailableSources(previous => {
+      const updated = sources.map(withStartupDetails);
+      const merged = keepExisting
+        ? Array.from(new Map([...previous, ...updated].map(item => [buildSourceTestKey(item.source, item.id), item])).values())
+        : updated;
+      return mergeTVBoxBridgePlaybackSources(merged, detailRef.current);
+    });
   }, [withStartupDetails]);
   const [sourceSearchLoading, setSourceSearchLoading] = useState(false);
   const [sourceSearchError, setSourceSearchError] = useState<string | null>(
@@ -2421,16 +2425,13 @@ function PlayPageClient() {
     setSourceSearchError(null);
     setSourceSearchLoading(true);
     try {
-      const sources = await fetchSourcesData(searchTitle || videoTitle);
-      if (sources.length > 0) {
-        setSearchedSources(applyCorrectionsToSources(sources));
-      }
+      await fetchSourcesData(searchTitle || videoTitle);
     } catch (err) {
       console.error('[Play] 重新搜索失败:', err);
     } finally {
       sourceRetryInFlightRef.current = false;
     }
-  }, [searchTitle, setSearchedSources, videoTitle]);
+  }, [searchTitle, videoTitle]);
   const [fallbackRecommendations, setFallbackRecommendations] = useState<PlayFallbackRecommendation[]>([]);
   const [hasCompletedSearchRequest, setHasCompletedSearchRequest] = useState(false);
   const [backgroundSourcesLoading, setBackgroundSourcesLoading] = useState(false);
@@ -5591,7 +5592,7 @@ function PlayPageClient() {
 
     const bangumiId = searchParams.get('bangumi') || '';
     const anime: AnimeSourceIdentity | undefined = /^[1-9]\d{0,9}$/.test(bangumiId)
-      ? { titles: new Set([animeTitleKey(videoTitle)]) } : undefined;
+      ? { titles: new Set([animeTitleKey(videoTitle)]), awaitingType: true } : undefined;
     let mainlandLookup: ReturnType<typeof getMainlandAnimeTitle> | undefined;
     const shortDramaCandidates = new Map<string, SearchResult>();
 
@@ -5617,7 +5618,7 @@ function PlayPageClient() {
         if (!flushTimer) {
           flushTimer = setTimeout(() => {
             flushTimer = undefined;
-            if (!signal.aborted) setSearchedSources(applyCorrectionsToSources(Array.from(confirmed.values())));
+            if (!signal.aborted) setSearchedSources(applyCorrectionsToSources(Array.from(confirmed.values())), true);
           }, 100);
         }
       };
@@ -5628,6 +5629,7 @@ function PlayPageClient() {
       );
       let matchBatch = createMatcher();
       let orderedResults: SearchResult[] | undefined;
+      let failed = false;
 
       const seen = new Map<string, SearchResult>();
       const receive = (items: SearchResult[]) => {
@@ -5670,6 +5672,7 @@ function PlayPageClient() {
             mainlandLookup ??= getMainlandAnimeTitle(bangumiId, searchParams.get('bgmMonth') || '', videoTitle, signal);
             const record = await mainlandLookup;
             if (signal.aborted) return [];
+            anime.awaitingType = false;
             if (record) {
               anime.movie = record.movie;
               anime.titles.add(animeTitleKey(record.title));
@@ -5679,7 +5682,7 @@ function PlayPageClient() {
               const earlyMatches = matchBatch(Array.from(seen.values()));
               await searchTitle(record.title);
               await earlyMatches;
-              if (confirmed.size < (onBatch ? 2 : 1)) searchDisplayTitle();
+              if (preferStrategy === 'full' || confirmed.size < (onBatch ? 2 : 1)) searchDisplayTitle();
             } else {
               searchDisplayTitle();
               await matchBatch(Array.from(seen.values()));
@@ -5688,7 +5691,7 @@ function PlayPageClient() {
             clearTimeout(fallbackTimer);
           }
           await displaySearch;
-          if (searchError && !confirmed.size) throw searchError;
+          if (searchError) throw searchError;
         } else {
           orderedResults = await search(query);
         }
@@ -5696,12 +5699,13 @@ function PlayPageClient() {
         setHasCompletedSearchRequest(true);
       } catch (err) {
         if (signal.aborted) return [];
+        failed = true;
         setSourceSearchError(err instanceof Error ? err.message : '搜索失败');
         await matchBatch(Array.from(seen.values()));
       } finally {
         if (!signal.aborted) {
           setFallbackRecommendations(buildFallbackRecommendations(Array.from(seen.values()), query));
-          setSearchedSources(applyCorrectionsToSources(orderedResults ?? Array.from(confirmed.values())));
+          setSearchedSources(applyCorrectionsToSources(orderedResults ?? Array.from(confirmed.values())), failed);
         }
         finished = true;
         clearTimeout(flushTimer);
@@ -5910,7 +5914,7 @@ function PlayPageClient() {
             }
           });
           const merged = applyCorrectionsToSources(Array.from(mergedSources.values()));
-          if (!signal.aborted) setSearchedSources(merged);
+          if (!signal.aborted) setSearchedSources(merged, true);
           return merged;
         }).catch((err) => {
           console.error('异步获取其他源失败:', err);

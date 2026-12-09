@@ -36,8 +36,8 @@ export async function fetchPlaySearch(query: string, signal: AbortSignal, onBatc
   const params = new URLSearchParams({ q: query.trim() });
   if (retry) params.set('retry', String(Date.now()));
   const fluid = localStorage.getItem('fluidSearch');
+  const found = new Map<string, SearchResult>();
   if (onBatch && (fluid === null ? (window as Window & { RUNTIME_CONFIG?: { FLUID_SEARCH?: boolean } }).RUNTIME_CONFIG?.FLUID_SEARCH !== false : fluid === 'true')) {
-    const found = new Map<string, SearchResult>();
     try {
       await streamPlaySources(appendSpecialSourceParam(`/api/search/ws?${params}`), items => {
         for (const item of items) found.set(JSON.stringify([item.source, item.id]), item);
@@ -52,5 +52,7 @@ export async function fetchPlaySearch(query: string, signal: AbortSignal, onBatc
   if (!response.ok) throw new Error('搜索失败');
   const data = await response.json();
   if (!Array.isArray(data.results)) throw new Error('搜索结果格式错误');
-  return data.results as SearchResult[];
+  if (!found.size) return data.results as SearchResult[];
+  for (const item of data.results as SearchResult[]) found.set(JSON.stringify([item.source, item.id]), item);
+  return Array.from(found.values()).sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0));
 }

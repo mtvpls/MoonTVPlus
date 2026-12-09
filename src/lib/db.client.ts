@@ -839,7 +839,10 @@ async function getAllPlayRecordsRaw(): Promise<Record<string, PlayRecord>> {
     }
   }
 
-  // localstorage 模式
+  return readLocalPlayRecords();
+}
+
+function readLocalPlayRecords(): Record<string, PlayRecord> {
   try {
     const raw = localStorage.getItem(PLAY_RECORDS_KEY);
     if (!raw) return {};
@@ -964,7 +967,8 @@ async function persistPlayRecordRequest(url: string, options: RequestInit) {
 export async function savePlayRecord(
   source: string,
   id: string,
-  record: PlayRecord
+  record: PlayRecord,
+  remoteQueue?: { current: Promise<void> }
 ): Promise<void> {
   const key = generateStorageKey(source, id);
   if (source.startsWith('tvbox:') && !record.line) {
@@ -988,13 +992,20 @@ export async function savePlayRecord(
 
     // 异步同步到数据库
     try {
-      await persistPlayRecordRequest('/api/playrecords', {
+      const persist = () => persistPlayRecordRequest('/api/playrecords', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ key, record }),
       });
+      if (remoteQueue) {
+        const next = remoteQueue.current.then(persist);
+        remoteQueue.current = next.catch(() => undefined);
+        await next;
+      } else {
+        await persist();
+      }
     } catch (err) {
       // 播放记录以用户体验为优先：保留已经写入的本地缓存，避免切集后记忆进度被回滚。
       console.warn('同步播放记录重试失败，保留本地缓存:', err);
@@ -1009,7 +1020,7 @@ export async function savePlayRecord(
   }
 
   try {
-    const allRecords = await getAllPlayRecordsRaw();
+    const allRecords = readLocalPlayRecords();
     if (source.startsWith('tvbox:') && !record.line && allRecords[key]?.line) {
       record = { ...record, line: allRecords[key].line };
     }

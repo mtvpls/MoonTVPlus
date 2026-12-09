@@ -136,6 +136,7 @@ function catalogTitle(title: string) {
 export interface AnimeSourceIdentity {
   titles: Set<string>;
   movie?: boolean;
+  awaitingType?: boolean;
 }
 
 export function matchesAnimeSource(item: SearchResult, anime: AnimeSourceIdentity, year: string) {
@@ -143,7 +144,7 @@ export function matchesAnimeSource(item: SearchResult, anime: AnimeSourceIdentit
   const category = [item.type_name, item.class].filter(Boolean).join(' ');
   if (/真人/.test(category)) return false;
   if (!/动漫|動畫|动画|動漫|anime/i.test(category) && /日剧|美剧|韩国剧|国产剧|综艺|电视剧/.test(category)) return false;
-  if (anime.movie !== true && /电影|劇場版|剧场版|movie|film/i.test(category)) return false;
+  if ((anime.movie === false || anime.awaitingType) && /电影|劇場版|剧场版|movie|film/i.test(category)) return false;
   const sourceYear = item.year?.trim();
   return !year || !sourceYear || !/^\d{4}$/.test(sourceYear) || sourceYear === year;
 }
