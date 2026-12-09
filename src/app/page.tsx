@@ -717,6 +717,7 @@ function HomeClient() {
                           douban_id={anime.id}
                           rate={anime.rating?.score?.toFixed(1) || ''}
                           year={anime.air_date?.split('-')?.[0] || ''}
+                          bangumiDate={anime.air_date}
                           isBangumi={true}
                         />
                       </div>

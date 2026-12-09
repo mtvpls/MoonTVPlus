@@ -5653,25 +5653,41 @@ function PlayPageClient() {
         setSourceSearchLoading(true);
         if (anime) {
           let searchError: unknown;
-          const primary = search(query).catch(error => { searchError = error; });
-          mainlandLookup ??= getMainlandAnimeTitle(bangumiId, searchParams.get('bgmMonth') || '', videoTitle, signal);
-          const domestic = mainlandLookup.then(async record => {
-            if (!record || signal.aborted || finished) return;
-            anime.movie = record.movie;
-            anime.titles.add(animeTitleKey(record.title));
-            await matchBatch(Array.from(seen.values()));
-            return record.title;
+          const searchTitle = (term: string) => search(term).catch(error => {
+            searchError = error;
           });
-          // A fast display-title hit can start playback before a cold catalogue lookup finishes.
-          const desiredSources = onBatch ? 2 : 1;
-          await Promise.race([primary, domestic]);
-          if (!signal.aborted && confirmed.size < desiredSources) {
-            const name = await domestic;
-            if (name && !signal.aborted && animeTitleKey(name) !== animeTitleKey(query) && confirmed.size < desiredSources) {
-              try { await search(name); } catch (error) { searchError ??= error; }
+          let displaySearch: Promise<SearchResult[] | void> | undefined;
+          const searchDisplayTitle = () => {
+            if (!signal.aborted) displaySearch ??= searchTitle(query);
+          };
+
+          // Give the verified domestic name a head start. A slow catalogue or
+          // empty search must not leave the player idle while sources are available.
+          const fallbackTimer = setTimeout(() => {
+            if (!confirmed.size) searchDisplayTitle();
+          }, 500);
+          try {
+            mainlandLookup ??= getMainlandAnimeTitle(bangumiId, searchParams.get('bgmMonth') || '', videoTitle, signal);
+            const record = await mainlandLookup;
+            if (signal.aborted) return [];
+            if (record) {
+              anime.movie = record.movie;
+              anime.titles.add(animeTitleKey(record.title));
             }
+            if (record && animeTitleKey(record.title) !== animeTitleKey(query)) {
+              // Recheck early display-title responses against the newly verified title.
+              const earlyMatches = matchBatch(Array.from(seen.values()));
+              await searchTitle(record.title);
+              await earlyMatches;
+              if (confirmed.size < (onBatch ? 2 : 1)) searchDisplayTitle();
+            } else {
+              searchDisplayTitle();
+              await matchBatch(Array.from(seen.values()));
+            }
+          } finally {
+            clearTimeout(fallbackTimer);
           }
-          await primary;
+          await displaySearch;
           if (searchError && !confirmed.size) throw searchError;
         } else {
           orderedResults = await search(query);
