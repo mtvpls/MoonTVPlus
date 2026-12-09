@@ -495,6 +495,15 @@ function EpisodeSlide({
       return false;
     };
 
+    const onNativeError = () => {
+      if (!cancelled && !handleFatal()) onFatal();
+    };
+    const playNative = (mediaUrl: string) => {
+      video.addEventListener('error', onNativeError, { once: true });
+      video.src = mediaUrl;
+      if (playRef.current) void video.play().catch(() => undefined);
+    };
+
     (async () => {
       const playback = activeUrl.startsWith('/api/tvbox-bridge/play?')
         ? await resolveTVBoxBridgePlaybackUrl(activeUrl) : { url: activeUrl, mediaType: undefined };
@@ -517,7 +526,13 @@ function EpisodeSlide({
           });
           hlsRef.current = hls;
           hls.on(Hls.Events.ERROR, (_e: unknown, data: { fatal?: boolean }) => {
-            if (data?.fatal && !handleFatal()) onFatal();
+            if (!data?.fatal || cancelled || !hls) return;
+            const failed = hls;
+            hls = null;
+            hlsRef.current = null;
+            failed.destroy();
+            if (video.canPlayType('application/vnd.apple.mpegurl')) playNative(mediaUrl);
+            else if (!handleFatal()) onFatal();
           });
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             if (playRef.current) video.play().catch(() => {});
@@ -527,8 +542,7 @@ function EpisodeSlide({
           return;
         }
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = mediaUrl;
-          if (playRef.current) video.play().catch(() => {});
+          playNative(mediaUrl);
           return;
         }
         onFatal();
@@ -539,6 +553,7 @@ function EpisodeSlide({
     })().catch(() => { if (!cancelled && !handleFatal()) onFatal(); });
     return () => {
       cancelled = true;
+      video.removeEventListener('error', onNativeError);
       if (hls) {
         try {
           hls.destroy();

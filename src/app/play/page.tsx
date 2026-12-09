@@ -2527,6 +2527,15 @@ function PlayPageClient() {
   >('initing');
   const [videoError, setVideoError] = useState<string | null>(null);
   const videoErrorRetryRef = useRef<(() => Promise<void>) | null>(null);
+  const previousSwitchError = useRef<{ message: string; retry: (() => Promise<void>) | null } | null>(null);
+  const beginSwitch = (request: number) => {
+    if (pendingSwitch.current === null) {
+      previousSwitchError.current = videoError ? { message: videoError, retry: videoErrorRetryRef.current } : null;
+    }
+    pendingSwitch.current = request;
+    videoErrorRetryRef.current = null;
+    setVideoError(null);
+  };
   // 直链播放时 CORS 失败的原始 URL，用于显示"使用代理播放"按钮
   const [corsFailedUrl, setCorsFailedUrl] = useState<string | null>(null);
   // 标记当前视频是否已经尝试过代理（防止 415→直连→失败→代理 的无限循环）
@@ -6175,7 +6184,10 @@ function PlayPageClient() {
         console.error('读取播放记录失败:', err);
       }
 
-      if (!trial) await persistTVBoxPlaybackLine(detailData, currentEpisodeIndexRef.current);
+      if (!trial) {
+        const selected = detailData;
+        void queuePlayerWrite(recordWrites, () => persistTVBoxPlaybackLine(selected, initialIndex));
+      }
       if (isTVBoxBridgeSource(detailData.source)) {
         printLinePreferenceLog('播放线路已应用', {
           source: detailData.source,
@@ -6353,7 +6365,7 @@ function PlayPageClient() {
     selectedDetail?: SearchResult | Promise<SearchResult | null>
   ) => {
     const request = ++switchRequest.current;
-    pendingSwitch.current = request;
+    beginSwitch(request);
     try {
       // 标记正在换源，防止 title 变化触发页面刷新
       isSourceChangingRef.current = true;
@@ -6361,8 +6373,6 @@ function PlayPageClient() {
       // 显示换源加载状态
       setVideoLoadingStage('sourceChanging');
       setIsVideoLoading(true);
-      setVideoError(null);
-      videoErrorRetryRef.current = null;
       setCorsFailedUrl(null);
       proxyAttemptedRef.current = false;
 
@@ -6607,13 +6617,22 @@ function PlayPageClient() {
       if (pendingSwitch.current !== null) {
         pendingSwitch.current = null;
         isSourceChangingRef.current = false;
-        if (!episodeTransitionRef.current && artPlayerRef.current?.video?.readyState >= 2) setIsVideoLoading(false);
+        const previous = previousSwitchError.current;
+        previousSwitchError.current = null;
+        if (previous) {
+          videoErrorRetryRef.current = previous.retry;
+          setVideoError(previous.message);
+          setIsVideoLoading(false);
+        } else if (!videoUrl) {
+          setVideoLoadingStage('initing');
+          await updateVideoUrl(current, currentEpisodeIndexRef.current);
+        } else if (!episodeTransitionRef.current) {
+          setIsVideoLoading(false);
+        }
       }
       return;
     }
-    pendingSwitch.current = request;
-    videoErrorRetryRef.current = null;
-    setVideoError(null);
+    beginSwitch(request);
     setVideoLoadingStage('sourceChanging');
     setIsVideoLoading(true);
 

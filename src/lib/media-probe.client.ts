@@ -178,7 +178,10 @@ export async function probeMedia(
   const { default: Hls } = await import('hls.js');
   if (Hls.isSupported()) {
     try {
-      return await getVideoResolutionFromM3u8(playback.url, timeLeft(), signal, playback.quickSample, playback.onMediaProgress);
+      const remaining = timeLeft();
+      // Reserve up to two seconds for native HLS within the panel's overall deadline.
+      const nativeBudget = nativeHls && playback.deadline !== undefined ? Math.min(2000, remaining / 3) : 0;
+      return await getVideoResolutionFromM3u8(playback.url, remaining - nativeBudget, signal, playback.quickSample, playback.onMediaProgress);
     } catch (error) {
       if (signal?.aborted || !nativeHls) throw error;
     }

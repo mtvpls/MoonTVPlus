@@ -281,13 +281,23 @@ export async function loadTVBoxBridgeConfig(
 /** 当前配置的站点列表。读桥接快照，不触发拉取。 */
 export async function listTVBoxBridgeSites(
   endpoint: TVBoxBridgeEndpoint,
-  signal = AbortSignal.timeout(5000)
+  callerSignal?: AbortSignal
 ): Promise<TVBoxBridgeSite[]> {
-  const data = await bridgeJson<{
-    configUrl: string | null;
-    sites: TVBoxBridgeSite[];
-  }>(endpoint, '/api/sites', { signal });
-  return Array.isArray(data.sites) ? data.sites : [];
+  const deadline = AbortSignal.timeout(5000);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (callerSignal?.aborted) abort();
+  callerSignal?.addEventListener('abort', abort, { once: true });
+  deadline.addEventListener('abort', abort, { once: true });
+  try {
+    const data = await bridgeJson<{ sites: TVBoxBridgeSite[] }>(endpoint, '/api/sites', {
+      signal: controller.signal,
+    });
+    return Array.isArray(data.sites) ? data.sites : [];
+  } finally {
+    callerSignal?.removeEventListener('abort', abort);
+    deadline.removeEventListener('abort', abort);
+  }
 }
 
 /** 只读当前订阅的直播源，不初始化代理或重新加载订阅。 */

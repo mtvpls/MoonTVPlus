@@ -31,6 +31,8 @@ const DUANJU_STATE_KEY = 'duanju_state';
 
 interface DuanjuSnapshot {
   sources: DuanjuSource[];
+  sourceOffset?: number;
+  sourceError?: string;
   nextSourceOffset?: number | null;
   selectedSource: string;
   categories: CategoryNode[];
@@ -121,6 +123,8 @@ function DuanjuPageClient() {
       setSources(snapshot.sources);
       if (snapshot.nextSourceOffset !== undefined) {
         skipSourceFetchRef.current = true;
+        setSourceOffset(snapshot.sourceOffset ?? 0);
+        setSourceError(snapshot.sourceError ?? '');
         setNextSourceOffset(snapshot.nextSourceOffset);
         setIsLoadingSources(false);
       }
@@ -157,6 +161,8 @@ function DuanjuPageClient() {
   useEffect(() => {
     snapshotRef.current = {
       sources,
+      sourceOffset,
+      sourceError,
       nextSourceOffset,
       selectedSource,
       categories,
@@ -170,6 +176,8 @@ function DuanjuPageClient() {
       scrollTop: 0,
     };
   }, [
+    sourceOffset,
+    sourceError,
     nextSourceOffset,
     sources,
     selectedSource,
@@ -219,15 +227,15 @@ function DuanjuPageClient() {
         const list = data.data as DuanjuSource[];
         setNextSourceOffset(data.nextOffset ?? null);
         setSources(prev => Array.from(new Map(
-          [...(sourceOffset ? prev : []), ...list].map(source => [source.key, source])
+          [...prev, ...list].map(source => [source.key, source])
         ).values()));
         if (list.length) {
           setSelectedSource(prev => {
-            if (prev && (sourceOffset > 0 || list.some(source => source.key === prev))) return prev;
+            if (prev) return prev;
             return list[0].key;
           });
         }
-        if (!list.length && data.failed) setSourceError('部分站点未能返回分类，可以重试或继续查找。');
+        if (data.failed > 0) setSourceError('部分站点未能返回分类，可以重试或继续查找。');
       } catch (error) {
         if (!controller.signal.aborted) setSourceError(error instanceof Error ? error.message : '加载短剧来源失败');
       } finally {

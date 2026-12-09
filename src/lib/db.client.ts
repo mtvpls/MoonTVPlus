@@ -744,6 +744,7 @@ export async function fetchWithAuth(
           // 调用 logout 接口
           try {
             await fetch('/api/logout', {
+              signal: options?.signal,
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
             });

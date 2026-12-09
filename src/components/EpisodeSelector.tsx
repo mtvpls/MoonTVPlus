@@ -317,6 +317,35 @@ interface EpisodeSelectorProps {
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
 }
 
+interface BridgeDetailRequest {
+  request: Promise<SearchResult | null>;
+  controller: AbortController;
+  forPlayback: boolean;
+}
+
+function waitForBridgeDetail(entry: BridgeDetailRequest, timeout: number, signal?: AbortSignal) {
+  if (!signal) {
+    entry.forPlayback = true;
+    return entry.request;
+  }
+  return new Promise<SearchResult | null>((resolve, reject) => {
+    const stop = (error: Error) => {
+      cleanup();
+      reject(error);
+      if (!entry.forPlayback) entry.controller.abort();
+    };
+    const cancel = () => stop(new DOMException('测速已取消', 'AbortError'));
+    const timer = setTimeout(() => stop(new Error('获取线路详情超时')), timeout);
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    };
+    if (signal.aborted) return cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    entry.request.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+  });
+}
+
 /**
  * 选集组件，支持分页、自动滚动聚焦当前分页标签，以及换源功能。
  */
@@ -707,7 +736,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
    * 换源列表里的卡片大多来自搜索结果，测速前要先补一次详情，否则既没有线路、
    * 也没有可测的播放地址。结果做进程内缓存，详情是懒加载且各卡片共用同一 id。
    */
-  const bridgeDetailCacheRef = useRef(new Map<string, { request: Promise<SearchResult | null>; controller: AbortController; forPlayback: boolean }>());
+  const bridgeDetailCacheRef = useRef(new Map<string, BridgeDetailRequest>());
   /** 已拿到的详情（同步可读），getSourceTestEntries 同步展开线路用 */
   const bridgeDetailMapRef = useRef<Map<string, SearchResult>>(new Map());
   const [bridgeExpandTick, setBridgeExpandTick] = useState(0);
@@ -733,8 +762,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         : `${source.source}-${source.id}`;
       const cached = bridgeDetailCacheRef.current.get(cacheKey);
       if (cached && !cached.controller.signal.aborted) {
-        if (!probeSignal) cached.forPlayback = true;
-        return cached.request;
+        return waitForBridgeDetail(cached, speedTestTimeout, probeSignal);
       }
       const controller = new AbortController();
 
@@ -805,15 +833,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
       const entry = { request, controller, forPlayback: !probeSignal };
       bridgeDetailCacheRef.current.set(cacheKey, entry);
-      const cancel = () => { if (!entry.forPlayback) controller.abort(); };
-      // Keep the full detail timeout for a real source switch that adopted this request.
-      const probeTimeout = probeSignal ? setTimeout(cancel, speedTestTimeout) : undefined;
-      if (probeSignal?.aborted) cancel();
-      probeSignal?.addEventListener('abort', cancel, { once: true });
-      return request.finally(() => {
-        clearTimeout(probeTimeout);
-        probeSignal?.removeEventListener('abort', cancel);
-      });
+      return waitForBridgeDetail(entry, speedTestTimeout, probeSignal);
     },
     [speedTestTimeout]
   );
