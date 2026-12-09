@@ -37,6 +37,7 @@ interface DuanjuSnapshot {
   nextSourceOffset?: number | null;
   selectedSource: string;
   categories: CategoryNode[];
+  categoriesLoaded?: boolean;
   selectedParentCategory: string;
   selectedCategory: string;
   videos: SearchResult[];
@@ -90,7 +91,9 @@ function DuanjuPageClient() {
   const skipSourceFetchRef = useRef(false);
   const [sources, setSources] = useState<DuanjuSource[]>([]);
   const [selectedSource, setSelectedSource] = useState('');
-  const [categories, setCategories] = useState<CategoryNode[]>([]);
+  // null 表示尚未成功取得分类，空数组表示来源已确认没有分类。
+  const [loadedCategories, setCategories] = useState<CategoryNode[] | null>(null);
+  const categories = loadedCategories ?? [];
   const [selectedParentCategory, setSelectedParentCategory] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [videoError, setVideoError] = useState('');
@@ -107,8 +110,6 @@ function DuanjuPageClient() {
   const sourceScrollContainerRef = useRef<HTMLDivElement>(null);
   const snapshotRef = useRef<DuanjuSnapshot | null>(null);
   const pendingScrollTopRef = useRef<number | null>(null);
-  // 恢复时需要跳过一次「拉取分类」和「拉取列表」
-  const skipCategoryFetchRef = useRef(false);
   const skipVideoFetchRef = useRef(false);
   const isDraggingRef = useRef(false);
   const startXRef = useRef(0);
@@ -118,7 +119,6 @@ function DuanjuPageClient() {
   useIsomorphicLayoutEffect(() => {
     const snapshot = consumeSnapshot();
     if (snapshot) {
-      skipCategoryFetchRef.current = true;
       skipVideoFetchRef.current = true;
       pendingScrollTopRef.current = snapshot.scrollTop;
       setSources(snapshot.sources);
@@ -131,7 +131,9 @@ function DuanjuPageClient() {
         setIsLoadingSources(pending);
       }
       setSelectedSource(snapshot.selectedSource);
-      setCategories(snapshot.categories);
+      // 旧快照中只有非空分类能确定当时已加载完成。
+      const loaded = snapshot.categoriesLoaded ?? snapshot.categories.length > 0;
+      setCategories(loaded ? snapshot.categories : null);
       // 旧快照没有一级分类时，从已选分类反推
       setSelectedParentCategory(
         snapshot.selectedParentCategory ||
@@ -168,7 +170,8 @@ function DuanjuPageClient() {
       sourceError,
       nextSourceOffset,
       selectedSource,
-      categories,
+      categories: loadedCategories ?? [],
+      categoriesLoaded: loadedCategories !== null,
       selectedParentCategory,
       selectedCategory,
       videos,
@@ -185,7 +188,7 @@ function DuanjuPageClient() {
     nextSourceOffset,
     sources,
     selectedSource,
-    categories,
+    loadedCategories,
     selectedParentCategory,
     selectedCategory,
     videos,
@@ -273,7 +276,7 @@ function DuanjuPageClient() {
     if (sourceKey === selectedSource) return;
     const source = sources.find((item) => item.key === sourceKey);
     setSelectedSource(sourceKey);
-    setCategories([]);
+    setCategories(null);
     setSelectedParentCategory('');
     // 先用采集源标记的短剧分类直接拉列表，分类加载后再细化选择
     resetVideoList(source?.typeId || '');
@@ -281,13 +284,7 @@ function DuanjuPageClient() {
 
   // 当选择的源变化时，加载该源的短剧分类（含二级分类）
   useEffect(() => {
-    if (!restoreChecked || !selectedSource) return;
-
-    // 恢复场景下分类与列表都来自快照，无需重新拉取
-    if (skipCategoryFetchRef.current) {
-      skipCategoryFetchRef.current = false;
-      return;
-    }
+    if (!restoreChecked || !selectedSource || loadedCategories !== null) return;
 
     const controller = new AbortController();
     const fetchCategories = async () => {
@@ -303,7 +300,6 @@ function DuanjuPageClient() {
           setCategories(list);
           if (list.length === 0) {
             setSelectedParentCategory('');
-            handleCategoryChange('');
             return;
           }
 
@@ -351,7 +347,7 @@ function DuanjuPageClient() {
 
     fetchCategories();
     return () => controller.abort();
-  }, [restoreChecked, selectedSource]);
+  }, [restoreChecked, selectedSource, loadedCategories]);
 
   // 切换一级分类（类型）时，落到该类型下第一个子分类并重置到第一页
   const handleParentCategoryChange = (value: string) => {
