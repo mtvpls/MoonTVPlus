@@ -5655,14 +5655,18 @@ function PlayPageClient() {
         setSourceSearchLoading(true);
         if (anime) {
           let searchError: unknown;
-          const searchTitle = (term: string) => search(term).catch(error => {
-            searchError = error;
-          });
-          let displaySearch: Promise<SearchResult[] | void> | undefined;
-          const searchDisplayTitle = () => {
-            if (!signal.aborted) displaySearch ??= searchTitle(query);
-            return displaySearch;
+          const searches = new Map<string, Promise<SearchResult[] | void>>();
+          const searchTitle = (term: string) => {
+            const key = animeTitleKey(term);
+            const existing = searches.get(key);
+            if (existing || signal.aborted) return existing;
+            const task = search(term).catch(error => { searchError = error; });
+            searches.set(key, task);
+            return task;
           };
+          const hasTitle = (key: string) =>
+            Array.from(confirmed.values()).some(item => animeTitleKey(item.title) === key);
+          const searchDisplayTitle = () => searchTitle(query);
 
           // Give the verified domestic name a head start. A slow catalogue or
           // empty search must not leave the player idle while sources are available.
@@ -5692,15 +5696,18 @@ function PlayPageClient() {
               : undefined;
             const seriesSearch = sharedBase ? searchTitle(sharedBase) : undefined;
             await Promise.all([earlyMatches, domesticSearch, seriesSearch]);
-            if (base && !sharedBase && !signal.aborted &&
-                !Array.from(confirmed.values()).some(item => animeTitleKey(item.title) === domesticKey)) {
+            if (base && !sharedBase && domesticKey && !hasTitle(domesticKey)) {
               await searchTitle(base);
+            }
+            if (record?.releaseTitle && domesticKey && !hasTitle(domesticKey) &&
+                !hasTitle(animeTitleKey(record.releaseTitle))) {
+              await searchTitle(record.releaseTitle);
             }
             if (distinctTitle && (preferStrategy === 'full' || confirmed.size < (onBatch ? 2 : 1))) searchDisplayTitle();
           } finally {
             clearTimeout(fallbackTimer);
           }
-          await displaySearch;
+          await Promise.all(searches.values());
           if (searchError) throw searchError;
         } else {
           orderedResults = await search(query);

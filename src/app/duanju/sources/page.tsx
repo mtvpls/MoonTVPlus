@@ -250,6 +250,25 @@ function DuanjuPageClient() {
     return () => controller.abort();
   }, [restoreChecked, sourceOffset, sourceRetry]);
 
+  const loadSourceBatch = (offset: number) => {
+    setIsLoadingSources(true);
+    if (offset === sourceOffset) setSourceRetry(prev => prev + 1);
+    else setSourceOffset(offset);
+  };
+
+  const resetVideoList = (category: string) => {
+    setSelectedCategory(category);
+    setCurrentPage(1);
+    setVideos([]);
+    setVideoError('');
+    setHasMore(true);
+    setIsLoadingVideos(Boolean(category));
+  };
+
+  const handleCategoryChange = (value: string) => {
+    if (value !== selectedCategory) resetVideoList(value);
+  };
+
   const handleSourceChange = (sourceKey: string) => {
     if (sourceKey === selectedSource) return;
     const source = sources.find((item) => item.key === sourceKey);
@@ -257,10 +276,7 @@ function DuanjuPageClient() {
     setCategories([]);
     setSelectedParentCategory('');
     // 先用采集源标记的短剧分类直接拉列表，分类加载后再细化选择
-    setSelectedCategory(source?.typeId || '');
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
+    resetVideoList(source?.typeId || '');
   };
 
   // 当选择的源变化时，加载该源的短剧分类（含二级分类）
@@ -287,7 +303,7 @@ function DuanjuPageClient() {
           setCategories(list);
           if (list.length === 0) {
             setSelectedParentCategory('');
-            setSelectedCategory('');
+            handleCategoryChange('');
             return;
           }
 
@@ -308,17 +324,17 @@ function DuanjuPageClient() {
                 preferredPid && ids.has(preferredPid) ? preferredPid : preferred
               );
               // 与切换类型的行为保持一致：选中有子分类的类型时落到第一个子分类
-              setSelectedCategory(
+              handleCategoryChange(
                 children.length > 0 ? children[0].id : preferred
               );
             } else {
               setSelectedParentCategory('');
-              setSelectedCategory(preferred);
+              handleCategoryChange(preferred);
             }
           } else {
             const { parent, category } = pickDefaultSelection(list);
             setSelectedParentCategory(multiParent ? parent : '');
-            setSelectedCategory(category);
+            handleCategoryChange(category);
           }
         }
       } catch (error) {
@@ -328,7 +344,7 @@ function DuanjuPageClient() {
         const source = sources.find((item) => item.key === selectedSource);
         if (source?.typeId) {
           setSelectedParentCategory('');
-          setSelectedCategory(source.typeId);
+          handleCategoryChange(source.typeId);
         }
       }
     };
@@ -339,20 +355,10 @@ function DuanjuPageClient() {
 
   // 切换一级分类（类型）时，落到该类型下第一个子分类并重置到第一页
   const handleParentCategoryChange = (value: string) => {
+    if (value === selectedParentCategory) return;
     setSelectedParentCategory(value);
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
     const children = getChildCategories(categories, value);
-    setSelectedCategory(children.length > 0 ? children[0].id : value);
-  };
-
-  // 切换分类时，重置到第一页
-  const handleCategoryChange = (value: string) => {
-    setSelectedCategory(value);
-    setCurrentPage(1);
-    setVideos([]);
-    setHasMore(true);
+    handleCategoryChange(children.length > 0 ? children[0].id : value);
   };
 
   // 分类展示形态：多个一级分类时为「类型 → 分类」联动；
@@ -558,9 +564,9 @@ function DuanjuPageClient() {
               </div>
             )}
             <div className="mt-2 flex items-center gap-3 px-4 text-sm">
-              {sourceError && <button disabled={isLoadingSources} onClick={() => setSourceRetry(v => v + 1)}>重新检查</button>}
+              {sourceError && <button disabled={isLoadingSources} onClick={() => loadSourceBatch(sourceOffset)}>重新检查</button>}
               {nextSourceOffset !== null && (
-                <button disabled={isLoadingSources} onClick={() => { setIsLoadingSources(true); setSourceOffset(nextSourceOffset); }}
+                <button disabled={isLoadingSources} onClick={() => loadSourceBatch(nextSourceOffset)}
                   className="text-blue-600 disabled:text-gray-500">
                   {isLoadingSources ? '正在检查来源…' : '查找更多短剧来源'}
                 </button>
