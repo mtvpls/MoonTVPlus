@@ -165,9 +165,10 @@ const createNextConfig = (phase) => {
         ...config.resolve.alias,
         ...Object.fromEntries(
           [
+            // nodemailer 已移除 shim：nodejs_compat 下 node:net/node:tls 可用，
+            // Workers Paid 放行 TCP 出站，SMTP 可直连（已验证 smtp 465 SSL 可发信）。
             'better-sqlite3',
             'sharp',
-            'nodemailer',
             'socket.io',
             'redis',
             '@vercel/postgres',
