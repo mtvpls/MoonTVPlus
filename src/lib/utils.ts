@@ -238,7 +238,15 @@ function getBangumiImageBaseUrl(): string {
     return '';
   }
 
-  return normalizeBaseUrl(localStorage.getItem('animeImageBaseUrl') || '');
+  const localBaseUrl = normalizeBaseUrl(
+    localStorage.getItem('animeImageBaseUrl') || ''
+  );
+  return (
+    localBaseUrl ||
+    normalizeBaseUrl(
+      (window as any).RUNTIME_CONFIG?.BANGUMI_CUSTOM_IMAGE_BASE_URL || ''
+    )
+  );
 }
 
 function getBangumiImageFallbackSignature(): string {

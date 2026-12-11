@@ -11,6 +11,7 @@ import {
   getTVBoxBridgeEndpoint,
   listTVBoxBridgeLives,
 } from '@/lib/tvbox-bridge.server';
+import { getActiveTVBoxBridgeConfigUrl } from '@/lib/tvbox-bridge.shared';
 import {
   getTVBoxLiveApiPath,
   isTVBoxLiveProxyUrl,
@@ -36,6 +37,14 @@ export async function syncTVBoxLiveSources(force = false): Promise<number> {
     return force ? syncTVBoxLiveSources(true) : countTVBoxLives();
   }
   const run = async () => {
+    const syncGeneration = generation;
+    const initialConfig = await getConfig();
+    if (!getActiveTVBoxBridgeConfigUrl(initialConfig.TVBoxBridgeConfig)) {
+      if (clearTVBoxLiveSources(initialConfig)) {
+        await db.saveAdminConfig(initialConfig);
+      }
+      return 0;
+    }
     const endpoint = await getTVBoxBridgeEndpoint();
     if (!endpoint) return 0;
     const endpointKey = hash(JSON.stringify(endpoint));
@@ -47,11 +56,18 @@ export async function syncTVBoxLiveSources(force = false): Promise<number> {
       return countTVBoxLives();
     }
     const data = await listTVBoxBridgeLives(endpoint);
+    const config = await getConfig();
+    if (
+      syncGeneration !== generation ||
+      !getActiveTVBoxBridgeConfigUrl(config.TVBoxBridgeConfig)
+    ) {
+      return 0;
+    }
     if (!data.configUrl || !Array.isArray(data.lives)) {
       throw new Error('TVBox 直播源列表格式无效，请先加载具体订阅');
     }
     if (force) generation++;
-    const config = await getConfig();
+    const revisionGeneration = generation;
     const previous = new Map(
       (config.LiveConfig || []).map((source) => [source.key, source])
     );
@@ -85,7 +101,9 @@ export async function syncTVBoxLiveSources(force = false): Promise<number> {
       }
       if (!url && !channels) return;
       const old = previous.get(key);
-      const revision = hash(JSON.stringify([endpointKey, entry, generation]));
+      const revision = hash(
+        JSON.stringify([endpointKey, entry, revisionGeneration])
+      );
       let epg = '';
       if (typeof entry.epg === 'string' && entry.epg.trim()) {
         try {
@@ -126,6 +144,7 @@ export async function syncTVBoxLiveSources(force = false): Promise<number> {
       config.LiveConfig = merged;
       await db.saveAdminConfig(config);
     }
+    if (revisionGeneration !== generation) return 0;
     lastSync = { endpoint: endpointKey, time: Date.now() };
     return sources.length;
   };
@@ -143,14 +162,14 @@ async function countTVBoxLives(): Promise<number> {
     .length;
 }
 
-export async function clearTVBoxLiveSources(): Promise<void> {
+export function clearTVBoxLiveSources(config: AdminConfig): boolean {
   generation++;
   lastSync = { endpoint: '', time: 0 };
-  const config = await getConfig();
-  config.LiveConfig = (config.LiveConfig || []).filter(
-    (source) => !source.tvbox
-  );
-  await db.saveAdminConfig(config);
+  const sources = config.LiveConfig || [];
+  const remaining = sources.filter((source) => !source.tvbox);
+  if (remaining.length === sources.length) return false;
+  config.LiveConfig = remaining;
+  return true;
 }
 
 export async function getLiveSource(
@@ -159,7 +178,13 @@ export async function getLiveSource(
   const config = await getConfig();
   const source = config.LiveConfig?.find((source) => source.key === key);
   if (!source || source.disabled) return null;
-  if (source.tvbox && !(await getTVBoxBridgeEndpoint())) return null;
+  if (
+    source.tvbox &&
+    (!getActiveTVBoxBridgeConfigUrl(config.TVBoxBridgeConfig) ||
+      !(await getTVBoxBridgeEndpoint()))
+  ) {
+    return null;
+  }
   return source;
 }
 

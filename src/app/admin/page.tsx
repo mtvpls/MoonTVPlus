@@ -79,6 +79,7 @@ import {
   OpenListExtraSource,
 } from '@/lib/admin.types';
 import { getAdminVideoSources } from '@/lib/admin-video-sources';
+import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { BookSource } from '@/lib/book.types';
 import {
@@ -88,6 +89,7 @@ import {
 import { MAIN_SOURCE_NAME } from '@/lib/openlist-sources';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { getWebSearchProvider } from '@/lib/web-search-config';
+import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import AnimeSubscriptionComponent from '@/components/AnimeSubscriptionComponent';
 import CorrectDialog from '@/components/CorrectDialog';
@@ -419,9 +421,12 @@ interface SiteConfig {
     | 'server-proxy'
     | 'custom-baseurl'
     | 'sakura';
+  BangumiCustomBaseUrl?: string;
+  BangumiCustomImageBaseUrl?: string;
   BangumiApiBaseUrl?: string;
   BangumiImageBaseUrl?: string;
   BangumiProxy?: string;
+  AnimeScheduleDataSource?: AdminConfig['SiteConfig']['AnimeScheduleDataSource'];
   LiveChartProxy?: string;
   BannerDataSource?: string;
   RecommendationDataSource?: string;
@@ -11480,9 +11485,12 @@ const SiteConfigComponent = ({
   const { alertModal, showAlert, hideAlert } = useAlertModal();
   const { isLoading, withLoading } = useLoadingState();
   const [showEnableCommentsModal, setShowEnableCommentsModal] = useState(false);
-  const [bangumiProxyScript, setBangumiProxyScript] = useState('');
-  const [bangumiProxyScriptCopied, setBangumiProxyScriptCopied] =
-    useState(false);
+  const {
+    preview: bangumiProxyScriptPreview,
+    handleToggle: handleBangumiProxyScriptToggle,
+    copyScript: copyBangumiProxyScript,
+    copyLabel: bangumiProxyScriptCopyLabel,
+  } = useBangumiProxyScript();
   const [siteSettings, setSiteSettings] = useState<SiteConfig>({
     SiteName: '',
     Announcement: '',
@@ -11504,9 +11512,12 @@ const SiteConfigComponent = ({
     TMDBReverseProxy: '',
     TMDBImageBaseUrl: 'https://image.tmdb.org',
     BangumiDataSource: 'direct',
+    BangumiCustomBaseUrl: '',
+    BangumiCustomImageBaseUrl: '',
     BangumiApiBaseUrl: 'https://api.bgm.tv',
     BangumiImageBaseUrl: '',
     BangumiProxy: '',
+    AnimeScheduleDataSource: resolveAnimeScheduleDataSourceSetting(),
     LiveChartProxy: '',
     BannerDataSource: 'Douban',
     RecommendationDataSource: 'Mixed',
@@ -11599,15 +11610,6 @@ const SiteConfigComponent = ({
   };
 
   useEffect(() => {
-    fetch('/scripts/bangumi-proxy.worker.js')
-      .then((response) => (response.ok ? response.text() : ''))
-      .then(setBangumiProxyScript)
-      .catch((error) => {
-        console.error('加载 Bangumi Workers 脚本失败:', error);
-      });
-  }, []);
-
-  useEffect(() => {
     if (config?.SiteConfig) {
       setSiteSettings({
         ...config.SiteConfig,
@@ -11631,10 +11633,16 @@ const SiteConfigComponent = ({
         TMDBImageBaseUrl:
           config.SiteConfig.TMDBImageBaseUrl || 'https://image.tmdb.org',
         BangumiDataSource: config.SiteConfig.BangumiDataSource || 'direct',
+        BangumiCustomBaseUrl: config.SiteConfig.BangumiCustomBaseUrl || '',
+        BangumiCustomImageBaseUrl:
+          config.SiteConfig.BangumiCustomImageBaseUrl || '',
         BangumiApiBaseUrl:
           config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv',
         BangumiImageBaseUrl: config.SiteConfig.BangumiImageBaseUrl || '',
         BangumiProxy: config.SiteConfig.BangumiProxy || '',
+        AnimeScheduleDataSource: resolveAnimeScheduleDataSourceSetting(
+          config.SiteConfig.AnimeScheduleDataSource
+        ),
         LiveChartProxy: config.SiteConfig.LiveChartProxy || '',
         BannerDataSource: config.SiteConfig.BannerDataSource || 'Douban',
         RecommendationDataSource:
@@ -11735,12 +11743,10 @@ const SiteConfigComponent = ({
   };
 
   const handleCopyBangumiProxyScript = async () => {
-    if (!bangumiProxyScript) return;
     try {
-      await navigator.clipboard.writeText(bangumiProxyScript);
-      setBangumiProxyScriptCopied(true);
-      showSuccess('已复制 Bangumi Workers 脚本', showAlert);
-      setTimeout(() => setBangumiProxyScriptCopied(false), 2000);
+      if (await copyBangumiProxyScript()) {
+        showSuccess('已复制 Bangumi Workers 脚本', showAlert);
+      }
     } catch (error) {
       console.error('复制 Bangumi Workers 脚本失败:', error);
       showError('复制失败', showAlert);
@@ -12563,6 +12569,62 @@ const SiteConfigComponent = ({
             </p>
           </div>
 
+          {siteSettings.BangumiDataSource === 'custom-baseurl' && (
+            <>
+              <div>
+                <label
+                  htmlFor='bangumi-custom-base-url'
+                  className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+                >
+                  动漫自定义 Base URL
+                </label>
+                <input
+                  id='bangumi-custom-base-url'
+                  type='text'
+                  placeholder='例如: https://bangumi-proxy.example.com'
+                  value={siteSettings.BangumiCustomBaseUrl || ''}
+                  onChange={(e) =>
+                    setSiteSettings((prev) => ({
+                      ...prev,
+                      BangumiCustomBaseUrl: e.target.value,
+                    }))
+                  }
+                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+                />
+                <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                  自定义数据源使用的默认 API
+                  地址，用户可在本地网络配置中覆盖。留空时使用
+                  https://api.bgm.tv。
+                </p>
+              </div>
+              <div>
+                <label
+                  htmlFor='bangumi-custom-image-base-url'
+                  className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+                >
+                  动漫图片 Base URL
+                </label>
+                <input
+                  id='bangumi-custom-image-base-url'
+                  type='text'
+                  placeholder='例如: https://bangumi-proxy.example.com'
+                  value={siteSettings.BangumiCustomImageBaseUrl || ''}
+                  onChange={(e) =>
+                    setSiteSettings((prev) => ({
+                      ...prev,
+                      BangumiCustomImageBaseUrl: e.target.value,
+                    }))
+                  }
+                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+                />
+                <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                  只填写图片代理的基础地址，原始图片地址由程序自动拼接。
+                  用户可在本地网络配置中覆盖；留空时使用原始图片地址。
+                </p>
+              </div>
+            </>
+          )}
+
           <div>
             <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
               Bangumi Base URL
@@ -12580,7 +12642,7 @@ const SiteConfigComponent = ({
               className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
             />
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              Bangumi 官方或自建反代地址，不要带末尾路径，例如
+              用于服务器代理及番剧时刻表的 Bangumi API 请求，可填写官方或自建反代地址，例如
               https://api.bgm.tv。
             </p>
           </div>
@@ -12602,9 +12664,8 @@ const SiteConfigComponent = ({
               className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
             />
             <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              用于替换 Bangumi
-              图片域名。只需填写基础部分，不需要填写完整图片路径，例如
-              https://lain.bgm.tv。
+              用于服务器代理访问 Bangumi 图片。只需填写代理基础地址，请求格式为
+              {'基础地址/原始图片完整 URL'}，留空时请求原始图片地址。
             </p>
           </div>
 
@@ -12631,6 +12692,38 @@ const SiteConfigComponent = ({
           </div>
 
           <div>
+            <label
+              htmlFor='anime-schedule-data-source'
+              className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'
+            >
+              时刻表数据源
+            </label>
+            <select
+              id='anime-schedule-data-source'
+              value={resolveAnimeScheduleDataSourceSetting(
+                siteSettings.AnimeScheduleDataSource
+              )}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSiteSettings((prev) => ({
+                  ...prev,
+                  AnimeScheduleDataSource:
+                    resolveAnimeScheduleDataSourceSetting(value),
+                }));
+              }}
+              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+            >
+              <option value='anilist'>AniList（默认）</option>
+              <option value='auto'>自动</option>
+              <option value='bangumi'>Bangumi + LiveChart</option>
+              <option value='yuc'>YUC（長門番堂）</option>
+            </select>
+            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+              仅影响动漫时刻表，不影响每日放送卡片。保存后刷新页面生效。
+            </p>
+          </div>
+
+          <div>
             <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
               LiveChart 系统代理
             </label>
@@ -12651,7 +12744,10 @@ const SiteConfigComponent = ({
             </p>
           </div>
 
-          <details className='group rounded-lg border border-green-200 bg-green-50/60 p-4 dark:border-green-900/50 dark:bg-green-900/10'>
+          <details
+            onToggle={handleBangumiProxyScriptToggle}
+            className='group rounded-lg border border-green-200 bg-green-50/60 p-4 dark:border-green-900/50 dark:bg-green-900/10'
+          >
             <summary className='flex cursor-pointer list-none items-start justify-between gap-3'>
               <div className='min-w-0'>
                 <label className='block text-sm font-medium text-gray-700 dark:text-gray-300'>
@@ -12659,7 +12755,7 @@ const SiteConfigComponent = ({
                 </label>
                 <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
                   复制后粘贴到 Cloudflare Workers，部署后的域名可填入
-                  Bangumi Base URL 和 Bangumi 图片 Base URL。
+                  动漫自定义 Base URL、动漫图片 Base URL、Bangumi Base URL 和 Bangumi 图片 Base URL。
                 </p>
               </div>
               <div className='flex shrink-0 items-center gap-2'>
@@ -12670,20 +12766,16 @@ const SiteConfigComponent = ({
                     e.stopPropagation();
                     handleCopyBangumiProxyScript();
                   }}
-                  disabled={!bangumiProxyScript}
-                  className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                  className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-700'
                 >
                   <Copy className='h-3.5 w-3.5' />
-                  {bangumiProxyScriptCopied ? '已复制' : '复制脚本'}
+                  {bangumiProxyScriptCopyLabel}
                 </button>
                 <ChevronDown className='h-4 w-4 text-green-600 transition-transform group-open:rotate-180 dark:text-green-400' />
               </div>
             </summary>
             <pre className='mt-3 max-h-48 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-300'>
-              <code>
-                {bangumiProxyScript ||
-                  '正在加载 /scripts/bangumi-proxy.worker.js ...'}
-              </code>
+              <code>{bangumiProxyScriptPreview}</code>
             </pre>
           </details>
         </div>

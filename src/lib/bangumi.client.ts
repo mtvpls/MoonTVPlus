@@ -70,10 +70,14 @@ export interface BangumiScheduleItem {
   id: string;
   name: string;
   name_cn: string;
+  alternateTitles?: string[];
   /** BGM 星期约定：0=周一 .. 6=周日。未知放送时间的条目也带星期 */
   weekday: number;
   /** 北京时间 HH:MM，仅匹配到精确放送时刻的条目有 */
   time?: string;
+  scheduleLabel?: string;
+  airingAt?: number;
+  episode?: number;
   /** 评分文本（一位小数），如 "8.1" */
   rating?: string;
   air_date?: string;
@@ -94,6 +98,7 @@ export interface BangumiScheduleSlot {
 export interface BangumiScheduleDay {
   en: string;
   cn: string;
+  date?: string;
   slots: BangumiScheduleSlot[];
   /** 该日未知放送时间（BGM 有星期但匹配不到精确时刻）的条目 */
   unknown: BangumiScheduleItem[];
@@ -106,6 +111,7 @@ export interface BangumiScheduleData {
   days: BangumiScheduleDay[];
   /** 未知放送时间（匹配不到 LiveChart 的条目），展示在最底部 */
   unknown: BangumiScheduleItem[];
+  online?: BangumiScheduleItem[];
 }
 
 const BANGUMI_OFFICIAL_BASE_URL = 'https://api.bgm.tv';
@@ -156,7 +162,10 @@ function getBackupAnimeDataSource(
 
 function getCustomAnimeBaseUrl(): string {
   if (typeof window === 'undefined') return '';
-  return localStorage.getItem('animeCustomBaseUrl') || '';
+  const localBaseUrl = normalizeBaseUrl(
+    localStorage.getItem('animeCustomBaseUrl') || ''
+  );
+  return localBaseUrl || getRuntimeConfig().BANGUMI_CUSTOM_BASE_URL || '';
 }
 
 function buildBangumiUrl(source: AnimeDataSource, path: string): string {
@@ -271,15 +280,17 @@ export async function GetBangumiCalendarData(): Promise<BangumiCalendarData[]> {
 
 /**
  * 获取「每日放送」时刻表数据（周一到周日 + 未知放送时间）。
- * 走自建 /api/bangumi/schedule 路由（服务端聚合 BGM 日历 + LiveChart）。
+ * Bangumi + LiveChart 和 YUC 分别走同站服务端路由。
  */
-export async function GetBangumiScheduleData(): Promise<BangumiScheduleData> {
-  const response = await fetch('/api/bangumi/schedule', {
+export async function GetBangumiScheduleData(
+  source: 'bangumi' | 'yuc' = 'bangumi'
+): Promise<BangumiScheduleData> {
+  const response = await fetch(`/api/${source}/schedule`, {
     signal: AbortSignal.timeout(30000),
   });
 
   if (!response.ok) {
-    throw new Error(`Bangumi 时刻表请求失败: ${response.status}`);
+    throw new Error(`${source} 时刻表请求失败: ${response.status}`);
   }
 
   return response.json() as Promise<BangumiScheduleData>;

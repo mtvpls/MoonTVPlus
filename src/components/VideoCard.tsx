@@ -70,6 +70,7 @@ export interface VideoCardProps {
   title?: string;
   query?: string;
   poster?: string;
+  posterCaption?: string;
   episodes?: number;
   source_name?: string;
   source_names?: string[];
@@ -127,6 +128,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       title = '',
       query = '',
       poster = '',
+      posterCaption,
       episodes,
       source,
       source_name,
@@ -2083,6 +2085,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                     )}
                 </div>
               </>
+            )}
+            {posterCaption && (
+              <div className='pointer-events-none absolute inset-x-0 bottom-0 rounded-b-lg bg-gradient-to-t from-black/90 to-transparent px-2 pb-1.5 pt-4 text-center text-xs font-medium text-white'>
+                {posterCaption}
+              </div>
             )}
           </div>
 

@@ -11,11 +11,27 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: "227.2.0",
+    date: "2026-12-02",
+    added: [
+    "新增两个时刻表数据源"
+    ],
+    changed: [
+      // 无变更内容
+    ],
+    fixed: [
+    "tvbox桥接源关闭时移除视频源和直播源",
+    "动漫数据默认数据源为自定义时可配置baseurl",
+    "修复bangumi-proxy.worker.js过早加载"
+    ]
+  },
+  {
     version: "227.1.0",
     date: "2026-11-22",
     added: [
     "<span style='color: #F7BA0B'>【重磅】</span>支持tvbox订阅源",
-    "增加收藏失效检测"
+    "增加收藏失效检测",
+    "ai问片联网搜索增加Parallel Search MCP"
     ],
     changed: [
     "Webtv界面美化",

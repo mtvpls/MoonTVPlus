@@ -1,6 +1,7 @@
 import type { AdminConfig } from './admin.types';
 import {
   buildTVBoxBridgeSourceValue,
+  getActiveTVBoxBridgeConfigUrl,
   isTVBoxBridgeLocalSite,
   parseTVBoxBridgeSourceValue,
 } from './tvbox-bridge.shared';
@@ -12,9 +13,12 @@ export function getAdminVideoSources(
   if (!config) return [];
   const bridge = config.TVBoxBridgeConfig;
   const blocked = new Set(bridge?.BlockedLocalSites || []);
+  const bridgeSites = getActiveTVBoxBridgeConfigUrl(bridge)
+    ? bridge?.Sites || []
+    : [];
   const sources = [
     ...(config.SourceConfig || []),
-    ...(bridge?.Sites || [])
+    ...bridgeSites
       .filter(
         (site) =>
           !blocked.has(site.key) &&

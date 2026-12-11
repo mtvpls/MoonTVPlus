@@ -49,6 +49,7 @@ import {
 import { clearBangumiImageFallbackCache } from '@/lib/utils';
 import { CURRENT_VERSION } from '@/lib/version';
 import { UpdateStatus } from '@/lib/version_check';
+import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import { DeviceManagementPanel } from './DeviceManagementPanel';
 import { DownloadManagementPanel } from './DownloadManagementPanel';
@@ -191,9 +192,12 @@ export const UserMenu: React.FC = () => {
     useState('server-proxy');
   const [animeCustomBaseUrl, setAnimeCustomBaseUrl] = useState('');
   const [animeImageBaseUrl, setAnimeImageBaseUrl] = useState('');
-  const [bangumiProxyScript, setBangumiProxyScript] = useState('');
-  const [bangumiProxyScriptCopied, setBangumiProxyScriptCopied] =
-    useState(false);
+  const {
+    preview: bangumiProxyScriptPreview,
+    handleToggle: handleBangumiProxyScriptToggle,
+    copyScript: copyBangumiProxyScript,
+    copyLabel: bangumiProxyScriptCopyLabel,
+  } = useBangumiProxyScript();
   const [doubanImageProxyType, setDoubanImageProxyType] = useState(
     'cmliussss-cdn-tencent'
   );
@@ -280,6 +284,17 @@ export const UserMenu: React.FC = () => {
 
   // 折叠面板状态
   const [isDoubanSectionOpen, setIsDoubanSectionOpen] = useState(false);
+
+  const defaultAnimeCustomBaseUrl =
+    typeof window !== 'undefined'
+      ? ((window as any).RUNTIME_CONFIG?.BANGUMI_CUSTOM_BASE_URL as string) ||
+        ''
+      : '';
+  const defaultAnimeImageBaseUrl =
+    typeof window !== 'undefined'
+      ? ((window as any).RUNTIME_CONFIG
+          ?.BANGUMI_CUSTOM_IMAGE_BASE_URL as string) || ''
+      : '';
 
   // TMDB 图片设置（默认取站点配置的 TMDB 图片默认地址，用户可本地覆盖）
   const [tmdbImageBaseUrl, setTmdbImageBaseUrl] = useState(
@@ -701,13 +716,6 @@ export const UserMenu: React.FC = () => {
 
       const savedAnimeImageBaseUrl = localStorage.getItem('animeImageBaseUrl');
       setAnimeImageBaseUrl(savedAnimeImageBaseUrl || '');
-
-      fetch('/scripts/bangumi-proxy.worker.js')
-        .then((response) => (response.ok ? response.text() : ''))
-        .then(setBangumiProxyScript)
-        .catch((error) => {
-          console.error('加载 Bangumi Workers 脚本失败:', error);
-        });
 
       const savedDoubanImageProxyType = localStorage.getItem(
         'doubanImageProxyType'
@@ -1990,11 +1998,8 @@ export const UserMenu: React.FC = () => {
   };
 
   const handleCopyBangumiProxyScript = async () => {
-    if (!bangumiProxyScript) return;
     try {
-      await navigator.clipboard.writeText(bangumiProxyScript);
-      setBangumiProxyScriptCopied(true);
-      setTimeout(() => setBangumiProxyScriptCopied(false), 2000);
+      await copyBangumiProxyScript();
     } catch (error) {
       console.error('复制 Bangumi Workers 脚本失败:', error);
     }
@@ -3870,7 +3875,10 @@ export const UserMenu: React.FC = () => {
                         <input
                           type='text'
                           className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                          placeholder='例如: https://api.bgm.tv 或 https://bangumi-proxy.example.com'
+                          placeholder={
+                            defaultAnimeCustomBaseUrl ||
+                            '例如: https://api.bgm.tv 或 https://bangumi-proxy.example.com'
+                          }
                           value={animeCustomBaseUrl}
                           onChange={(e) =>
                             handleAnimeCustomBaseUrlChange(e.target.value)
@@ -3878,8 +3886,9 @@ export const UserMenu: React.FC = () => {
                         />
                         {!animeCustomBaseUrl.trim() && (
                           <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-                            未填写时自定义 Base URL 会自动按 Bangumi
-                            官方直连处理。
+                            {defaultAnimeCustomBaseUrl
+                              ? `未填写时使用站点默认地址：${defaultAnimeCustomBaseUrl}`
+                              : '未填写时自定义 Base URL 会自动按 Bangumi 官方直连处理。'}
                           </p>
                         )}
                       </div>
@@ -3891,19 +3900,32 @@ export const UserMenu: React.FC = () => {
                       <input
                         type='text'
                         className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                        placeholder='例如: https://proxy.example.com'
+                        placeholder={
+                          defaultAnimeImageBaseUrl ||
+                          '例如: https://proxy.example.com'
+                        }
                         value={animeImageBaseUrl}
                         onChange={(e) =>
                           handleAnimeImageBaseUrlChange(e.target.value)
                         }
                       />
+                      {!animeImageBaseUrl.trim() && (
+                        <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
+                          {defaultAnimeImageBaseUrl
+                            ? `未填写时使用站点默认图片地址：${defaultAnimeImageBaseUrl}`
+                            : '未填写时使用原始图片地址。'}
+                        </p>
+                      )}
                       <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
                         用于替换 Bangumi
                         图片域名。只需填写基础部分，不需要填写完整图片路径。
                       </p>
                     </div>
 
-                    <details className='group rounded-lg border border-green-200 bg-green-50/60 p-3 dark:border-green-900/50 dark:bg-green-900/10'>
+                    <details
+                      onToggle={handleBangumiProxyScriptToggle}
+                      className='group rounded-lg border border-green-200 bg-green-50/60 p-3 dark:border-green-900/50 dark:bg-green-900/10'
+                    >
                       <summary className='flex cursor-pointer list-none items-center justify-between gap-2'>
                         <div className='min-w-0'>
                           <label className='text-xs font-medium text-gray-700 dark:text-gray-300'>
@@ -3922,19 +3944,16 @@ export const UserMenu: React.FC = () => {
                               e.stopPropagation();
                               handleCopyBangumiProxyScript();
                             }}
-                            disabled={!bangumiProxyScript}
-                            className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                            className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-green-700'
                           >
                             <Copy className='h-3.5 w-3.5' />
-                            {bangumiProxyScriptCopied ? '已复制' : '复制脚本'}
+                            {bangumiProxyScriptCopyLabel}
                           </button>
                           <ChevronDown className='h-4 w-4 text-green-600 transition-transform group-open:rotate-180 dark:text-green-400' />
                         </div>
                       </summary>
                       <pre className='mt-3 max-h-40 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-300'>
-                        <code>
-                          {bangumiProxyScript || '正在加载 /scripts/bangumi-proxy.worker.js ...'}
-                        </code>
+                        <code>{bangumiProxyScriptPreview}</code>
                       </pre>
                     </details>
                   </div>

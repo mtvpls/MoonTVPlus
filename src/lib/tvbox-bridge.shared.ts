@@ -10,7 +10,20 @@
  * - 线路（line）：桥接 /api/detail 返回的 sources[]，播放时作为 /api/play 的 flag
  */
 
+import type { AdminConfig } from './admin.types';
+
 export const TVBOX_BRIDGE_SOURCE_PREFIX = 'tvbox:';
+
+export function getActiveTVBoxBridgeConfigUrl(
+  bridge: AdminConfig['TVBoxBridgeConfig']
+): string | undefined {
+  const configUrl = bridge?.ConfigUrl?.trim();
+  if (!bridge?.Enabled || !configUrl) return undefined;
+
+  const selectedDepotUrl = bridge.SelectedDepotUrl?.trim();
+  if (bridge.Depot && !selectedDepotUrl) return undefined;
+  return selectedDepotUrl || configUrl;
+}
 
 /** 多源优选时单个站点最多测速的线路数；单源线路优选不受此限制。 */
 export const TVBOX_BRIDGE_MAX_TEST_LINES = 5;
