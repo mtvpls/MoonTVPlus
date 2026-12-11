@@ -1072,6 +1072,13 @@ function PlayPageClient() {
   const pendingSwitch = useRef<number | null>(null);
   const skipWrites = useRef(Promise.resolve());
   const recordWrites = useRef(Promise.resolve());
+  const pendingRecovery = useRef<{
+    fromSource: string;
+    fromId: string;
+    targetKey: string;
+    episode: number;
+    playing: boolean;
+  } | null>(null);
   const currentSourceRef = useRef(currentSource);
   const currentIdRef = useRef(currentId);
   const videoTitleRef = useRef(videoTitle);
@@ -3307,7 +3314,8 @@ function PlayPageClient() {
     scope: 'sources' | 'current-source-lines',
     signal: AbortSignal,
     startupEpisode: (source: SearchResult, count: number, probe?: boolean) => Promise<number>,
-    discover?: (onBatch: SourceBatch) => Promise<SearchResult[]>
+    discover?: (onBatch: SourceBatch) => Promise<SearchResult[]>,
+    canTrial?: (source: SearchResult) => boolean
   ): Promise<PlaybackSelection | undefined> => {
     const allCurrentSourceLines = scope === 'current-source-lines';
     const quick = preferStrategy === 'fast';
@@ -3405,10 +3413,16 @@ function PlayPageClient() {
 
       if (successfulResults.length === 0) {
         logSummary();
-        const ordered = Array.from(candidates.values()).sort(byWeight);
+        // A TVBox summary can still turn out to lack the requested episode.
+        // Recheck the hydrated candidates before picking a trial by weight.
+        const ordered = Array.from(candidates.values())
+          .filter(source => !canTrial || canTrial(source))
+          .sort(byWeight);
+        if (!ordered.length) return;
         const fallback = ordered.find(source => canTestPlaybackSource(source) && source.episodes?.length)
           ?? ordered.find(source => source.episodes?.length) ?? ordered[0];
-        const selection = !allCurrentSourceLines && isTVBoxBridgeSource(fallback.source) && resolvedFallback
+        const selection = !allCurrentSourceLines && isTVBoxBridgeSource(fallback.source) &&
+          resolvedFallback && ordered.includes(resolvedFallback.source)
           ? resolvedFallback
           : { source: fallback, selectedLine: getActiveTVBoxBridgeLine(fallback)?.name };
         logLinePreference('备选试播', { source: selection.source.source, id: selection.source.id, 线路: selection.selectedLine });
@@ -5037,8 +5051,9 @@ function PlayPageClient() {
     // 位图字幕渲染器可能独立于 customSubtitle 存在（源字幕切换路径），兜底销毁
     clearBitsubSubtitle();
 
-    // 清除刷新定时器
+    // A mode switch can replace the player without changing the URL.
     clearRefreshTimer();
+    setIsRefreshingUrl(false);
 
     // 先清理Anime4K，避免GPU纹理错误
     cleanupAnime4K();
@@ -5998,8 +6013,10 @@ function PlayPageClient() {
             (item.source !== currentSource || item.id !== currentId))
         );
         if (optimizationEnabled) {
-          const selection = await preferBestSource([], 'sources', signal, startupEpisode, onBatch =>
-            discoverBackground(batch => onBatch(candidates(batch)))
+          const selection = await preferBestSource(
+            [], 'sources', signal, startupEpisode,
+            onBatch => discoverBackground(batch => onBatch(candidates(batch))),
+            supportsEpisode
           );
           onBackgroundBatch = undefined;
           if (selection && supportsEpisode(selection.source)) {
@@ -6257,6 +6274,15 @@ function PlayPageClient() {
         console.error('读取播放记录失败:', err);
       }
 
+      if (recoveryRecord && (currentSource !== detailData.source || currentId !== detailData.id)) {
+        pendingRecovery.current = {
+          fromSource: currentSource,
+          fromId: currentId,
+          targetKey: generateStorageKey(detailData.source, detailData.id),
+          episode: initialIndex,
+          playing: false,
+        };
+      }
       if (!trial && !recoveryRecord) {
         const selected = detailData;
         void queuePlayerWrite(recordWrites, () => persistTVBoxPlaybackLine(selected, initialIndex));
@@ -7731,7 +7757,7 @@ function PlayPageClient() {
   // 播放记录相关
   // ---------------------------------------------------------------------------
   // 保存播放进度
-  const saveCurrentPlayProgress = async () => {
+  const saveCurrentPlayProgress = async (startedPlaying = false) => {
     if (
       episodeTransitionRef.current ||
       !artPlayerRef.current ||
@@ -7743,13 +7769,24 @@ function PlayPageClient() {
       return;
     }
 
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    const pending = pendingRecovery.current;
+    const recovery = pending && pending.targetKey === generateStorageKey(source, id) &&
+      pending.episode === currentEpisodeIndexRef.current ? pending : null;
+    // Seeking to the saved position may fire timeupdate before playback succeeds.
+    if (recovery) {
+      if (startedPlaying) recovery.playing = true;
+      if (!recovery.playing) return;
+    }
+
     const player = artPlayerRef.current;
     const currentTime = getRecordedPlayTime(player.video);
     const duration = player.duration || 0;
     const playTime = Math.floor(currentTime);
 
-    // 如果播放时间太短（少于5秒）或者视频时长无效，不保存
-    if (currentTime < 1 || !duration) {
+    // A confirmed recovery may restart at zero after the previous viewing ended.
+    if ((!recovery && currentTime < 1) || !duration) {
       return;
     }
 
@@ -7769,8 +7806,6 @@ function PlayPageClient() {
         duration
       );
 
-      const source = currentSourceRef.current;
-      const id = currentIdRef.current;
       const record = {
         title: videoTitleRef.current,
         source_name: detailRef.current?.source_name || '',
@@ -7795,7 +7830,15 @@ function PlayPageClient() {
         // 记住线路，下次续播还从这条线路进
         line: getActiveTVBoxBridgeLine(detailRef.current)?.name,
       };
-      await queuePlayerWrite(recordWrites, () => savePlayRecord(source, id, record));
+      await queuePlayerWrite(recordWrites, async () => {
+        // Concurrent playing/pause/timeupdate callbacks share the same queue.
+        if (recovery && pendingRecovery.current === recovery) {
+          await migratePlayRecord(recovery.fromSource, recovery.fromId, source, id, record);
+          pendingRecovery.current = null;
+        } else {
+          await savePlayRecord(source, id, record);
+        }
+      });
 
       lastSavedPlayRecordKeyRef.current = saveKey;
       lastSaveTimeRef.current = Date.now();
@@ -9945,7 +9988,14 @@ function PlayPageClient() {
           persistPlaybackRate(currentRate);
           syncPlaybackPitch();
         });
-        artPlayerRef.current.on('video:playing', () => setNeedsPlaybackGesture(false));
+        const playbackVideo = artPlayerRef.current.video;
+        artPlayerRef.current.on('video:playing', () => {
+          if (artPlayerRef.current?.video !== playbackVideo) return;
+          setNeedsPlaybackGesture(false);
+          if (pendingRecovery.current && !pendingRecovery.current.playing) {
+            void saveCurrentPlayProgress(true);
+          }
+        });
 
         // 监听网页全屏事件，控制导航栏显示隐藏
         artPlayerRef.current.on('fullscreenWeb', (isFullscreen: boolean) => {
@@ -10956,6 +11006,11 @@ function PlayPageClient() {
             }
           }
         });
+
+        // A replacement player needs its own renewal timer, bound to the new media.
+        if (!refreshTimerRef.current && currentXiaoyaUrlRef.current && shouldStartLinkRefreshTimer(videoUrl)) {
+          startRefreshTimer();
+        }
 
         activeHarmonyHlsPlaybackModeRef.current = isHarmonyOS
           ? harmonyHlsPlaybackMode
