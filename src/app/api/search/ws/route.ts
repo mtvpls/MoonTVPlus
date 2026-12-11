@@ -29,10 +29,12 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const query = searchParams.get('q');
+  const privateQuery = searchParams.get('privateQuery')?.trim() || query;
+  const refresh = searchParams.has('retry');
   const specialOnly = searchParams.get('special') === '1';
   const privateOnly = searchParams.get('privateOnly') === '1';
 
-  if (!query) {
+  if (!query || !privateQuery) {
     return new Response(
       JSON.stringify({ error: '搜索关键词不能为空' }),
       {
@@ -199,7 +201,7 @@ export async function GET(request: NextRequest) {
             const embySearchPromises = embySources.map(async ({ client, config: embyConfig }) => {
               try {
                 const searchResult = await client.getItems({
-                  searchTerm: query,
+                  searchTerm: privateQuery,
                   IncludeItemTypes: 'Movie,Series',
                   Recursive: true,
                   Fields: 'Overview,ProductionYear',
@@ -317,8 +319,8 @@ export async function GET(request: NextRequest) {
               if (metaInfo && metaInfo.folders) {
                 return Object.entries(metaInfo.folders)
                   .filter(([key, info]: [string, any]) => {
-                    const matchFolder = info.folderName.toLowerCase().includes(query.toLowerCase());
-                    const matchTitle = info.title.toLowerCase().includes(query.toLowerCase());
+                    const matchFolder = info.folderName.toLowerCase().includes(privateQuery.toLowerCase());
+                    const matchTitle = info.title.toLowerCase().includes(privateQuery.toLowerCase());
                     return matchFolder || matchTitle;
                   })
                   .map(([key, info]: [string, any]) => ({
@@ -390,7 +392,7 @@ export async function GET(request: NextRequest) {
         try {
           // 添加超时控制
           const searchPromise = Promise.race([
-            searchFromApi(site, query),
+            searchFromApi(site, query, refresh),
             new Promise((_, reject) =>
               setTimeout(() => reject(new Error(`${site.name} timeout`)), 20000)
             ),

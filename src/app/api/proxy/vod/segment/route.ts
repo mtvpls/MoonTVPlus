@@ -40,7 +40,6 @@ export async function GET(request: Request) {
   }
 
   let response: Response | null = null;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   try {
     const decodedUrl = decodeURIComponent(url);
@@ -51,13 +50,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Proxy request to local or invalid network is forbidden' }, { status: 403 });
     }
 
+    const range = request.headers.get('range');
     response = await fetch(decodedUrl, {
+      signal: request.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Referer': decodedUrl,
+        ...(range && /^bytes=\d+-\d*$/.test(range) ? { Range: range } : {}),
       },
     });
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
       return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
     }
 
@@ -66,98 +69,12 @@ export async function GET(request: Request) {
       response.headers.get('content-length')
     );
 
-    // 使用流式传输，避免占用内存
-    let isCancelled = false;
-
-    const stream = new ReadableStream({
-      start(controller) {
-        if (!response?.body) {
-          controller.close();
-          return;
-        }
-
-        reader = response.body.getReader();
-
-        function pump() {
-          if (isCancelled || !reader) {
-            return;
-          }
-
-          reader.read().then(({ done, value }) => {
-            if (isCancelled) {
-              return;
-            }
-
-            if (done) {
-              controller.close();
-              cleanup();
-              return;
-            }
-
-            controller.enqueue(value);
-            pump();
-          }).catch((error) => {
-            if (!isCancelled) {
-              controller.error(error);
-              cleanup();
-            }
-          });
-        }
-
-        function cleanup() {
-          if (reader) {
-            try {
-              reader.releaseLock();
-            } catch (e) {
-              // reader 可能已经被释放，忽略错误
-            }
-            reader = null;
-          }
-        }
-
-        pump();
-      },
-      cancel() {
-        isCancelled = true;
-        // 当流被取消时，确保释放所有资源
-        if (reader) {
-          try {
-            reader.releaseLock();
-          } catch (e) {
-            // reader 可能已经被释放，忽略错误
-          }
-          reader = null;
-        }
-
-        if (response?.body) {
-          try {
-            response.body.cancel();
-          } catch (e) {
-            // 忽略取消时的错误
-          }
-        }
-      }
-    });
-
-    return new Response(stream, { headers });
+    const contentRange = response.headers.get('content-range');
+    if (contentRange) headers.set('Content-Range', contentRange);
+    // Preserve backpressure and propagate cancellation to the upstream body.
+    return new Response(response.body, { status: response.status, headers });
   } catch (error) {
-    // 确保在错误情况下也释放资源
-    if (reader) {
-      try {
-        (reader as ReadableStreamDefaultReader<Uint8Array>).releaseLock();
-      } catch (e) {
-        // 忽略错误
-      }
-    }
-
-    if (response?.body) {
-      try {
-        response.body.cancel();
-      } catch (e) {
-        // 忽略错误
-      }
-    }
-
+    void response?.body?.cancel().catch(() => undefined);
     return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
   }
 }

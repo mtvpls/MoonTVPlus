@@ -27,7 +27,7 @@ export function normalizeBangumiBaseUrl(baseUrl?: string): string {
 
 export async function fetchBangumiFromServer(
   path: string,
-  options?: { baseUrl?: string; proxy?: string }
+  options?: { baseUrl?: string; proxy?: string; signal?: AbortSignal }
 ): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const url = `${normalizeBangumiBaseUrl(options?.baseUrl)}${normalizedPath}`;
@@ -40,7 +40,7 @@ export async function fetchBangumiFromServer(
         'Accept-Encoding': 'identity',
         'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
       },
-      signal: AbortSignal.timeout(15000),
+      signal: options?.signal ?? AbortSignal.timeout(15000),
     }) as Promise<Response>;
   }
 
@@ -50,7 +50,7 @@ export async function fetchBangumiFromServer(
       'Accept-Encoding': 'identity',
       'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
     },
-    signal: AbortSignal.timeout(proxy ? 30000 : 15000),
+    signal: options?.signal ?? AbortSignal.timeout(proxy ? 30000 : 15000),
   };
 
   if (proxy) {

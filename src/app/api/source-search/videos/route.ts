@@ -4,6 +4,7 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { API_CONFIG, getAvailableApiSites } from '@/lib/config';
 import { parseJsonLosslessIntegers } from '@/lib/json';
 import { fetchTVBoxSourceSearchPage } from '@/lib/source-search-tvbox.server';
+import { TVBoxSiteListUnavailableError } from '@/lib/tvbox-bridge.server';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { SearchResult } from '@/lib/types';
 
@@ -143,6 +144,9 @@ export async function GET(request: NextRequest) {
       pageCount: videoData.pagecount || 0,
     });
   } catch (error) {
+    if (error instanceof TVBoxSiteListUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('Failed to get videos:', error);
     return NextResponse.json({ error: '获取视频列表失败' }, { status: 500 });
   }

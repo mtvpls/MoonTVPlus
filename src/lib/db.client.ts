@@ -710,6 +710,7 @@ export async function fetchWithAuth(
 
       // 尝试刷新 token
       const refreshRes = await fetch('/api/auth/refresh', {
+        signal: options?.signal,
         method: 'POST',
         credentials: 'include',
       });
@@ -743,6 +744,7 @@ export async function fetchWithAuth(
           // 调用 logout 接口
           try {
             await fetch('/api/logout', {
+              signal: options?.signal,
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
             });
@@ -837,7 +839,10 @@ async function getAllPlayRecordsRaw(): Promise<Record<string, PlayRecord>> {
     }
   }
 
-  // localstorage 模式
+  return readLocalPlayRecords();
+}
+
+function readLocalPlayRecords(): Record<string, PlayRecord> {
   try {
     const raw = localStorage.getItem(PLAY_RECORDS_KEY);
     if (!raw) return {};
@@ -939,6 +944,22 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
   }
 }
 
+// A queued move must finish its POST before DELETE. Retry only the failed
+// operation and bound each attempt so one hung request cannot block later saves.
+async function persistPlayRecordRequest(url: string, options: RequestInit) {
+  const attempt = async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 10000);
+    try { await fetchWithAuth(url, { ...options, signal: controller.signal }); }
+    finally { window.clearTimeout(timer); }
+  };
+  try { await attempt(); }
+  catch {
+    await new Promise(resolve => window.setTimeout(resolve, 3000));
+    await attempt();
+  }
+}
+
 /**
  * 保存播放记录。
  * 数据库存储模式下使用乐观更新：先更新缓存（立即生效），再异步同步到数据库。
@@ -946,7 +967,8 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
 export async function savePlayRecord(
   source: string,
   id: string,
-  record: PlayRecord
+  record: PlayRecord,
+  remoteQueue?: { current: Promise<void> }
 ): Promise<void> {
   const key = generateStorageKey(source, id);
   if (source.startsWith('tvbox:') && !record.line) {
@@ -970,29 +992,23 @@ export async function savePlayRecord(
 
     // 异步同步到数据库
     try {
-      await fetchWithAuth('/api/playrecords', {
+      const persist = () => persistPlayRecordRequest('/api/playrecords', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ key, record }),
       });
+      if (remoteQueue) {
+        const next = remoteQueue.current.then(persist);
+        remoteQueue.current = next.catch(() => undefined);
+        await next;
+      } else {
+        await persist();
+      }
     } catch (err) {
       // 播放记录以用户体验为优先：保留已经写入的本地缓存，避免切集后记忆进度被回滚。
-      console.warn('同步播放记录到数据库失败，保留本地缓存:', err);
-
-      // 后台再尝试补一次，不打断当前播放流程。
-      window.setTimeout(() => {
-        fetchWithAuth('/api/playrecords', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ key, record }),
-        }).catch((retryErr) => {
-          console.warn('播放记录后台重试失败:', retryErr);
-        });
-      }, 3000);
+      console.warn('同步播放记录重试失败，保留本地缓存:', err);
     }
     return;
   }
@@ -1004,7 +1020,7 @@ export async function savePlayRecord(
   }
 
   try {
-    const allRecords = await getAllPlayRecordsRaw();
+    const allRecords = readLocalPlayRecords();
     if (source.startsWith('tvbox:') && !record.line && allRecords[key]?.line) {
       record = { ...record, line: allRecords[key].line };
     }
@@ -1175,31 +1191,13 @@ export async function migratePlayRecord(
       })
     );
 
-    const persistMove = async () => {
-      await fetchWithAuth('/api/playrecords', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ key: toKey, record }),
-      });
-
-      await fetchWithAuth(
-        `/api/playrecords?key=${encodeURIComponent(fromKey)}`,
-        {
-          method: 'DELETE',
-        }
-      );
-    };
-
-    persistMove().catch((err) => {
-      console.warn('迁移播放记录到数据库失败，稍后重试:', err);
-
-      window.setTimeout(() => {
-        persistMove().catch((retryErr) => {
-          console.warn('迁移播放记录后台重试失败:', retryErr);
-        });
-      }, 3000);
+    await persistPlayRecordRequest('/api/playrecords', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: toKey, record }),
+    });
+    await persistPlayRecordRequest(`/api/playrecords?key=${encodeURIComponent(fromKey)}`, {
+      method: 'DELETE',
     });
     return;
   }

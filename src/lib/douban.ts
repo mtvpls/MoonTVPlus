@@ -3,10 +3,10 @@
  * @param url 请求的URL
  * @returns Promise<T> 返回指定类型的数据
  */
-export async function fetchDoubanData<T>(url: string): Promise<T> {
+export async function fetchDoubanData<T>(url: string, timeoutMs = 10000): Promise<T> {
   // 添加超时控制
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10秒超时
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   // 设置请求选项，包括信号和头部
   const fetchOptions = {
@@ -22,15 +22,13 @@ export async function fetchDoubanData<T>(url: string): Promise<T> {
 
   try {
     const response = await fetch(url, fetchOptions);
-    clearTimeout(timeoutId);
 
     if (!response.ok) {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
 
     return await response.json();
-  } catch (error) {
+  } finally {
     clearTimeout(timeoutId);
-    throw error;
   }
 }

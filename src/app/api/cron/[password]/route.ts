@@ -18,7 +18,7 @@ import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
 import {
   getLastGlobalLiveRefreshTime,
   getLiveRefreshIntervalHours,
-  refreshLiveChannels,
+  refreshEnabledLiveChannelCounts,
   setLastGlobalLiveRefreshTime,
 } from '@/lib/live';
 import { MangaChapter, MangaShelfItem } from '@/lib/manga.types';
@@ -259,26 +259,8 @@ async function refreshAllLiveChannels() {
   try { await syncTVBoxLiveSources(true); } catch (error) {
     console.warn('同步 TVBox 直播源失败:', error);
   }
-  // 并发刷新所有启用的直播源
-  const refreshPromises = (config.LiveConfig || [])
-    .filter(liveInfo => !liveInfo.disabled && (!liveInfo.tvbox || config.TVBoxBridgeConfig?.Enabled))
-    .map(async (liveInfo) => {
-      try {
-        const nums = await refreshLiveChannels(liveInfo);
-        liveInfo.channelNumber = nums;
-      } catch (error) {
-        console.error(`刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`, error);
-        liveInfo.channelNumber = 0;
-      }
-    });
-
-  // 等待所有刷新任务完成
-  await Promise.all(refreshPromises);
-
+  await refreshEnabledLiveChannelCounts();
   setLastGlobalLiveRefreshTime(Date.now());
-
-  // 保存配置
-  await db.saveAdminConfig(config);
 }
 
 async function refreshConfig() {

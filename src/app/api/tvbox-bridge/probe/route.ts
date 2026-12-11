@@ -94,8 +94,7 @@ export async function GET(request: NextRequest) {
 
     // 站点必须仍然对本用户可用（停用 / 权限回收时立刻失效）
     const sites = await resolveTVBoxBridgeSites(
-      authInfo.username,
-      searchParams.get('special') === '1'
+      authInfo.username, searchParams.get('special') === '1', request.signal, 'throw'
     );
     const site = sites.find((item) => item.siteKey === siteKey);
     if (!site) {
@@ -149,7 +148,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '线路参数无效' }, { status: 400 });
     }
     const special = new URL(request.url).searchParams.get('special') === '1';
-    const sites = await resolveTVBoxBridgeSites(authInfo.username, special);
+    const sites = await resolveTVBoxBridgeSites(authInfo.username, special, request.signal, 'throw');
     const permitted = new Set(sites.map((site) => site.siteKey));
     const endpoint = await getTVBoxBridgeEndpoint();
     if (!endpoint) {

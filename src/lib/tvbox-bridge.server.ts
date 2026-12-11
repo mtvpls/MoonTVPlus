@@ -278,15 +278,31 @@ export async function loadTVBoxBridgeConfig(
   );
 }
 
+export class TVBoxSiteListUnavailableError extends Error {
+  constructor() { super('桥接站点列表暂时不可用，请重试'); }
+}
+
 /** 当前配置的站点列表。读桥接快照，不触发拉取。 */
 export async function listTVBoxBridgeSites(
-  endpoint: TVBoxBridgeEndpoint
+  endpoint: TVBoxBridgeEndpoint,
+  callerSignal?: AbortSignal
 ): Promise<TVBoxBridgeSite[]> {
-  const data = await bridgeJson<{
-    configUrl: string | null;
-    sites: TVBoxBridgeSite[];
-  }>(endpoint, '/api/sites');
-  return Array.isArray(data.sites) ? data.sites : [];
+  const deadline = AbortSignal.timeout(5000);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (callerSignal?.aborted) abort();
+  callerSignal?.addEventListener('abort', abort, { once: true });
+  deadline.addEventListener('abort', abort, { once: true });
+  try {
+    const data = await bridgeJson<{ sites: TVBoxBridgeSite[] }>(endpoint, '/api/sites', {
+      signal: controller.signal,
+    });
+    if (!Array.isArray(data.sites)) throw new TVBoxSiteListUnavailableError();
+    return data.sites;
+  } finally {
+    callerSignal?.removeEventListener('abort', abort);
+    deadline.removeEventListener('abort', abort);
+  }
 }
 
 /** 只读当前订阅的直播源，不初始化代理或重新加载订阅。 */
@@ -658,16 +674,22 @@ function isSearchableSite(site: TVBoxBridgeSite) {
  */
 export async function resolveTVBoxBridgeSites(
   user?: string,
-  specialOnly = false
+  specialOnly = false,
+  signal?: AbortSignal,
+  onUnavailable: 'skip' | 'throw' = 'skip'
 ): Promise<TVBoxBridgeResolvedSite[]> {
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!endpoint) return [];
 
   let sites: TVBoxBridgeSite[];
   try {
-    sites = await listTVBoxBridgeSites(endpoint);
+    sites = await listTVBoxBridgeSites(endpoint, signal);
   } catch (error) {
-    console.warn('[TVBoxBridge] 获取站点列表失败，静默降级:', error);
+    console.warn('[TVBoxBridge] 获取站点列表失败:', error);
+    if (onUnavailable === 'throw') {
+      if (signal?.aborted) throw signal.reason;
+      throw new TVBoxSiteListUnavailableError();
+    }
     return [];
   }
 

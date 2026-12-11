@@ -12,6 +12,7 @@ import {
   getAllPlayRecords,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { parsePlayRecordKey } from '@/lib/play-record-key';
 
 import PlayRecordsPanel from '@/components/PlayRecordsPanel';
 import VideoCard from '@/components/VideoCard';
@@ -94,11 +95,6 @@ export default function ContinueWatching({ className }: ContinueWatchingProps) {
     return (record.play_time / record.total_time) * 100;
   };
 
-  const parseKey = (key: string) => {
-    const [source, id] = key.split('+');
-    return { source, id };
-  };
-
   const handleClearConfirm = async () => {
     await clearAllPlayRecords();
     setPlayRecords([]);
@@ -149,7 +145,7 @@ export default function ContinueWatching({ className }: ContinueWatchingProps) {
           <div>
             <VirtualScrollableRow>
               {playRecords.map((record) => {
-                const { source, id } = parseKey(record.key);
+                const { source, id } = parsePlayRecordKey(record.key);
                 return (
                   <div
                     key={record.key}

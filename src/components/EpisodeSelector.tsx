@@ -18,6 +18,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import type { DanmakuComment,DanmakuEpisode,DanmakuSelection } from '@/lib/danmaku/types';
@@ -26,29 +27,21 @@ import { isEpisodeHiddenByFilter } from '@/lib/episode-filter';
 import { loadAllLocalEpisodeProgressRecords } from '@/lib/episode-progress';
 import { isNetdiskSource } from '@/lib/netdisk/source';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
-import { probeTVBoxBridgePlaybackLines } from '@/lib/tvbox-bridge.client';
+import { measureSourceEpisode } from '@/lib/media-probe.client';
+import { MediaDecodeError, SpeedTestError } from '@/lib/utils';
+import { createPanelProbes, type PanelProbes, PanelSamples } from '@/lib/panel-probe-queue';
+import type { EpisodeProbes } from '@/lib/episode-probes';
+import { usePlaybackSampling } from '@/hooks/usePlaybackSampling';
+import { compareProbeResults, rankSourceCards, sourceProbeKey } from '@/lib/source-probe-order';
 import {
   buildSourceTestKey,
+  formatTVBoxDisplayName,
   getActiveTVBoxBridgeLine,
   getTVBoxBridgeLines,
   isTVBoxBridgeSource,
-  parseTVBoxBridgePlayUrl,
   buildTVBoxBridgeSourceValue,
 } from '@/lib/tvbox-bridge.shared';
 import { EpisodeFilterConfig,SearchResult, SourceVideoInfo } from '@/lib/types';
-import { getVideoResolutionFromM3u8, SpeedTestError } from '@/lib/utils';
-import type { SpeedTestErrorType } from '@/lib/utils';
-
-/** 线路本身不支持测速（直播 / 需要二次解析），与「测速失败」区分开展示 */
-class UnsupportedLineError extends Error {
-  reason?: string;
-  constructor(reason?: string) {
-    super(reason || '不支持测速');
-    this.name = 'UnsupportedLineError';
-    this.reason = reason;
-  }
-}
-
 import DanmakuPanel from '@/components/DanmakuPanel';
 import EpisodeFilterSettings from '@/components/EpisodeFilterSettings';
 import EpisodeTitleCorrectDialog from '@/components/EpisodeTitleCorrectDialog';
@@ -266,7 +259,18 @@ const EpisodeListItem: React.FC<EpisodeListItemProps> = ({
 };
 
 // 定义视频信息类型
+function canProbePanelSource(source: SearchResult) {
+  return !['openlist', 'emby', 'xiaoya'].includes(source.source) && !source.source.startsWith('emby_');
+}
+
 type VideoInfo = SourceVideoInfo;
+
+function formatProbeSpeed(info: VideoInfo) {
+  const speed = info.loadSpeed === '未知'
+    ? (info.sampledOnly ? '分片已响应' : '已响应')
+    : info.sampledOnly || info.estimatedSpeed ? `约 ${info.loadSpeed}` : info.loadSpeed;
+  return info.frameCheck === 'decode-error' ? `${speed} · 解码失败` : speed;
+}
 
 interface EpisodeSelectorProps {
   /** 总集数 */
@@ -286,10 +290,11 @@ interface EpisodeSelectorProps {
     source: string,
     id: string,
     title: string,
-    line?: string
+    line?: string,
+    detail?: SearchResult | Promise<SearchResult | null>
   ) => void;
   /** 切换线路（同一源内的线路，tvbox 源可用） */
-  onLineChange?: (source: string, id: string, line: string) => void;
+  onLineChange?: (source: string, id: string, line: string, detail?: SearchResult) => void;
   currentSource?: string;
   currentId?: string;
   episodeProgressContentKey?: string;
@@ -298,14 +303,19 @@ interface EpisodeSelectorProps {
   availableSources?: SearchResult[];
   sourceSearchLoading?: boolean;
   sourceSearchError?: string | null;
-  /** 重新搜索换源（搜索失败时面板上「重试」用） */
+  /** 绕过缓存重新搜索片源，保留当前播放和已有结果。 */
   onRetrySourceSearch?: () => void;
   /** 后台源加载状态 */
   backgroundSourcesLoading?: boolean;
+  playbackLoading?: boolean;
   /** 补到 tvbox 详情（线路/剧集）后回传给播放页，用于补全当前详情 */
   onBridgeDetail?: (detail: SearchResult) => void;
-  /** 预计算的测速结果，避免重复测速 */
-  precomputedVideoInfo?: Map<string, VideoInfo>;
+  probes: EpisodeProbes;
+  playingKey: string;
+  playerContainer: React.RefObject<HTMLElement>;
+  probeAdFilter?: React.RefObject<string>;
+  playbackFailed: boolean;
+  collapsed: boolean;
   /** 弹幕相关 */
   onDanmakuSelect?: (selection: DanmakuSelection) => void;
   currentDanmakuSelection?: DanmakuSelection | null;
@@ -320,6 +330,35 @@ interface EpisodeSelectorProps {
   episodeFilterConfig?: EpisodeFilterConfig | null;
   onFilterConfigUpdate?: (config: EpisodeFilterConfig) => void;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info') => void;
+}
+
+interface BridgeDetailRequest {
+  request: Promise<SearchResult | null>;
+  controller: AbortController;
+  forPlayback: boolean;
+}
+
+function waitForBridgeDetail(entry: BridgeDetailRequest, timeout: number, signal?: AbortSignal) {
+  if (!signal) {
+    entry.forPlayback = true;
+    return entry.request;
+  }
+  return new Promise<SearchResult | null>((resolve, reject) => {
+    const stop = (error: Error) => {
+      cleanup();
+      reject(error);
+      if (!entry.forPlayback) entry.controller.abort();
+    };
+    const cancel = () => stop(new DOMException('测速已取消', 'AbortError'));
+    const timer = setTimeout(() => stop(new Error('获取线路详情超时')), timeout);
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    };
+    if (signal.aborted) return cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    entry.request.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+  });
 }
 
 /**
@@ -343,8 +382,14 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   sourceSearchError = null,
   onRetrySourceSearch,
   backgroundSourcesLoading = false,
+  playbackLoading = false,
   onBridgeDetail,
-  precomputedVideoInfo,
+  probes,
+  playingKey,
+  playerContainer,
+  probeAdFilter,
+  playbackFailed,
+  collapsed,
   onDanmakuSelect,
   currentDanmakuSelection,
   onUploadDanmaku,
@@ -449,24 +494,21 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
   const pageCount = episodeGroupsAsc.length;
 
-  // 存储每个源的视频信息
-  const [videoInfoMap, setVideoInfoMap] = useState<Map<string, VideoInfo>>(
-    () => new Map(precomputedVideoInfo)
-  );
+  const videoInfoMap = useSyncExternalStore(probes.subscribe, probes.snapshot, probes.snapshot);
+  const playbackRate = usePlaybackSampling(playerContainer, probes, playingKey, playbackLoading, playbackFailed);
   // 存储正在重新测试的源
   const [retestingSources, setRetestingSources] = useState<Set<string>>(
     new Set()
   );
   const [testingLines, setTestingLines] = useState<Set<string>>(new Set());
-  // 标记初始测速是否已完成
-  const [initialTestingCompleted, setInitialTestingCompleted] = useState(false);
   // 标记是否正在进行全部重测
   const [isRetestingAll, setIsRetestingAll] = useState(false);
   // tvbox 卡展开的线路测速面板（按「源-id」记，展开后可选线路 / 看全部测速结果）
   const [expandedLinePanels, setExpandedLinePanels] = useState<Set<string>>(
     new Set()
   );
-  const isInitialTesting = retestingSources.size > 0 && !isRetestingAll;
+  const [verifying, setVerifying] = useState<Set<string>>(new Set());
+  const isInitialTesting = (retestingSources.size > 0 || verifying.size > 0) && !isRetestingAll;
   const [watchedEpisodes, setWatchedEpisodes] = useState<Set<number>>(new Set());
   // 选集按钮长按/右键：原集名 popup（样式参考标题上方 aka 提示）
   const [episodeNamePopup, setEpisodeNamePopup] =
@@ -535,12 +577,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, [clearEpisodeNamePopupTimer]);
 
   // 使用 ref 来避免闭包问题
-  const videoInfoMapRef = useRef<Map<string, VideoInfo>>(videoInfoMap);
   const sourceTestTasksRef = useRef<Map<string, Promise<void>>>(new Map());
-
-  useEffect(() => {
-    videoInfoMapRef.current = videoInfoMap;
-  }, [videoInfoMap]);
 
   useEffect(() => {
     if (
@@ -590,6 +627,22 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   const [activeTab, setActiveTab] = useState<'danmaku' | 'episodes' | 'sources'>(
     isRoomMember ? 'danmaku' : 'episodes'
   );
+
+  const panelSession = useRef<PanelProbes | null>(null);
+  const panelOpen = activeTab === 'sources' && !collapsed && !isRoomMember;
+  useEffect(() => {
+    const controller = new AbortController();
+    panelSession.current = panelOpen ? createPanelProbes(controller.signal, () => {
+      const video = playerContainer.current?.querySelector('video');
+      return !!video && !video.paused && !video.ended && !video.error && video.readyState < 3;
+    }) : null;
+    sourceTestTasksRef.current.clear();
+    setTestingLines(new Set());
+    setVerifying(new Set());
+    setRetestingSources(new Set());
+    setIsRetestingAll(false);
+    return () => controller.abort();
+  }, [panelOpen, probes, playingKey, playerContainer]);
 
   // 当房员状态变化时，自动切换到弹幕选项卡
   useEffect(() => {
@@ -643,7 +696,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('speedTestTimeout');
       if (saved !== null) {
-        return Number(saved);
+        const ms = Number(saved);
+        if (Number.isFinite(ms) && ms >= 4000 && ms <= 30000) return ms;
       }
     }
     return 6000;
@@ -691,15 +745,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
    * 换源列表里的卡片大多来自搜索结果，测速前要先补一次详情，否则既没有线路、
    * 也没有可测的播放地址。结果做进程内缓存，详情是懒加载且各卡片共用同一 id。
    */
-  const bridgeDetailCacheRef = useRef<Map<string, Promise<SearchResult | null>>>(
-    new Map()
-  );
+  const bridgeDetailCacheRef = useRef(new Map<string, BridgeDetailRequest>());
   /** 已拿到的详情（同步可读），getSourceTestEntries 同步展开线路用 */
   const bridgeDetailMapRef = useRef<Map<string, SearchResult>>(new Map());
-  /** 正在展开线路的卡，避免同一轮测速里重复补详情 */
-  const bridgeExpandRef = useRef<Map<string, Promise<void>>>(new Map());
-  /** 已经补过详情的 tvbox 卡 key（成功失败都记，避免反复打桥接） */
-  const expandedBridgeKeysRef = useRef<Set<string>>(new Set());
   const [bridgeExpandTick, setBridgeExpandTick] = useState(0);
 
   const getSourceWithBridgeDetail = useCallback((source: SearchResult) => {
@@ -710,22 +758,24 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, []);
 
   const displayedSources = useMemo(
-    () => availableSources.map(getSourceWithBridgeDetail),
+    () => rankSourceCards(availableSources.map(getSourceWithBridgeDetail), videoInfoMap, currentSource, currentId, playbackRate),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 详情缓存保存在 ref 中，通过 tick 刷新卡片。
-    [availableSources, bridgeExpandTick, getSourceWithBridgeDetail]
+    [availableSources, bridgeExpandTick, getSourceWithBridgeDetail, videoInfoMap, currentSource, currentId, playbackRate]
   );
 
   const getBridgeDetail = useCallback(
-    (source: SearchResult, line?: string): Promise<SearchResult | null> => {
+    (source: SearchResult, line?: string, probeSignal?: AbortSignal): Promise<SearchResult | null> => {
       // 指定线路时不走「默认第一条」的缓存，单独请求
       const cacheKey = line
         ? `${source.source}-${source.id}@${line}`
         : `${source.source}-${source.id}`;
       const cached = bridgeDetailCacheRef.current.get(cacheKey);
-      if (cached) return cached;
+      if (cached && !cached.controller.signal.aborted) {
+        return waitForBridgeDetail(cached, speedTestTimeout, probeSignal);
+      }
+      const controller = new AbortController();
 
       const request = (async () => {
-        const controller = new AbortController();
         const timeout = setTimeout(
           () => controller.abort(),
           BRIDGE_PARSE_TIMEOUT
@@ -747,10 +797,10 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           );
           if (!response.ok) throw new Error('获取线路详情失败');
           const detail = (await response.json()) as SearchResult;
-          if (!detail) throw new Error('线路详情为空');
+          if (controller.signal.aborted || !detail) throw new Error('线路详情为空');
           // 详情里带着站点 key；万一桥接回包缺了，按请求源补上，否则会被当成普通源
           if (!detail.source) detail.source = detailSource;
-          if (getTVBoxBridgeLines(detail).length === 0) {
+          if (!getTVBoxBridgeLines(detail).length && !detail.episodes?.length) {
             throw new Error('线路详情为空');
           }
           // 详情本身进缓存：测速条目直接复用它，不必再等第二次详情请求
@@ -778,9 +828,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           return detail;
         } catch {
           // 失败不缓存，下次重测可以再试
-          bridgeDetailCacheRef.current.delete(cacheKey);
-          if (!line) {
-            bridgeDetailMapRef.current.delete(`${source.source}-${source.id}`);
+          if (bridgeDetailCacheRef.current.get(cacheKey)?.controller === controller) {
+            bridgeDetailCacheRef.current.delete(cacheKey);
+          }
+          if (controller.signal.aborted && probeSignal && !probeSignal.aborted) {
+            throw new Error('获取线路详情超时');
           }
           return null;
         } finally {
@@ -788,182 +840,58 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         }
       })();
 
-      bridgeDetailCacheRef.current.set(cacheKey, request);
-      return request;
+      const entry = { request, controller, forPlayback: !probeSignal };
+      bridgeDetailCacheRef.current.set(cacheKey, entry);
+      return waitForBridgeDetail(entry, speedTestTimeout, probeSignal);
     },
-    []
+    [speedTestTimeout]
   );
 
-  /**
-   * 测速探测地址。
-   *
-   * tvbox 线路的播放地址是本地懒解析接口（/api/tvbox-bridge/play），直接测它测的是
-   * 本地接口，而且它会 307 跳转到跨域的媒体地址，浏览器 fetch 必然失败。
-   * 所以先走 /api/tvbox-bridge/probe（同源、JSON）拿到真实媒体地址；
-   * 直播 / 需二次解析的线路 probe 会回 unsupported，界面显示「不支持测速」。
-   */
-  const resolveSpeedTestUrl = useCallback(
-    async (
-      episodeUrl: string,
-      signal?: AbortSignal
-    ): Promise<
-      | { kind: 'url'; url: string }
-      | { kind: 'unsupported'; reason?: string }
-      | { kind: 'failed' }
-    > => {
-      const play = parseTVBoxBridgePlayUrl(episodeUrl);
-      if (!play) return { kind: 'url', url: episodeUrl };
-      try {
-        const data = (
-          await probeTVBoxBridgePlaybackLines([episodeUrl], signal)
-        ).get(episodeUrl);
-        if (data && !data.ok && data.unsupported) {
-          return { kind: 'unsupported', reason: data.reason };
-        }
-        if (!data?.ok) return { kind: 'failed' };
-        if (typeof data.url !== 'string' || !data.url) return { kind: 'failed' };
-        return { kind: 'url', url: data.url };
-      } catch {
-        return { kind: 'failed' };
-      }
-    },
-    []
-  );
-
-  /**
-   * 测一次播放地址。
-   *
-   * TVBox 线路解析后与普通源共用浏览器测速。
-   */
-  const probeStream = useCallback(
-    async (episodeUrl: string): Promise<
-      Awaited<ReturnType<typeof getVideoResolutionFromM3u8>>
-    > => {
-      if (!parseTVBoxBridgePlayUrl(episodeUrl)) {
-        return getVideoResolutionFromM3u8(episodeUrl, speedTestTimeout);
-      }
-
-      const controller = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), BRIDGE_PARSE_TIMEOUT);
-      });
-      let resolved: Awaited<ReturnType<typeof resolveSpeedTestUrl>> | null;
-      try {
-        resolved = await Promise.race([
-          resolveSpeedTestUrl(episodeUrl, controller.signal),
-          timeout,
-        ]);
-      } finally {
-        clearTimeout(timer);
-        controller.abort();
-      }
-      if (!resolved) {
-        throw new SpeedTestError('timeout', '解析播放地址超时');
-      }
-      if (resolved.kind === 'unsupported') {
-        throw new UnsupportedLineError(resolved.reason);
-      }
-      if (resolved.kind === 'failed') {
-        throw new SpeedTestError('unreachable', '获取媒体流地址失败');
-      }
-
-      return getVideoResolutionFromM3u8(resolved.url, speedTestTimeout);
-    },
-    [resolveSpeedTestUrl, speedTestTimeout]
-  );
-
-  // 详情已由 testSource 展开，这里只探测对应线路的地址。
-  const getVideoInfo = useCallback(async (source: SearchResult, line?: string) => {
-    // tvbox 源按线路分别测速，key 里带线路名；其他源保持「源-id」
-    const sourceKey = buildSourceTestKey(source.source, source.id, line);
-
-    const testable = source;
-
-    const lineInfo = line
-      ? getTVBoxBridgeLines(testable).find((item) => item.name === line)
-      : undefined;
-    const episodes = lineInfo ? lineInfo.episodes : testable.episodes;
-
-    // 没有剧集就没有可测的地址。这里必须落一个终态并把 key 标成已测，
-    // 否则这张卡/这条线路永远停在「等待测速」，也永远不会触发「测完」判断。
-    if (!episodes || episodes.length === 0) {
-      const emptyInfo: VideoInfo = {
-        quality: '错误',
-        loadSpeed: '未知',
-        pingTime: 0,
-        bitrate: '未知',
-        hasError: true,
-        errorType: 'unreachable',
-        reason: '无剧集',
-      };
-      videoInfoMapRef.current.set(sourceKey, emptyInfo);
-      setVideoInfoMap((prev) => new Map(prev).set(sourceKey, emptyInfo));
-      return;
-    }
-    const episodeUrl =
-      episodes.length > 1 ? episodes[1] : episodes[0];
-
-    const writeErrorInfo = (errorType: SpeedTestErrorType) => {
-      const errorInfo: VideoInfo = {
-        quality: '错误',
-        loadSpeed: '未知',
-        pingTime: 0,
-        bitrate: '未知',
-        hasError: true,
-        errorType,
-      };
-      videoInfoMapRef.current.set(sourceKey, errorInfo);
-      setVideoInfoMap((prev) => new Map(prev).set(sourceKey, errorInfo));
+  const getVideoInfo = useCallback(async (source: SearchResult, line: string | undefined, panel: PanelProbes, representative: boolean, refresh?: PanelSamples) => {
+    const { signal } = panel;
+    if (signal.aborted) return;
+    const key = buildSourceTestKey(source.source, source.id, line);
+    const episodes = line
+      ? getTVBoxBridgeLines(source).find(entry => entry.name === line)?.episodes
+      : source.episodes;
+    let started = false;
+    const onStart = () => {
+      if (started || signal.aborted) return;
+      started = true;
+      setTestingLines(prev => new Set(prev).add(key));
     };
-
-    setTestingLines((prev) => new Set(prev).add(sourceKey));
     try {
-      const info = await probeStream(episodeUrl);
-      if (isTVBoxBridgeSource(source.source) && info.loadSpeed === '未知') {
-        writeErrorInfo('timeout');
-        return;
+      const info = await measureSourceEpisode(source, episodes?.[value - 1], speedTestTimeout, signal, {
+        key, panel, representative, onStart, samples: refresh ?? panel.samples,
+        adFilter: probeAdFilter ? { source: source.source, code: probeAdFilter.current ?? '' } : undefined,
+      });
+      if (signal.aborted) return;
+      if (key === playingKey && !playbackFailed) {
+        probes.recordCurrentSample(key, info);
+      } else {
+        probes.set(key, info);
       }
-      videoInfoMapRef.current.set(sourceKey, info);
-      setVideoInfoMap((prev) => new Map(prev).set(sourceKey, info));
     } catch (error) {
-      if (error instanceof UnsupportedLineError) {
-        // 直播 / 需二次解析：占位成「不支持测速」，不当成故障
-        const unsupportedInfo: VideoInfo = {
-          quality: '错误',
-          loadSpeed: '未知',
-          pingTime: 0,
-          bitrate: '未知',
-          unsupported: true,
-          reason: error.reason,
-        };
-        videoInfoMapRef.current.set(sourceKey, unsupportedInfo);
-        setVideoInfoMap((prev) => new Map(prev).set(sourceKey, unsupportedInfo));
-        return;
-      }
-      // 失败时保存错误状态，并区分超时与无法访问
-      const errorType: SpeedTestErrorType =
-        error instanceof SpeedTestError ? error.type : 'unreachable';
-      writeErrorInfo(errorType);
+      if (!signal.aborted) throw error;
     } finally {
-      setTestingLines((prev) => {
+      if (started && !signal.aborted) setTestingLines(prev => {
         const next = new Set(prev);
-        next.delete(sourceKey);
+        next.delete(key);
         return next;
       });
     }
-  }, [probeStream]);
+  }, [speedTestTimeout, value, probes, playingKey, playbackFailed, probeAdFilter]);
 
   /**
    * 一张卡的所有测速条目（同步）。
    *
    * tvbox 源是「一源一卡 + 卡内多线路」，进入播放后的线路测速是**全部线路**
-   * （优选阶段的 5 条上限只作用于搜索阶段，不在这里）。
+   * 首播阶段已有的结果可直接复用。
    * 来自搜索结果的 tvbox 卡没有 lines，此时只返回「源-id」这一条占位，
-   * 由 ensureSourceExpanded 补完详情再把状态替换成按线路展开的版本。
+   * 详情返回后再按实际线路展开。
    */
   const getSourceTestEntries = useCallback(
-    (source: SearchResult): Array<{ key: string; line?: string; isActive?: boolean }> => {
+    (source: SearchResult): Array<{ key: string; line?: string }> => {
       if (!isTVBoxBridgeSource(source.source)) {
         return [{ key: buildSourceTestKey(source.source, source.id) }];
       }
@@ -972,20 +900,12 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       if (lines.length === 0) {
         return [{ key: buildSourceTestKey(source.source, source.id) }];
       }
-      // 播放中的卡用播放页给的活动线路，其余卡用详情里的默认线路（第一条）
-      const isPlayingCard =
-        source.source === currentSource && source.id === currentId;
-      const activeLine = getActiveTVBoxBridgeLine({
-        ...displaySource,
-        activeLine: isPlayingCard ? displaySource.activeLine : undefined,
-      })?.name;
       return lines.map((line) => ({
         key: buildSourceTestKey(source.source, source.id, line.name),
         line: line.name,
-        isActive: line.name === activeLine,
       }));
     },
-    [getSourceWithBridgeDetail, currentSource, currentId]
+    [getSourceWithBridgeDetail]
   );
 
   /**
@@ -1007,114 +927,79 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     [currentId, currentSource, onBridgeDetail]
   );
 
-  /**
-   * 搜索结果的 tvbox 卡先补详情，再按线路测速。
-   *
-   * 搜索阶段 episodes / lines 一律为空，不补详情既没有可测地址，
-   * 也不知道有几条线路。补到后记进 bridgeDetailMapRef，测速条目按线路展开；
-   * bridgeExpandTick 让测速批量任务在下一轮重新计算（不依赖父组件是否回填 availableSources）。
-   * 同一张卡只补一次（expandedBridgeKeysRef），失败也不重试，避免反复打桥接。
-   */
-  const ensureSourceExpanded = useCallback(
-    async (source: SearchResult) => {
-      if (!isTVBoxBridgeSource(source.source) || !source.id) return;
-      const cardKey = `${source.source}-${source.id}`;
-      if (getTVBoxBridgeLines(getSourceWithBridgeDetail(source)).length > 0) return;
-      // 已尝试的详情不自动重拉，失败的卡由单卡重测或全部重测触发重试。
-      if (expandedBridgeKeysRef.current.has(cardKey)) return;
-      const running = bridgeExpandRef.current.get(cardKey);
-      if (running) return running;
+  const needsProbe = useCallback((key: string) => {
+    if (!playbackFailed && key === playingKey) return false;
+    return !probes.snapshot().has(key);
+  }, [playbackFailed, playingKey, probes]);
 
-      // 播放中的卡按它真正生效的线路取详情，别用默认第一条把选中线路顶掉
-      const line =
-        source.source === currentSource && source.id === currentId
-          ? source.activeLine
-          : undefined;
-
-      const task = (async () => {
-        try {
-          const detail = await getBridgeDetail(source, line);
-          if (detail) {
-            // 缓存里带着 siteKey；搜索结果是裸 key 时补上 tvbox: 前缀，线路才认得出来
-            mergeBridgeDetail({
-              ...detail,
-              source: isTVBoxBridgeSource(source.source)
-                ? source.source
-                : buildTVBoxBridgeSourceValue(detail.source || source.source),
-            });
-            setBridgeExpandTick((tick) => tick + 1);
-          }
-        } finally {
-          // 成功失败都记；失败会写入卡片测速结果，手动重测时清除标记。
-          expandedBridgeKeysRef.current.add(cardKey);
-        }
-      })();
-
-      bridgeExpandRef.current.set(cardKey, task);
-      try {
-        await task;
-      } finally {
-        bridgeExpandRef.current.delete(cardKey);
-      }
-    },
-    [getBridgeDetail, getSourceWithBridgeDetail, mergeBridgeDetail, currentSource, currentId]
-  );
-
-  /** 一张卡是否已经全部测过（tvbox 要求每条线路都有结果） */
-  const isSourceFullyTested = useCallback(
-    (source: SearchResult) => {
-      const entries = getSourceTestEntries(source);
-      if (entries.length === 0) return false;
-      return entries.every((entry) => videoInfoMapRef.current.has(entry.key));
-    },
-    [getSourceTestEntries]
-  );
-
-  /** 测一张卡：tvbox 源逐条线路测（全部线路），同一站点内限 2 条并发，避免被源站限流 */
+  /** 测一张卡：tvbox 源逐条线路测（全部线路），解析和媒体采样分别由面板统一调度 */
   const testSource = useCallback(
-    async (source: SearchResult) => {
-      const cardKey = `${source.source}-${source.id}`;
+    async (source: SearchResult, refresh?: PanelSamples) => {
+      const manual = !!refresh;
+      const panel = panelSession.current;
+      if (!panel || panel.signal.aborted) return;
+      const { signal } = panel;
+      const cardKey = buildSourceTestKey(source.source, source.id);
       const running = sourceTestTasksRef.current.get(cardKey);
       if (running) return running;
 
-      setRetestingSources((prev) => new Set(prev).add(cardKey));
+      setRetestingSources(prev => new Set(prev).add(cardKey));
       const task = (async () => {
-        await ensureSourceExpanded(source);
-        const testable = getSourceWithBridgeDetail(source);
-        const entries = getSourceTestEntries(testable).filter(
-          (entry) => !videoInfoMapRef.current.has(entry.key)
-        );
-        // 每条线路的解析从 probeStream 的超时窗口内开始，不能在这里先等整批解析。
-        // 一条完成后马上显示结果并继续下一条，慢线路不阻塞其他线路。
-        let nextIndex = 0;
-        const worker = async () => {
-          while (nextIndex < entries.length) {
-            const entry = entries[nextIndex++];
-            await getVideoInfo(testable, entry.line);
+        let testable = getSourceWithBridgeDetail(source);
+        if (isTVBoxBridgeSource(source.source) && !testable.lines?.length && !bridgeDetailMapRef.current.has(cardKey)) {
+          const line = source.source === currentSource && source.id === currentId ? source.activeLine : undefined;
+          const detail = await panel.prepare.probe(source.source,
+            attempt => getBridgeDetail(source, line, attempt), true, '/api/source-detail')
+            .catch(error => {
+              if (!testable.episodes?.length) throw error;
+              return null;
+            });
+          if (signal.aborted) return;
+          if (detail) {
+            mergeBridgeDetail(detail);
+            setBridgeExpandTick(tick => tick + 1);
+            testable = detail;
+          } else if (!testable.episodes?.length) {
+            throw new Error('获取线路详情失败');
           }
+        }
+        const lines = getSourceTestEntries(testable);
+        const represented = !manual && lines.some(entry => !needsProbe(entry.key));
+        const entries = lines.filter(entry => manual || needsProbe(entry.key));
+        await Promise.all(entries.map((entry, index) =>
+          getVideoInfo(testable, entry.line, panel, !represented && index === 0, refresh)
+        ));
+      })().catch(error => {
+        if (signal.aborted) return;
+        const info: VideoInfo = {
+          quality: '错误', loadSpeed: '未知', bitrate: '未知', pingTime: 0, hasError: true,
+          errorType: error instanceof Error && error.message === '获取线路详情超时' ? 'timeout' : 'unreachable',
         };
-        await Promise.all(
-          Array.from({ length: Math.min(2, entries.length) }, worker)
-        );
-      })();
+        probes.set(cardKey, info);
+      });
       sourceTestTasksRef.current.set(cardKey, task);
       try {
         await task;
       } finally {
-        sourceTestTasksRef.current.delete(cardKey);
-        setRetestingSources((prev) => {
+        if (sourceTestTasksRef.current.get(cardKey) === task) sourceTestTasksRef.current.delete(cardKey);
+        if (!signal.aborted) setRetestingSources((prev) => {
           const next = new Set(prev);
           next.delete(cardKey);
           return next;
         });
       }
     },
-    [ensureSourceExpanded, getSourceWithBridgeDetail, getSourceTestEntries, getVideoInfo]
+    [currentId, currentSource, getBridgeDetail, mergeBridgeDetail, getSourceWithBridgeDetail, getSourceTestEntries, getVideoInfo, needsProbe, probes]
   );
 
   // 重测所有源的函数
   const retestAllSources = useCallback(async () => {
-    if (!availableSources.length || sourceTestTasksRef.current.size > 0) return;
+    const panel = panelSession.current;
+    if (!panel || panel.signal.aborted || !availableSources.length || sourceTestTasksRef.current.size > 0) return;
+    const { signal } = panel;
+    panel.checksLeft = 2;
+    panel.candidates.clear();
+    panel.samples = new PanelSamples();
 
     setIsRetestingAll(true);
 
@@ -1125,114 +1010,77 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       replacedKeys.add(buildSourceTestKey(source.source, source.id));
       getSourceTestEntries(source).forEach((entry) => replacedKeys.add(entry.key));
     });
-    setVideoInfoMap((prev) => {
-      const next = new Map(prev);
-      replacedKeys.forEach((key) => next.delete(key));
-      return next;
-    });
-    replacedKeys.forEach((key) => videoInfoMapRef.current.delete(key));
-
-    // 上次补详情失败的卡这一轮重新补，旧的失败提示一并清掉
-    expandedBridgeKeysRef.current.clear();
+    if (!playbackFailed) replacedKeys.delete(playingKey);
+    probes.clear(Array.from(replacedKeys));
 
     // 每张卡先补详情，再按线路实测；补详情失败也写入失败结果，允许手动重试。
-    const sourcesToTest = availableSources.filter((source) => {
-      if (source.source === 'openlist' || source.source === 'emby' || source.source.startsWith('emby_') || source.source === 'xiaoya') {
-        return false;
-      }
-      return true;
-    });
-    // 分批测速，每批最多5个源，tvbox 卡内按线路展开测全部线路
-    const batchSize = 5;
+    const sourcesToTest = availableSources.filter(canProbePanelSource);
     try {
-      for (let i = 0; i < sourcesToTest.length; i += batchSize) {
-        const batch = sourcesToTest.slice(i, i + batchSize);
-        await Promise.all(batch.map((source) => testSource(source)));
-      }
+      await Promise.all(sourcesToTest.map(source => testSource(source, panel.samples)));
     } finally {
-      setIsRetestingAll(false);
+      if (!signal.aborted) setIsRetestingAll(false);
     }
-  }, [availableSources, getSourceTestEntries, testSource]);
+  }, [availableSources, getSourceTestEntries, testSource, probes, playingKey, playbackFailed]);
 
-  // 当有预计算结果时，先合并到videoInfoMap中
+  // The visible panel owns all queued and in-flight work, even during a stall.
   useEffect(() => {
-    if (precomputedVideoInfo && precomputedVideoInfo.size > 0) {
-      // 原子性地更新两个状态，避免时序问题
-      setVideoInfoMap((prev) => {
-        const newMap = new Map(prev);
-        precomputedVideoInfo.forEach((value, key) => {
-          newMap.set(key, value);
+    if (!panelOpen || !optimizationEnabled || isRetestingAll) return;
+    for (const source of availableSources) {
+      if (canProbePanelSource(source) && getSourceTestEntries(source).some(entry => needsProbe(entry.key))) {
+        void testSource(source);
+      }
+    }
+  }, [panelOpen, availableSources, getSourceTestEntries, testSource, needsProbe,
+    optimizationEnabled, bridgeExpandTick, isRetestingAll]);
+
+  // Only newly sampled candidates can trigger a decode. Reopening a finished panel is free.
+  useEffect(() => {
+    const panel = panelSession.current;
+    if (!panel || panel.signal.aborted || isRetestingAll ||
+        !panel.candidates.size || !panel.checksLeft) return;
+    // Check one early contender before slow retries, then compare a wider field.
+    const pending = retestingSources.size > 0;
+    // Several lines can share one sample. Pick a non-playing representative
+    // and charge at most one verification, even when an alias arrives later.
+    const seen = new Set<VideoInfo>();
+    const best = Array.from(panel.candidates)
+      .filter(([key, { sample }]) => {
+        if (key === playingKey || videoInfoMap.get(key) !== sample ||
+            panel.checked.has(sample) || seen.has(sample)) return false;
+        seen.add(sample);
+        return true;
+      })
+      .sort(([a], [b]) => compareProbeResults(videoInfoMap.get(a), videoInfoMap.get(b), playbackRate));
+    if (!best.length || (pending && best.length < (panel.checksLeft === 2 ? 3 : 8))) return;
+    const selected = best.slice(0, pending ? 1 : panel.checksLeft);
+    panel.checksLeft -= selected.length;
+    setVerifying(previous => new Set([...Array.from(previous), ...selected.map(([key]) => key)]));
+    for (const [key, { sample, verify }] of selected) {
+      panel.candidates.delete(key);
+      panel.checked.add(sample);
+      void verify().then(info => {
+        if (panel.signal.aborted) return;
+        probes.replaceSample(sample, {
+          ...info,
+          estimatedSpeed: info.loadSpeed === '未知' && sample.loadSpeed !== '未知',
+          loadSpeed: info.loadSpeed === '未知' ? sample.loadSpeed : info.loadSpeed,
+          bitrate: info.bitrate === '未知' ? sample.bitrate : info.bitrate,
         });
-        return newMap;
-      });
-
-      // 已有的逐线路结果无需重复探测。
-      precomputedVideoInfo.forEach((info, key) => {
-        videoInfoMapRef.current.set(key, info);
+      }).catch(error => {
+        if (panel.signal.aborted) return;
+        const status = error instanceof MediaDecodeError ? 'decode-error'
+          : error instanceof SpeedTestError && error.type === 'timeout' ? 'timeout' : 'unconfirmed';
+        probes.recordFrameFailure(sample, status);
+      }).finally(() => {
+        if (!panel.signal.aborted) setVerifying(previous => {
+          const next = new Set(previous);
+          next.delete(key);
+          return next;
+        });
       });
     }
-  }, [precomputedVideoInfo]);
-
-  /**
-   * 一批卡里挑出「线路已展开、且还没测完」的卡。
-   *
-   * tvbox 卡来自搜索结果时先补详情；已带线路的卡直接参与测速。
-   * 完成与否只看逐线路结果，不把开始请求当作测完。
-   */
-  const pickPendingSources = useCallback(
-    async (sources: SearchResult[]) => {
-      const candidates = sources.filter(
-        (source) =>
-          source.source !== 'openlist' &&
-          source.source !== 'emby' &&
-          !source.source.startsWith('emby_') &&
-          source.source !== 'xiaoya'
-      );
-      const pendingSources: SearchResult[] = [];
-      for (const source of candidates) {
-        if (isSourceFullyTested(source)) continue;
-        pendingSources.push(getSourceWithBridgeDetail(source));
-      }
-      return pendingSources;
-    },
-    [getSourceWithBridgeDetail, isSourceFullyTested]
-  );
-
-  // 初始列表与后台新增结果共用同一条测速流程，每张卡只有一个正在执行的任务。
-  useEffect(() => {
-    let cancelled = false;
-    const fetchVideoInfosInBatches = async () => {
-      if (
-        !optimizationEnabled || // 若关闭测速则直接退出
-        isRetestingAll ||
-        activeTab !== 'sources' ||
-        availableSources.length === 0
-      )
-        return;
-
-      const pendingSources = await pickPendingSources(availableSources);
-
-      if (cancelled) return;
-      if (pendingSources.length === 0) {
-        setInitialTestingCompleted(true);
-        return;
-      }
-
-      const batchSize = 5;
-
-      for (let start = 0; start < pendingSources.length; start += batchSize) {
-        if (cancelled) return;
-        const batch = pendingSources.slice(start, start + batchSize);
-        await Promise.all(batch.map((source) => testSource(source)));
-      }
-
-      // 初始测速完成后，标记为已完成
-      if (!cancelled) setInitialTestingCompleted(true);
-    };
-
-    fetchVideoInfosInBatches();
-    return () => { cancelled = true; };
-  }, [activeTab, availableSources, pickPendingSources, testSource, optimizationEnabled, backgroundSourcesLoading, bridgeExpandTick, isRetestingAll]);
+    if (!panel.checksLeft) panel.candidates.clear();
+  }, [retestingSources, isRetestingAll, playingKey, videoInfoMap, playbackRate, probes]);
 
   // 根据 descending 状态决定分组标签的排序和内容
   const categories = useMemo(() => {
@@ -1342,104 +1190,28 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   );
 
   const handleSourceClick = useCallback(
-    (source: SearchResult) => {
-      // tvbox 一源一卡，卡内当前选中的线路随换源一起带过去
-      onSourceChange?.(
-        source.source,
-        source.id,
-        source.title,
-        getActiveTVBoxBridgeLine(source)?.name
-      );
+    (source: SearchResult, line = getActiveTVBoxBridgeLine(source)?.name) => {
+      // Share the displayed detail or its in-flight request with the player.
+      const detail = isTVBoxBridgeSource(source.source) && !getTVBoxBridgeLines(source).length
+        ? getBridgeDetail(source).catch(() => null) : source;
+      onSourceChange?.(source.source, source.id, source.title, line, detail);
     },
-    [onSourceChange]
-  );
-
-  // 解析网速字符串，转换为 KB/s 数值用于排序
-  const parseSpeedToKBps = useCallback((speedStr: string): number => {
-    if (!speedStr || speedStr === '未知' || speedStr === '测量中...') {
-      return -1; // 无效速度返回 -1，排在最后
-    }
-
-    const match = speedStr.match(/^([\d.]+)\s*(KB\/s|MB\/s)$/);
-    if (!match) {
-      return -1;
-    }
-
-    const value = parseFloat(match[1]);
-    const unit = match[2];
-
-    // 统一转换为 KB/s
-    return unit === 'MB/s' ? value * 1024 : value;
-  }, []);
-
-  /**
-   * 一张卡「当前展示」的测速结果 key。
-   *
-   * 非 tvbox 源 = `源-id`；tvbox 源取卡上选中线路的结果（播放中的卡 = 实际播放的线路，
-   * 其余卡 = 默认第一条线路），保证卡片上显示的分辨率/速度与实际会播放的线路一致。
-   * 卡上还没有 lines 时（搜索结果）回退到无线路 key，等详情补回后自动切到线路 key。
-   */
-  const getSourceInfoKey = useCallback(
-    (source: SearchResult) => {
-      const entries = getSourceTestEntries(source);
-      const usedKey = `${source.source}-${source.id}`;
-      if (entries.length === 1 && entries[0].key === usedKey) return usedKey;
-      // 播放中的卡默认展示实际播放线路；用户在看线路面板时跟着面板里的「当前」走
-      const preferredKey =
-        source.source === currentSource && source.id === currentId
-          ? expandedLinePanels.has(usedKey)
-            ? getActiveTVBoxBridgeLine(source)?.name
-            : undefined
-          : undefined;
-      return (
-        entries.find((entry) => preferredKey && entry.line === preferredKey) ||
-        entries.find((entry) => entry.isActive) ||
-        entries[0]
-      ).key;
-    },
-    [getSourceTestEntries, expandedLinePanels, currentSource, currentId]
+    [getBridgeDetail, onSourceChange]
   );
 
   // 重新测试单个源
   const handleRetestSource = useCallback(
     async (source: SearchResult, e: React.MouseEvent) => {
       e.stopPropagation(); // 阻止事件冒泡，避免触发换源
-      const sourceKey = `${source.source}-${source.id}`;
-      if (sourceTestTasksRef.current.has(sourceKey)) return;
-
-      // 标记为正在测试
-      setRetestingSources((prev) => new Set(prev).add(sourceKey));
-
-      // 上次补详情失败的卡允许再打一次桥接（「重试」按钮走的就是这里），
-      // 缓存里失败的结果已在 getBridgeDetail 里清掉
-      expandedBridgeKeysRef.current.delete(sourceKey);
-
-      // 执行测试（tvbox 卡：先补详情，再把该卡所有线路一起重测）
-      try {
-        await ensureSourceExpanded(source);
-        const testKeys = [sourceKey, ...getSourceTestEntries(source).map((entry) => entry.key)];
-        setVideoInfoMap((prev) => {
-          const next = new Map(prev);
-          testKeys.forEach((key) => next.delete(key));
-          return next;
-        });
-
-        // 同步更新 ref
-        testKeys.forEach((key) => {
-          videoInfoMapRef.current.delete(key);
-        });
-
-        await testSource(source);
-      } finally {
-        // 无论成功或失败，都移除测试标记
-        setRetestingSources((prev) => {
-          const newSet = new Set(prev);
-          newSet.delete(sourceKey);
-          return newSet;
-        });
-      }
+      const sourceKey = buildSourceTestKey(source.source, source.id);
+      const panel = panelSession.current;
+      if (!panel || panel.signal.aborted || isRetestingAll || sourceTestTasksRef.current.has(sourceKey)) return;
+      panel.checksLeft = Math.max(panel.checksLeft, 1);
+      const keys = [sourceKey, ...getSourceTestEntries(source).map(entry => entry.key)];
+      probes.clear(keys.filter(key => playbackFailed || key !== playingKey));
+      await testSource(source, new PanelSamples());
     },
-    [ensureSourceExpanded, getSourceTestEntries, testSource]
+    [getSourceTestEntries, testSource, probes, isRetestingAll, playingKey, playbackFailed]
   );
 
   const currentEpisodeGroup = episodeGroupsAsc[currentPage] ?? {
@@ -1730,19 +1502,28 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
       {/* 换源 Tab 内容 */}
       {activeTab === 'sources' && (
         <div className='flex min-h-0 min-w-0 flex-1 flex-col mt-2'>
-          {/* 全部重测按钮 - 右上角 */}
-          {!sourceSearchLoading && availableSources.length > 0 && (
-            <div className='flex justify-end mb-2 px-2 pb-2 border-b border-gray-300 dark:border-gray-700'>
+          {/* 搜索新站点与重测现有线路是两个独立操作。 */}
+          {availableSources.length > 0 && (
+            <div className='flex items-center justify-end gap-2 mb-2 px-2 pb-2 border-b border-gray-300 dark:border-gray-700'>
+              <button
+                type='button'
+                onClick={onRetrySourceSearch}
+                disabled={!onRetrySourceSearch || backgroundSourcesLoading}
+                title='跳过搜索缓存，查找更多片源'
+                className='text-xs font-medium text-blue-600 dark:text-blue-400 disabled:opacity-50'
+              >
+                {sourceSearchLoading || backgroundSourcesLoading ? '搜源中…' : '重新搜源'}
+              </button>
               <button
                 onClick={retestAllSources}
-                disabled={isRetestingAll || retestingSources.size > 0 || isInitialTesting}
+                disabled={isRetestingAll || isInitialTesting}
                 className={`text-xs font-medium transition-colors ${
-                  isRetestingAll || retestingSources.size > 0 || isInitialTesting
+                  isRetestingAll || isInitialTesting
                     ? disabledTextClass
                     : 'text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 cursor-pointer'
                 }`}
               >
-                {isRetestingAll ? '重测中...' : isInitialTesting ? '测速中...' : '全部重测'}
+                {isRetestingAll ? '重测中...' : isInitialTesting ? '测速中…' : '全部重测'}
               </button>
             </div>
           )}
@@ -1762,43 +1543,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
           {(displayedSources.length > 0 || sourceSearchLoading || backgroundSourcesLoading || sourceSearchError) && (
               <div className='min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overflow-y-auto space-y-2 pb-20'>
-                {[...displayedSources]
-                  .sort((a, b) => {
-                    const aIsCurrent =
-                      a.source?.toString() === currentSource?.toString() &&
-                      a.id?.toString() === currentId?.toString();
-                    const bIsCurrent =
-                      b.source?.toString() === currentSource?.toString() &&
-                      b.id?.toString() === currentId?.toString();
-
-                    // 当前源始终置顶
-                    if (aIsCurrent && !bIsCurrent) return -1;
-                    if (!aIsCurrent && bIsCurrent) return 1;
-
-                    // 如果初始测速已完成，按网速排序（快的在前）
-                    if (initialTestingCompleted) {
-                      const aKey = getSourceInfoKey(a);
-                      const bKey = getSourceInfoKey(b);
-                      const aInfo = videoInfoMap.get(aKey);
-                      const bInfo = videoInfoMap.get(bKey);
-
-                      // 失败 / 不支持测速按 0 算：排在成功且有速度的后面，但不至于沉到未测的后面
-                      const speedOf = (info: typeof aInfo) =>
-                        info
-                          ? info.hasError || info.unsupported
-                            ? 0
-                            : parseSpeedToKBps(info.loadSpeed)
-                          : -1;
-                      const aSpeed = speedOf(aInfo);
-                      const bSpeed = speedOf(bInfo);
-
-                      // 速度快的排在前面（降序）
-                      return bSpeed - aSpeed;
-                    }
-
-                    return 0;
-                  })
-                  .map((source, index) => {
+                {displayedSources.map((source, index) => {
                     const isCurrentSource =
                       source.source?.toString() === currentSource?.toString() &&
                       source.id?.toString() === currentId?.toString();
@@ -1856,7 +1601,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                               )}
                             </div>
                             {(() => {
-                              const sourceKey = getSourceInfoKey(source);
+                              const sourceKey = sourceProbeKey(source);
                               const videoInfo = videoInfoMap.get(sourceKey);
 
                               if (videoInfo && videoInfo.quality !== '未知') {
@@ -1879,7 +1624,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                     <div className='bg-gray-500/10 dark:bg-gray-400/20 text-red-600 dark:text-red-400 px-1.5 py-0 rounded text-xs flex-shrink-0 min-w-[50px] text-center'>
                                       {videoInfo.errorType === 'timeout'
                                         ? '超时'
-                                        : '无法访问'}
+                                        : '测速未成功'}
                                     </div>
                                   );
                                 } else {
@@ -1967,8 +1712,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                           : lineInfo.hasError
                                             ? lineInfo.errorType === 'timeout'
                                               ? '测速超时'
-                                              : '源无法访问'
-                                            : `${lineInfo.quality} · ${lineInfo.loadSpeed} · ${lineInfo.pingTime}ms`
+                                              : '测速未成功'
+                                            : `${lineInfo.quality} · ${formatProbeSpeed(lineInfo)}${lineInfo.pingTime ? ' · ' + lineInfo.pingTime + 'ms' : ''}`
                                         : isLineTesting
                                           ? '测速中...'
                                           : '等待测速'
@@ -1978,18 +1723,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                       // 当前卡：原地换线路（保留进度）；
                                       // 其他卡：等同于换到该源的那条线路
                                       if (isCurrentSource) {
-                                        onLineChange?.(
-                                          source.source,
-                                          source.id,
-                                          line.name
-                                        );
+                                        onLineChange?.(source.source, source.id, line.name, source);
                                       } else {
-                                        onSourceChange?.(
-                                          source.source,
-                                          source.id,
-                                          source.title,
-                                          line.name
-                                        );
+                                        handleSourceClick(source, line.name);
                                       }
                                     }}
                                     className={`flex-shrink-0 flex items-center gap-1 px-2 py-0.5 rounded border text-xs transition-colors ${
@@ -2004,7 +1740,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                           }`
                                     } ${lineInfo?.unsupported ? 'opacity-60' : ''}`}
                                   >
-                                    {line.name}
+                                    {formatTVBoxDisplayName(line.name)}
                                     {lineInfo && lineInfo.unsupported && (
                                       <span className='text-[10px] opacity-70'>
                                         不支持测速
@@ -2017,10 +1753,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                     )}
                                     {lineInfo &&
                                       !lineInfo.hasError &&
-                                      !lineInfo.unsupported &&
-                                      lineInfo.loadSpeed !== '未知' && (
+                                      !lineInfo.unsupported && (
                                         <span className='text-[10px] opacity-70'>
-                                          {lineInfo.loadSpeed}
+                                          {formatProbeSpeed(lineInfo)}
                                         </span>
                                       )}
                                   </button>
@@ -2090,9 +1825,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                     const lineSpeed =
                                       lineInfo &&
                                       !lineInfo.hasError &&
-                                      !lineInfo.unsupported &&
-                                      lineInfo.loadSpeed !== '未知'
-                                        ? lineInfo.loadSpeed
+                                      !lineInfo.unsupported
+                                        ? (formatProbeSpeed(lineInfo))
                                         : null;
                                     const lineState = lineInfo
                                       ? lineInfo.unsupported
@@ -2100,7 +1834,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                         : lineInfo.hasError
                                           ? lineInfo.errorType === 'timeout'
                                             ? '测速超时'
-                                            : '无法访问'
+                                            : '测速未成功'
                                           : null
                                       : lineTesting
                                         ? '测速中'
@@ -2111,18 +1845,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                         type='button'
                                         onClick={() => {
                                           if (isCurrentSource) {
-                                            onLineChange?.(
-                                              source.source,
-                                              source.id,
-                                              line.name
-                                            );
+                                            onLineChange?.(source.source, source.id, line.name, source);
                                           } else {
-                                            onSourceChange?.(
-                                              source.source,
-                                              source.id,
-                                              source.title,
-                                              line.name
-                                            );
+                                            handleSourceClick(source, line.name);
                                           }
                                         }}
                                         className={`w-full min-w-0 flex flex-col items-stretch gap-1.5 overflow-hidden px-2 py-2 text-left text-xs rounded transition-colors ${
@@ -2136,8 +1861,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                         }`}
                                       >
                                         <span className='flex min-w-0 items-start gap-2'>
-                                          <span title={line.name} className='min-w-0 flex-1 truncate leading-5'>
-                                            {line.name}
+                                          <span title={formatTVBoxDisplayName(line.name)} className='min-w-0 flex-1 truncate leading-5'>
+                                            {formatTVBoxDisplayName(line.name)}
                                           </span>
                                           {lineActive && (
                                             <span className='shrink-0 whitespace-nowrap text-[10px] leading-5 px-1 rounded bg-green-500/20 text-green-700 dark:text-green-300'>
@@ -2163,9 +1888,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                             <span className='whitespace-nowrap text-green-600 dark:text-green-400'>
                                               {lineSpeed}
                                             </span>
-                                            <span className='whitespace-nowrap text-orange-600 dark:text-orange-400'>
-                                              {lineInfo?.pingTime}ms
-                                            </span>
+                                            {!!lineInfo?.pingTime && (
+                                              <span className='whitespace-nowrap text-orange-600 dark:text-orange-400'>
+                                                {lineInfo.pingTime}ms
+                                              </span>
+                                            )}
                                             {lineInfo?.bitrate &&
                                               lineInfo.bitrate !== '未知' && (
                                                 <span className='whitespace-nowrap text-purple-600 dark:text-purple-400'>
@@ -2198,7 +1925,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                           <div className='flex min-w-0 flex-wrap items-end justify-between gap-x-3 gap-y-1 min-h-6'>
                             <div className='flex min-w-0 flex-wrap items-end gap-x-3 gap-y-1'>
                               {(() => {
-                                const sourceKey = getSourceInfoKey(source);
+                                const sourceKey = sourceProbeKey(source);
                                 const videoInfo = videoInfoMap.get(sourceKey);
                                 if (videoInfo) {
                                   if (videoInfo.unsupported) {
@@ -2212,11 +1939,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                     return (
                                       <div className='flex min-w-0 flex-wrap items-end gap-x-3 gap-y-1 text-xs'>
                                         <div className='whitespace-nowrap text-green-600 dark:text-green-400 font-medium text-xs'>
-                                          {videoInfo.loadSpeed}
+                                          {formatProbeSpeed(videoInfo)}
                                         </div>
-                                        <div className='whitespace-nowrap text-orange-600 dark:text-orange-400 font-medium text-xs'>
-                                          {videoInfo.pingTime}ms
-                                        </div>
+                                        {videoInfo.pingTime > 0 && (
+                                          <div className='whitespace-nowrap text-orange-600 dark:text-orange-400 font-medium text-xs'>
+                                            {videoInfo.pingTime}ms
+                                          </div>
+                                        )}
                                         {videoInfo.bitrate && videoInfo.bitrate !== '未知' && (
                                           <div className='whitespace-nowrap text-purple-600 dark:text-purple-400 font-medium text-xs'>
                                             {videoInfo.bitrate}
@@ -2229,18 +1958,19 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                                       <div className='text-red-500/90 dark:text-red-400 font-medium text-xs'>
                                         {videoInfo.errorType === 'timeout'
                                           ? '测速超时'
-                                          : '源无法访问'}
+                                          : '测速未成功'}
                                       </div>
                                     );
                                   }
                                 }
-                                return null;
+                                const previous = sourceKey !== playingKey && probes.previousSpeed(sourceKey);
+                                return previous ? <span className='text-xs text-gray-500'>上集 {previous}</span> : null;
                               })()}
                             </div>
                             {/* 重新测试按钮 */}
                             {(() => {
                               // 私人影库、Emby 和小雅不显示重新测试按钮
-                              if (source.source === 'openlist' || source.source === 'emby' || source.source.startsWith('emby_') || source.source === 'xiaoya') {
+                              if (!canProbePanelSource(source)) {
                                 return null;
                               }
 
@@ -2248,22 +1978,22 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                               const retestKey = `${source.source}-${source.id}`;
                               const isTesting = retestingSources.has(retestKey);
                               const videoInfo = videoInfoMap.get(
-                                getSourceInfoKey(source)
+                                sourceProbeKey(source)
                               );
 
-                              // 只有第一次测试完成后（有测速数据）才显示重新测试按钮
+                              const disabled = isRetestingAll || isTesting || getSourceTestEntries(source).some(entry => verifying.has(entry.key));
                               if (videoInfo) {
                                 return (
                                   <button
                                     onClick={(e) => handleRetestSource(source, e)}
-                                    disabled={isTesting}
+                                    disabled={disabled}
                                     className={`text-xs font-medium transition-colors ${
-                                      isTesting
+                                      disabled
                                         ? disabledTextClass
                                         : 'text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 cursor-pointer'
                                     }`}
                                   >
-                                    {isTesting ? '测试中...' : '重新测试'}
+                                    {isTesting && testingLines.has(sourceProbeKey(source)) ? '测试中...' : '重新测试'}
                                   </button>
                                 );
                               }

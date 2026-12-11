@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { db } from '@/lib/db';
+import { parsePlayRecordKey } from '@/lib/play-record-key';
 import { PlayRecord } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -94,7 +95,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 从key中解析source和id
-    const [source, id] = key.split('+');
+    const { source, id } = parsePlayRecordKey(key);
     if (!source || !id) {
       return NextResponse.json(
         { error: 'Invalid key format' },
@@ -172,7 +173,7 @@ export async function DELETE(request: NextRequest) {
 
     if (key) {
       // 如果提供了 key，删除单条播放记录
-      const [source, id] = key.split('+');
+      const { source, id } = parsePlayRecordKey(key);
       if (!source || !id) {
         return NextResponse.json(
           { error: 'Invalid key format' },
@@ -183,7 +184,7 @@ export async function DELETE(request: NextRequest) {
       await db.deletePlayRecord(username, source, id);
     } else if (keys && keys.length > 0) {
       for (const item of keys) {
-        const [source, id] = item.split('+');
+        const { source, id } = parsePlayRecordKey(item);
         if (!source || !id) {
           return NextResponse.json(
             { error: 'Invalid key format' },
@@ -199,8 +200,8 @@ export async function DELETE(request: NextRequest) {
       const all = await db.getAllPlayRecords(username);
       await Promise.all(
         Object.keys(all).map(async (k) => {
-          const [s, i] = k.split('+');
-          if (s && i) await db.deletePlayRecord(username, s, i);
+          const { source, id } = parsePlayRecordKey(k);
+          if (source && id) await db.deletePlayRecord(username, source, id);
         })
       );
     }

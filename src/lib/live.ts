@@ -2,7 +2,7 @@
 
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
-import { fetchLive } from '@/lib/live-http';
+import { fetchLive, toWebStream } from '@/lib/live-http';
 import { parseLivePlaylist, parseTVBoxLiveGroups } from '@/lib/live-playlist';
 import {
   fetchLiveSource,
@@ -41,6 +41,12 @@ export function setLastGlobalLiveRefreshTime(timestamp: number): void {
   lastGlobalLiveRefreshTime = timestamp;
 }
 
+export class LivePlaylistHttpError extends Error {
+  constructor(readonly upstreamStatus: number) {
+    super(`直播源的频道列表返回 HTTP ${upstreamStatus}`);
+  }
+}
+
 export interface LiveChannels {
   channelNumber: number;
   channels: {
@@ -63,55 +69,129 @@ export interface LiveChannels {
 
 const cachedLiveChannels: { [key: string]: LiveChannels } = {};
 const cachedLiveRevisions: { [key: string]: string } = {};
-const liveRefreshes = new Map<string, Promise<number>>();
+const emptyUntil = new Map<string, number>();
+interface LiveRefresh {
+  revision: string;
+  request: Promise<number | null>;
+  isCurrent: () => boolean;
+}
+const liveRefreshes = new Map<string, LiveRefresh>();
+// A completed refresh may still be waiting for other sources before saving its count.
+const latestRefresh = new Map<string, symbol>();
+const epgRetries = new WeakMap<LiveChannels, { after: number; request?: Promise<void> }>();
+
+function liveRevision(source: LiveSource) {
+  return JSON.stringify([source.url, source.ua, source.epg, source.tvbox]);
+}
+
+async function loadChannelEpg(data: LiveChannels, ua: string) {
+  if (!data.channelNumber || !data.epgUrl) return;
+  const tvgIds = data.channels.map(channel => channel.tvgId).filter(Boolean);
+  try {
+    data.epgs = await parseEpg(data.epgUrl, ua, tvgIds);
+    epgRetries.delete(data);
+  } catch {
+    epgRetries.set(data, { after: Date.now() + 30000 });
+  }
+}
 
 export function deleteCachedLiveChannels(key: string) {
   delete cachedLiveChannels[key];
   delete cachedLiveRevisions[key];
+  emptyUntil.delete(key);
+  liveRefreshes.delete(key);
+  latestRefresh.delete(key);
 }
 
 export async function getCachedLiveChannels(
-  key: string
+  key: string,
+  waitForEpg = false
 ): Promise<LiveChannels | null> {
   if (key.startsWith('tvbox-live:')) await syncTVBoxLiveSources();
   const liveInfo = await getLiveSource(key);
   if (!liveInfo) return null;
-  const revision = JSON.stringify([
-    liveInfo.url,
-    liveInfo.ua,
-    liveInfo.epg,
-    liveInfo.tvbox,
-  ]);
-  if (!cachedLiveChannels[key] || cachedLiveRevisions[key] !== revision) {
-    const refreshKey = `${key}:${revision}`;
-    let refresh = liveRefreshes.get(refreshKey);
-    if (!refresh) {
-      refresh = refreshLiveChannels(liveInfo);
-      liveRefreshes.set(refreshKey, refresh);
+  const revision = liveRevision(liveInfo);
+  const cached = cachedLiveChannels[key];
+  if (!cached || cachedLiveRevisions[key] !== revision ||
+      (!cached.channelNumber && (emptyUntil.get(key) ?? 0) <= Date.now())) {
+    const refresh = startLiveRefresh(liveInfo);
+    const count = await refresh.request;
+    if (count !== null && cachedLiveRevisions[key] === revision && liveInfo.channelNumber !== count) {
+      const config = await getConfig();
+      const configured = config.LiveConfig?.find(source => source.key === key);
+      if (configured && refresh.isCurrent() && liveRevision(configured) === revision) {
+        configured.channelNumber = count;
+        await db.saveAdminConfig(config);
+      }
     }
-    let channelNum: number;
-    try {
-      channelNum = await refresh;
-    } finally {
-      liveRefreshes.delete(refreshKey);
+  } else {
+    const retry = epgRetries.get(cached);
+    if (retry && Date.now() >= retry.after) {
+      retry.request ??= loadChannelEpg(cached, liveInfo.ua || defaultUA);
+      if (waitForEpg) await retry.request;
     }
-    if (channelNum === 0) {
-      return null;
-    }
-    const config = await getConfig();
-    liveInfo.channelNumber = channelNum;
-    await db.saveAdminConfig(config);
   }
   return cachedLiveChannels[key] || null;
 }
 
 export async function refreshLiveChannels(
   liveInfo: LiveSource
-): Promise<number> {
-  if (cachedLiveChannels[liveInfo.key]) {
-    delete cachedLiveChannels[liveInfo.key];
+): Promise<number | null> {
+  return startLiveRefresh(liveInfo).request;
+}
+
+function startLiveRefresh(liveInfo: LiveSource): LiveRefresh {
+  const key = liveInfo.key;
+  const revision = liveRevision(liveInfo);
+  const pending = liveRefreshes.get(key);
+  if (pending?.revision === revision) return pending;
+  const snapshot = structuredClone(liveInfo);
+  const generation = Symbol(key);
+  latestRefresh.set(key, generation);
+  const isCurrent = () => latestRefresh.get(key) === generation && liveRevision(liveInfo) === revision;
+  const request: Promise<number | null> = loadLiveChannels(snapshot).then(data => {
+    if (!isCurrent()) return null;
+    cachedLiveChannels[key] = data;
+    cachedLiveRevisions[key] = revision;
+    if (data.channelNumber) emptyUntil.delete(key);
+    else emptyUntil.set(key, Date.now() + 30000);
+    return data.channelNumber;
+  }, error => {
+    if (!isCurrent()) return null;
+    throw error;
+  }).finally(() => {
+    if (liveRefreshes.get(key)?.request === request) liveRefreshes.delete(key);
+  });
+  const refresh = { revision, request, isCurrent };
+  liveRefreshes.set(key, refresh);
+  return refresh;
+}
+
+/** Apply counts to the current configuration after all upstream requests finish. */
+export async function refreshEnabledLiveChannelCounts() {
+  const config = await getConfig();
+  const sources = (config.LiveConfig || []).filter(source =>
+    !source.disabled && (!source.tvbox || config.TVBoxBridgeConfig?.Enabled)
+  );
+  const results = await Promise.all(sources.map(async source => {
+    const { revision, request, isCurrent } = startLiveRefresh(source);
+    const count = await request.catch(() => 0);
+    return { key: source.key, revision, count, isCurrent };
+  }));
+  const latest = await getConfig();
+  let changed = false;
+  for (const { key, revision, count, isCurrent } of results) {
+    if (count === null || !isCurrent()) continue;
+    const source = latest.LiveConfig?.find(item => item.key === key);
+    if (source && !source.disabled && liveRevision(source) === revision && source.channelNumber !== count) {
+      source.channelNumber = count;
+      changed = true;
+    }
   }
-  const ua = liveInfo.ua || defaultUA;
+  if (changed) await db.saveAdminConfig(latest);
+}
+
+async function loadLiveChannels(liveInfo: LiveSource): Promise<LiveChannels> {
   let result;
   if (liveInfo.tvbox?.channels && !liveInfo.url) {
     result = parseTVBoxLiveGroups(
@@ -120,15 +200,10 @@ export async function refreshLiveChannels(
       liveInfo.tvbox.configUrl
     );
   } else {
-    const response = await fetchLiveSource(liveInfo, liveInfo.url);
-    if (!response.ok) {
-      const mitigated = response.headers.get('cf-mitigated');
-      throw new Error(
-        `直播源请求失败: HTTP ${response.status}${
-          mitigated ? ' (Cloudflare challenge)' : ''
-        }, ua=${ua}`
-      );
-    }
+    const response = await fetchLiveSource(liveInfo, liveInfo.url, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new LivePlaylistHttpError(response.status);
     const data = await response.text();
     result = parseLivePlaylist(
       liveInfo.key,
@@ -145,23 +220,9 @@ export async function refreshLiveChannels(
     }
   }
   const epgUrl = liveInfo.epg || result.tvgUrl;
-  const tvgIds = result.channels
-    .map((channel) => channel.tvgId)
-    .filter((tvgId) => tvgId);
-  const epgs = await parseEpg(epgUrl, liveInfo.ua || defaultUA, tvgIds);
-  cachedLiveChannels[liveInfo.key] = {
-    channelNumber: result.channels.length,
-    channels: result.channels,
-    epgUrl: epgUrl,
-    epgs: epgs,
-  };
-  cachedLiveRevisions[liveInfo.key] = JSON.stringify([
-    liveInfo.url,
-    liveInfo.ua,
-    liveInfo.epg,
-    liveInfo.tvbox,
-  ]);
-  return result.channels.length;
+  const data: LiveChannels = { channelNumber: result.channels.length, channels: result.channels, epgUrl, epgs: {} };
+  await loadChannelEpg(data, liveInfo.ua || defaultUA);
+  return data;
 }
 
 async function parseEpg(
@@ -184,36 +245,28 @@ async function parseEpg(
     [key: string]: { start: string; end: string; title: string }[];
   } = {};
 
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    const response = await fetchLive(epgUrl, ua);
-    if (!response.ok) {
-      return {};
-    }
-
-    // 检查是否是 gzip 压缩文件
-    const isGzip =
-      epgUrl.endsWith('.gz') ||
-      response.headers.get('content-encoding') === 'gzip';
+    const response = await fetchLive(epgUrl, ua, { signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error('读取节目单失败');
+    const body = toWebStream(response.body);
+    if (!body) throw new Error('节目单响应为空');
+    // fetch and node-fetch already decode HTTP Content-Encoding.
+    const isGzip = new URL(response.url || epgUrl).pathname.endsWith('.gz') &&
+      !response.headers.get('content-encoding')?.includes('gzip');
 
     // 使用 ReadableStream 逐行处理，避免将整个文件加载到内存
-    let reader;
 
     // 如果是 gzip 压缩，需要先解压
     if (isGzip && typeof DecompressionStream !== 'undefined') {
       // 浏览器环境或支持 DecompressionStream 的环境
-      if (!response.body) {
-        return {};
-      }
-      const decompressedStream = response.body.pipeThrough(
+      const decompressedStream = body.pipeThrough(
         new DecompressionStream('gzip')
       );
       reader = decompressedStream.getReader();
     } else if (isGzip) {
       // Node.js 环境，使用 zlib
-      reader = response.body?.getReader();
-      if (!reader) {
-        return {};
-      }
+      reader = body.getReader();
       // 需要将整个响应读取后再解压（因为 zlib 不支持流式 ReadableStream）
       const chunks: Uint8Array[] = [];
       while (true) {
@@ -243,10 +296,7 @@ async function parseEpg(
       return parseEpgLines(lines, tvgs);
     } else {
       // 非压缩文件
-      reader = response.body?.getReader();
-      if (!reader) {
-        return {};
-      }
+      reader = body.getReader();
     }
 
     const decoder = new TextDecoder();
@@ -340,10 +390,9 @@ async function parseEpg(
         }
       }
     }
-  } catch (error) {
-    // ignore
+  } finally {
+    reader?.releaseLock();
   }
-
   return result;
 }
 

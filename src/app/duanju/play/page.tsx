@@ -32,8 +32,14 @@ import {
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
+import { restoreTVBoxBridgePlaybackLine } from '@/lib/tvbox-bridge.playback';
+import { searchCatalogTitle } from '@/lib/catalog-title-search';
+import { fetchPlaySearch, readPlaySearchCache, writePlaySearchCache } from '@/lib/play-catalog-search.client';
+import { createPlaySourceMatcher } from '@/lib/play-source-search';
+import { loadBridgeDetail, resolveTVBoxBridgePlaybackUrl } from '@/lib/tvbox-bridge.client';
+import { measureSourceWithFallback } from '@/lib/media-probe.client';
+import { compareProbeResults, sourceProbeKey } from '@/lib/source-probe-order';
 import type { SearchResult } from '@/lib/types';
-import { getVideoResolutionFromM3u8 } from '@/lib/utils';
 
 /* 短剧竖屏播放页样式：整体照原型 index.html 移植，选择器统一挂 #djplayer 前缀，
    避免污染全局。播放层单独套 .touchguard 吃 touch-action:none（抽屉要能滚）。 */
@@ -56,15 +62,7 @@ const LOCAL_CSS = `
   font-family: "Noto Sans SC", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased; overscroll-behavior: none;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) #djplayer {
-    --surface:#14161d; --surface-2:#1a1d27; --fg:#edeff6; --muted:#99a1b1; --line:#272b37;
-    --accent: var(--theme-primary, #10b981);
-    --accent-2: var(--theme-primary-hover, #34d399);
-    --player:#000000; --scrim:rgba(0,0,0,.62);
-  }
-}
-:root[data-theme="dark"] #djplayer {
+html.dark #djplayer {
   --surface:#14161d; --surface-2:#1a1d27; --fg:#edeff6; --muted:#99a1b1; --line:#272b37;
   --accent: var(--theme-primary, #10b981);
   --accent-2: var(--theme-primary-hover, #34d399);
@@ -217,6 +215,7 @@ html:has(#djplayer), body:has(#djplayer) { height:100%; overflow:hidden; overscr
 /* 右上角「更多」菜单 */
 #djplayer .menu {
   position:absolute; top: calc(52px + env(safe-area-inset-top, 0px)); right:12px; z-index:7; width:194px;
+  max-height:calc(100% - 64px - env(safe-area-inset-top, 0px)); overflow-y:auto;
   background: rgba(18,20,26,0.96); backdrop-filter: blur(10px);
   border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:6px;
   display:none; box-shadow:0 16px 40px -18px rgba(0,0,0,0.85);
@@ -262,6 +261,7 @@ html:has(#djplayer), body:has(#djplayer) { height:100%; overflow:hidden; overscr
   transition: transform .3s cubic-bezier(.2,.8,.25,1);
   inset: auto var(--col-x) 0 var(--col-x); max-height:78vh; border-radius:18px 18px 0 0; transform: translateY(101%);
 }
+#djplayer .drawer:not(.on) { visibility:hidden; pointer-events:none; }
 #djplayer .drawer.on { transform: translateY(0); }
 #djplayer .drawer .dhead {
   display:flex; align-items:center; gap:10px; padding:14px 16px;
@@ -395,7 +395,7 @@ html:has(#djplayer), body:has(#djplayer) { height:100%; overflow:hidden; overscr
 }
 `;
 
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const EP_PER_PAGE = 50;
 
 function fmtSpeed(v: number): string {
@@ -424,16 +424,15 @@ function tailResumeTime(playTime: number, totalTime: number): number {
 }
 
 /* 该集应该从哪一秒续播（读分集进度记录）。 */
+function episodeProbeKey(source: SearchResult, episode: number) {
+  return JSON.stringify([episode, sourceProbeKey(source)]);
+}
+
 function resumeTimeFor(contentKey: string | null, episodeIndex: number): number {
   const rec = loadLocalEpisodeProgressRecord(contentKey, episodeIndex);
   if (!rec) return 0;
   return tailResumeTime(rec.playTime, rec.totalTime);
 }
-
-type SrcInfo =
-  | { state: 'measuring' }
-  | { state: 'done'; quality: string; speed: string; ping: number; bitrate: string }
-  | { state: 'error'; label: string };
 
 // 需要走 hls.js 的地址：直链 m3u8，以及本项目的两个代理
 const HLS_RE = /\.m3u8(\?|$)|\/api\/proxy\/vod\/m3u8|\/api\/proxy-m3u8/i;
@@ -500,8 +499,21 @@ function EpisodeSlide({
       return false;
     };
 
+    const onNativeError = () => {
+      if (!cancelled && !handleFatal()) onFatal();
+    };
+    const playNative = (mediaUrl: string) => {
+      video.addEventListener('error', onNativeError, { once: true });
+      video.src = mediaUrl;
+      if (playRef.current) void video.play().catch(() => undefined);
+    };
+
     (async () => {
-      if (HLS_RE.test(activeUrl)) {
+      const playback = activeUrl.startsWith('/api/tvbox-bridge/play?')
+        ? await resolveTVBoxBridgePlaybackUrl(activeUrl) : { url: activeUrl, mediaType: undefined };
+      if (cancelled) return;
+      const mediaUrl = playback.url;
+      if (playback.mediaType === 'hls' || (playback.mediaType !== 'mp4' && HLS_RE.test(mediaUrl))) {
         const { default: Hls } = await import('hls.js');
         if (cancelled) return;
         if (Hls.isSupported()) {
@@ -518,28 +530,34 @@ function EpisodeSlide({
           });
           hlsRef.current = hls;
           hls.on(Hls.Events.ERROR, (_e: unknown, data: { fatal?: boolean }) => {
-            if (data?.fatal && !handleFatal()) onFatal();
+            if (!data?.fatal || cancelled || !hls) return;
+            const failed = hls;
+            hls = null;
+            hlsRef.current = null;
+            failed.destroy();
+            if (video.canPlayType('application/vnd.apple.mpegurl')) playNative(mediaUrl);
+            else if (!handleFatal()) onFatal();
           });
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             if (playRef.current) video.play().catch(() => {});
           });
-          hls.loadSource(activeUrl);
+          hls.loadSource(mediaUrl);
           hls.attachMedia(video);
           return;
         }
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = activeUrl;
-          if (playRef.current) video.play().catch(() => {});
+          playNative(mediaUrl);
           return;
         }
         onFatal();
         return;
       }
-      video.src = activeUrl;
+      video.src = mediaUrl;
       if (playRef.current) video.play().catch(() => {});
-    })();
+    })().catch(() => { if (!cancelled && !handleFatal()) onFatal(); });
     return () => {
       cancelled = true;
+      video.removeEventListener('error', onNativeError);
       if (hls) {
         try {
           hls.destroy();
@@ -557,6 +575,7 @@ function EpisodeSlide({
     const video = ref.current;
     if (!video) return;
     try {
+      video.defaultPlaybackRate = speed;
       video.playbackRate = speed;
     } catch {
       /* noop */
@@ -586,6 +605,9 @@ function DuanjuPlayClient() {
   const titleParam = searchParams.get('title') || '';
   const yearParam = searchParams.get('year') || '';
   const fileNameParam = searchParams.get('fileName') || '';
+  const lineParam = searchParams.get('line');
+  const hongguoId = searchParams.get('hongguo') || '';
+  const isHongguoEntry = /^\d{1,24}$/.test(hongguoId);
   const episodeParam = searchParams.get('episode');
 
   // 观影室状态下不进入短剧竖屏沉浸播放页（/duanju/play 不支持房间同步），
@@ -598,6 +620,7 @@ function DuanjuPlayClient() {
     if (titleParam) params.set('title', titleParam);
     if (yearParam) params.set('year', yearParam);
     if (fileNameParam) params.set('fileName', fileNameParam);
+    if (lineParam) params.set('line', lineParam);
     router.replace(`/play?${params.toString()}`);
   }, [
     watchRoomContext?.currentRoom,
@@ -607,6 +630,7 @@ function DuanjuPlayClient() {
     titleParam,
     yearParam,
     fileNameParam,
+    lineParam,
   ]);
 
   const [detail, setDetail] = useState<SearchResult | null>(null);
@@ -657,7 +681,8 @@ function DuanjuPlayClient() {
   const [videoAr, setVideoAr] = useState(0);
 
   const [sources, setSources] = useState<SearchResult[]>([]);
-  const [srcInfo, setSrcInfo] = useState<Record<string, SrcInfo>>({});
+  const [srcInfo, setSrcInfo] = useState<Record<string, Awaited<ReturnType<typeof measureSourceWithFallback>> | null>>({});
+  const [probeRound, setProbeRound] = useState(0);
   const [recs, setRecs] = useState<SearchResult[]>([]);
 
   const [epPage, setEpPage] = useState(0);
@@ -691,7 +716,7 @@ function DuanjuPlayClient() {
   // 等数据到了才跳过去；锁住就不会来回跳。
   const seekTargetRef = useRef<{ t: number; until: number } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const measuredRef = useRef(false);
+  const probeJobs = useRef(new Map<string, AbortController>());
   const customAdFilterCodeRef = useRef('');
 
   // 后台配置的自定义去广告代码：取一次，供 hls loader 每次请求读取
@@ -755,7 +780,8 @@ function DuanjuPlayClient() {
         if (fileNameParam) url += `&fileName=${encodeURIComponent(fileNameParam)}`;
         const res = await fetch(url);
         if (!res.ok) throw new Error('获取视频详情失败');
-        const data = (await res.json()) as SearchResult;
+        const raw = (await res.json()) as SearchResult;
+        const data = lineParam && raw ? await restoreTVBoxBridgePlaybackLine(raw, lineParam, async () => undefined) : raw;
         if (cancelled) return;
         if (!data || !Array.isArray(data.episodes) || data.episodes.length === 0) {
           throw new Error('未获取到剧集信息');
@@ -763,7 +789,7 @@ function DuanjuPlayClient() {
         setDetail(data);
         setSources([data]);
         setSrcInfo({});
-        measuredRef.current = false;
+
         setDrawer('');
         setSeekHold(false);
         setTime(0);
@@ -784,7 +810,7 @@ function DuanjuPlayClient() {
         let startTime = 0;
         const forced =
           episodeParam !== null && episodeParam !== '' ? Number(episodeParam) : NaN;
-        if (Number.isFinite(forced) && forced >= 0) {
+        if (Number.isSafeInteger(forced) && forced >= 0) {
           startIndex = Math.min(forced, data.episodes.length - 1);
           startTime = resumeTimeFor(contentTypeKey, startIndex);
         } else {
@@ -821,7 +847,7 @@ function DuanjuPlayClient() {
     return () => {
       cancelled = true;
     };
-  }, [sourceParam, idParam, titleParam, fileNameParam, episodeParam]);
+  }, [sourceParam, idParam, titleParam, fileNameParam, episodeParam, lineParam]);
 
   /* ---------- 2. 解析每一集的播放地址 ----------
      与 play 页内联播放的地址映射保持一致：
@@ -917,6 +943,7 @@ function DuanjuPlayClient() {
       save_time: Date.now(),
       search_title: titleParam || d.title,
       is_duanju: true,
+      line: d.activeLine,
     });
   }, [titleParam]);
 
@@ -1172,35 +1199,64 @@ function DuanjuPlayClient() {
   const searchTitle = titleParam || detail?.title || '';
   useEffect(() => {
     if (!detail || !searchTitle) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(
-          appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(searchTitle)}`)
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        const list: SearchResult[] = Array.isArray(data?.results) ? data.results : [];
-        if (cancelled) return;
-        const related = list.filter(
-          (r) =>
-            r.episodes?.length > 0 &&
-            (r.title === detail.title ||
-              r.title.includes(detail.title) ||
-              detail.title.includes(r.title))
-        );
-        setSources([
-          detail,
-          ...related.filter((r) => !(r.source === detail.source && r.id === detail.id)),
-        ]);
-      } catch {
-        /* 保留当前源 */
+    const controller = new AbortController();
+    const { signal } = controller;
+    const verified = new Map<string, SearchResult>();
+    const checkedDetails = new Set<string>();
+    const createMatcher = () => createPlaySourceMatcher(
+      { title: searchTitle, type: 'tv', year: yearParam, shortDrama: true },
+      async item => {
+        if (signal.aborted) return;
+        checkedDetails.add(JSON.stringify([item.source, item.id]));
+        return loadBridgeDetail(item, signal);
+      },
+      items => {
+        if (signal.aborted) return;
+        for (const item of items) {
+          verified.set(JSON.stringify([item.source, item.id]), item);
+        }
+        setSources([detail, ...Array.from(verified.values())]);
       }
-    })();
-    return () => {
-      cancelled = true;
+    );
+    let matchAlternatives = createMatcher();
+    const match = (items: SearchResult[]) => matchAlternatives(
+      items.filter(item => item.source !== detail.source || item.id !== detail.id)
+    );
+    const discover = async (term: string) => {
+      const cached = readPlaySearchCache(term);
+      if (cached) {
+        const checked = match(cached.results);
+        if (cached.status === 'complete') {
+          const matches = await checked;
+          if (signal.aborted) return [];
+          // A completed homepage search is still valid when its sole hit is
+          // already playing. Exclude it from the drawer, not from discovery.
+          if (isHongguoEntry) {
+            // Unrelated titles and trailers rejected before detail lookup are
+            // not failed alternatives. Only retry a real candidate's lookup.
+            const needsRetry = !matches.length && cached.results.some(item =>
+              checkedDetails.has(JSON.stringify([item.source, item.id])));
+            if (!needsRetry) {
+              const hasCurrent = cached.results.some(item =>
+                item.source === detail.source && item.id === detail.id);
+              return hasCurrent ? [detail, ...matches] : matches;
+            }
+          }
+          if (matches.length) return matches;
+          matchAlternatives = createMatcher();
+        }
+      }
+      const list = await fetchPlaySearch(term, signal, items => { void match(items); }, cached?.status === 'complete');
+      if (signal.aborted) return [];
+      writePlaySearchCache(term, list, 'complete');
+      return match(list);
     };
-  }, [detail, searchTitle]);
+    const discovery = isHongguoEntry
+      ? searchCatalogTitle(searchTitle, signal, discover)
+      : discover(searchTitle);
+    void discovery.catch(() => { /* Keep the current source and any confirmed alternatives. */ });
+    return () => controller.abort();
+  }, [detail, searchTitle, yearParam, isHongguoEntry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1221,58 +1277,36 @@ function DuanjuPlayClient() {
     };
   }, [sourceParam, idParam]);
 
-  /* 逐个源跑测速（并发 3），像 play 页那样 */
-  const measureSources = useCallback(async (list: SearchResult[]) => {
-    const keyOf = (s: SearchResult) => `${s.source}-${s.id}`;
-    setSrcInfo((prev) => {
-      const next = { ...prev };
-      list.forEach((s) => {
-        if (!next[keyOf(s)]) next[keyOf(s)] = { state: 'measuring' };
-      });
-      return next;
-    });
-
-    const queue = list.slice();
-    const worker = async () => {
-      while (queue.length) {
-        const s = queue.shift();
-        if (!s) break;
-        const url = s.episodes?.[0];
-        if (!url || !/^https?:/i.test(url)) {
-          setSrcInfo((p) => ({ ...p, [keyOf(s)]: { state: 'error', label: '无法测速' } }));
-          continue;
-        }
-        try {
-          const info = await getVideoResolutionFromM3u8(url, 6000);
-          setSrcInfo((p) => ({
-            ...p,
-            [keyOf(s)]: {
-              state: 'done',
-              quality: info.quality,
-              speed: info.loadSpeed,
-              ping: info.pingTime,
-              bitrate: info.bitrate,
-            },
-          }));
-        } catch (e) {
-          const t = (e as { type?: string })?.type;
-          setSrcInfo((p) => ({
-            ...p,
-            [keyOf(s)]: { state: 'error', label: t === 'timeout' ? '超时' : '无法访问' },
-          }));
-        }
-      }
+  // 抽屉关闭或换片时释放已发出的探测，重新打开时复用已完成的结果。
+  useEffect(() => {
+    const jobs = probeJobs.current;
+    return () => {
+      jobs.forEach(job => job.abort());
+      jobs.clear();
     };
-    await Promise.all([worker(), worker(), worker()]);
-  }, []);
+  }, [drawer, detail, episodeIndex, probeRound]);
 
-  const openSrcDrawer = useCallback(() => {
-    setDrawer('src');
-    if (!measuredRef.current) {
-      measuredRef.current = true;
-      void measureSources(sources);
+  useEffect(() => {
+    if (drawer !== 'src' || !detail) return;
+    const jobs = probeJobs.current;
+    for (const source of sources) {
+      if (jobs.size >= 3) break;
+      const key = episodeProbeKey(source, episodeIndex);
+      if (srcInfo[key] || jobs.has(key)) continue;
+      const controller = new AbortController();
+      jobs.set(key, controller);
+      setSrcInfo(prev => ({ ...prev, [key]: null }));
+      const current = source.source === detail.source && source.id === detail.id;
+      measureSourceWithFallback(source, episodeIndex, current, controller.signal)
+        .then(info => {
+          if (controller.signal.aborted) return;
+          jobs.delete(key);
+          setSrcInfo(prev => ({ ...prev, [key]: info }));
+        })
+        .catch(error => { if (!controller.signal.aborted) console.warn('短剧测速失败', error); })
+        .finally(() => { if (jobs.get(key) === controller) jobs.delete(key); });
     }
-  }, [sources, measureSources]);
+  }, [drawer, detail, episodeIndex, sources, srcInfo, probeRound]);
 
   /* ---------- 收藏 / 清屏 / 倍速 / 去广告 ---------- */
   const toggleFav = useCallback(async () => {
@@ -1373,16 +1407,20 @@ function DuanjuPlayClient() {
   }, [router, saveCurrentProgress]);
 
   const navigateTo = useCallback(
-    (s: SearchResult, episodeIdx?: number) => {
+    (s: SearchResult, episodeIdx?: number, switchingSource = false) => {
       saveCurrentProgress();
       setDrawer('');
-      const p = new URLSearchParams({ source: s.source, id: s.id, title: s.title });
-      const y = s.year || '';
+      const p = new URLSearchParams({ source: s.source, id: s.id, title: switchingSource ? searchTitle : s.title });
+      if (switchingSource && isHongguoEntry) {
+        p.set('hongguo', hongguoId);
+      }
+      if (switchingSource && s.activeLine) p.set('line', s.activeLine);
+      const y = switchingSource ? yearParam : s.year;
       if (y) p.set('year', y);
       if (typeof episodeIdx === 'number') p.set('episode', String(episodeIdx));
       router.push(`/duanju/play?${p.toString()}`);
     },
-    [router, saveCurrentProgress]
+    [router, saveCurrentProgress, isHongguoEntry, hongguoId, searchTitle, yearParam]
   );
 
   const backToNormalPlayer = useCallback(() => {
@@ -1393,6 +1431,7 @@ function DuanjuPlayClient() {
     if (titleParam) p.set('title', titleParam);
     if (yearParam) p.set('year', yearParam);
     if (fileNameParam) p.set('fileName', fileNameParam);
+    if (detailRef.current?.activeLine) p.set('line', detailRef.current.activeLine);
     router.push(`/play?${p.toString()}`);
   }, [router, saveCurrentProgress, sourceParam, idParam, titleParam, yearParam, fileNameParam]);
 
@@ -1691,6 +1730,7 @@ function DuanjuPlayClient() {
                     speed={speed}
                     register={registerVideo}
                     onFatal={() => {
+                      if (ep !== episodeIndexRef.current) return;
                       // 源彻底拉不动了，别再转圈
                       setVideoLoading(false);
                       showToast('播放失败，可尝试换源');
@@ -1810,7 +1850,7 @@ function DuanjuPlayClient() {
             </span>
             <span className='lab'>{fav ? '已收藏' : '收藏'}</span>
           </button>
-          <button className='railbtn' title='换源' aria-label='换源' onClick={openSrcDrawer}>
+          <button className='railbtn' title='换源' aria-label='换源' onClick={() => setDrawer('src')}>
             <span className='bubble'>
               <svg width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'>
                 <path d='M3 12a9 9 0 0 1 15-6.7L21 8' />
@@ -1919,7 +1959,7 @@ function DuanjuPlayClient() {
       <div className={`scrim ${drawer ? 'on' : ''}`} onClick={() => setDrawer('')} />
 
       {/* 选集 */}
-      <div className={`drawer ${drawer === 'ep' ? 'on' : ''}`} role='dialog' aria-label='选集' aria-modal='true'>
+      <div className={`drawer ${drawer === 'ep' ? 'on' : ''}`} role='dialog' aria-hidden={drawer !== 'ep'} aria-label='选集' aria-modal='true'>
         <div className='grab' />
         <div className='dhead'>
           <span className='dtitle'>选集</span>
@@ -1968,7 +2008,7 @@ function DuanjuPlayClient() {
       </div>
 
       {/* 换源 */}
-      <div className={`drawer ${drawer === 'src' ? 'on' : ''}`} role='dialog' aria-label='换源' aria-modal='true'>
+      <div className={`drawer ${drawer === 'src' ? 'on' : ''}`} role='dialog' aria-hidden={drawer !== 'src'} aria-label='换源' aria-modal='true'>
         <div className='grab' />
         <div className='dhead'>
           <span className='dtitle'>换源</span>
@@ -1977,7 +2017,7 @@ function DuanjuPlayClient() {
             className='retest'
             onClick={() => {
               setSrcInfo({});
-              void measureSources(sources);
+              setProbeRound(round => round + 1);
             }}
           >
             全部重测
@@ -1989,9 +2029,12 @@ function DuanjuPlayClient() {
           </button>
         </div>
         <div className='dbody'>
-          {sources.map((s) => {
+          {sources.slice().sort((a, b) =>
+            Number(`${b.source}-${b.id}` === currentKey) - Number(`${a.source}-${a.id}` === currentKey) ||
+            compareProbeResults(srcInfo[episodeProbeKey(a, episodeIndex)] ?? undefined, srcInfo[episodeProbeKey(b, episodeIndex)] ?? undefined)
+          ).map((s) => {
             const key = `${s.source}-${s.id}`;
-            const info = srcInfo[key];
+            const info = srcInfo[episodeProbeKey(s, episodeIndex)];
             const isCur = key === currentKey;
             return (
               <button
@@ -2002,7 +2045,7 @@ function DuanjuPlayClient() {
                     setDrawer('');
                     return;
                   }
-                  navigateTo(s, episodeIndexRef.current);
+                  navigateTo(info?.line ? { ...s, activeLine: info.line.name } : s, episodeIndexRef.current, true);
                 }}
               >
                 <span className='tick'>
@@ -2012,22 +2055,22 @@ function DuanjuPlayClient() {
                 </span>
                 <span className='meta'>
                   <span className='srtop'>
-                    {info?.state === 'done' && (
+                    {info && !info.hasError && !info.unsupported && (
                       <span className={`qn ${qualityLabel(info.quality)}`}>{info.quality}</span>
                     )}
                     <span className='sn'>{s.source_name || s.source}</span>
-                    <span className='cnt'>{s.episodes?.length || 0} 集</span>
+                    <span className='cnt'>{info?.line?.episodes.length ?? s.episodes?.length ?? 0} 集</span>
                   </span>
-                  {!info || info.state === 'measuring' ? (
-                    <span className='stats measuring'>测速中…</span>
-                  ) : info.state === 'error' ? (
+                  {!info ? (
+                    <span className='stats measuring'>{info === null ? '测速中…' : '等待测速'}</span>
+                  ) : info.hasError || info.unsupported ? (
                     <span className='stats'>
-                      <span className='err'>{info.label}</span>
+                      <span className='err'>{info.unsupported ? '不支持测速' : info.errorType === 'timeout' ? '测速超时' : '测速未成功'}</span>
                     </span>
                   ) : (
                     <span className='stats'>
-                      <span className='sp'>{info.speed}</span>
-                      <span className='pg'>{info.ping}ms</span>
+                      <span className='sp'>{info.loadSpeed === '未知' ? '已响应' : info.loadSpeed}</span>
+                      <span className='pg'>{info.pingTime}ms</span>
                       <span className='br'>{info.bitrate}</span>
                     </span>
                   )}
@@ -2040,7 +2083,7 @@ function DuanjuPlayClient() {
       </div>
 
       {/* 详情 */}
-      <div className={`drawer ${drawer === 'detail' ? 'on' : ''}`} role='dialog' aria-label='剧集详情' aria-modal='true'>
+      <div className={`drawer ${drawer === 'detail' ? 'on' : ''}`} role='dialog' aria-hidden={drawer !== 'detail'} aria-label='剧集详情' aria-modal='true'>
         <div className='grab' />
         <div className='dhead'>
           <span className='dtitle'>剧集详情</span>

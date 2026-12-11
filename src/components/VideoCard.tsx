@@ -112,6 +112,8 @@ export interface VideoCardProps {
     episodes_titles?: string[];
   };
   onBeforeNavigate?: () => void;
+  hongguoId?: string;
+  bangumiDate?: string;
   isDuanju?: boolean; // 短剧标识，用于播放页跳过"上次播放到"提示
 }
 
@@ -158,6 +160,8 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       totalTime,
       cmsData,
       onBeforeNavigate,
+      hongguoId,
+      bangumiDate,
       isDuanju,
     }: VideoCardProps,
     ref
@@ -425,6 +429,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       [from, actualSource, actualId, onDelete]
     );
 
+    const catalogParams = hongguoId
+      ? `&hongguo=${encodeURIComponent(hongguoId)}`
+      : isBangumi && douban_id ? `&bangumi=${encodeURIComponent(douban_id)}${bangumiDate ? `&bgmMonth=${encodeURIComponent(bangumiDate.slice(0, 7))}` : ''}` : '';
     const savedLineParam = from === 'playrecord' && actualSource?.startsWith('tvbox:') && line
       ? `&line=${encodeURIComponent(line)}`
       : '';
@@ -464,7 +471,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualYear ? `&year=${actualYear}` : ''
           }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -490,11 +497,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           typeof window !== 'undefined' && window.location.pathname === playPath;
 
         let url = appendSpecialSourceParam(
-          `${playPath}?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
+          `${playPath}?source=${encodeURIComponent(actualSource)}&id=${encodeURIComponent(actualId)}&title=${encodeURIComponent(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -526,6 +533,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
+      catalogParams,
       savedLineParam,
     ]);
 
@@ -557,7 +565,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualYear ? `&year=${actualYear}` : ''
           }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -570,11 +578,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             isDuanju && !isDuanjuVerticalDisabled() && !isInWatchRoom
               ? '/duanju/play'
               : '/play'
-          }?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
+          }?source=${encodeURIComponent(actualSource)}&id=${encodeURIComponent(actualId)}&title=${encodeURIComponent(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
@@ -597,6 +605,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
+      catalogParams,
       savedLineParam,
     ]);
 

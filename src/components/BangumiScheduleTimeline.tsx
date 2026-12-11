@@ -109,6 +109,7 @@ function TimelineVideoCard({
         douban_id={bangumiId}
         rate={item.rating}
         year={item.air_date?.split('-')?.[0] || ''}
+        bangumiDate={item.air_date}
         isBangumi={Boolean(bangumiId)}
         isAnime
       />
