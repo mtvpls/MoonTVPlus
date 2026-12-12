@@ -274,7 +274,11 @@ export async function GET(request: NextRequest) {
             },
           });
           return collected;
-        })()
+        })().catch((error) => {
+          // TVBox 桥接是可选来源，桥接配置/网络异常不能影响其他搜索源。
+          console.warn('[Search] TVBox 桥接搜索失败，静默降级:', error);
+          return [];
+        })
       : Promise.resolve([]);
 
   try {
