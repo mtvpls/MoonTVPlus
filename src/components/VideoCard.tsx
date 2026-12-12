@@ -37,7 +37,7 @@ import {
   saveFavorite,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
-import { getBangumiSubjectUrl } from '@/lib/bangumi.client';
+import { useBangumiSubjectUrl } from '@/lib/bangumi.client';
 import { isNetdiskSource } from '@/lib/netdisk/source';
 import { isDuanjuVerticalDisabled } from '@/lib/duanju.client';
 import { appendSpecialSourceParam } from '@/lib/special-source.client';
@@ -52,6 +52,7 @@ import {
   tryApplyBangumiImageFallback,
   tryApplyDoubanImageFallback,
 } from '@/lib/utils';
+import { useProcessedImageUrl } from '@/hooks/useBangumiMirror';
 import { useLongPress } from '@/hooks/useLongPress';
 
 import AIChatPanel from '@/components/AIChatPanel';
@@ -192,15 +193,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       </svg>
     `)}`;
     }, []);
-    const processedPoster = useMemo(
-      () =>
-        actualPoster
-          ? processImageUrl(actualPoster)
-          : isNetdiskSource(source)
-          ? netdiskPosterPlaceholder
-          : '',
-      [actualPoster, source, netdiskPosterPlaceholder]
-    );
+    const processedPoster =
+      useProcessedImageUrl(actualPoster) ||
+      (!actualPoster && isNetdiskSource(source) ? netdiskPosterPlaceholder : '');
     const [favorited, setFavorited] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [showMobileActions, setShowMobileActions] = useState(false);
@@ -284,7 +279,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
 
       let cancelled = false;
       void (async () => {
-        const reachable = await ensureBangumiImagePrimaryProbed();
+        const reachable = await ensureBangumiImagePrimaryProbed(actualPoster);
         if (cancelled || reachable) return;
         const bangumiFallbackPoster = getBangumiImageFallbackUrl(actualPoster);
         if (bangumiFallbackPoster) {
@@ -750,6 +745,17 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       return configs[from] || configs.search;
     }, [from, isAggregate, douban_id, rate, isUpcoming]);
 
+    const bangumiSubjectUrl = useBangumiSubjectUrl(
+      config.showDoubanLink && isBangumi
+        ? actualDoubanId || undefined
+        : undefined
+    );
+    const externalSubjectUrl = actualDoubanId
+      ? isBangumi
+        ? bangumiSubjectUrl
+        : `https://movie.douban.com/subject/${actualDoubanId}`
+      : undefined;
+
     const upcomingReleaseText = useMemo(() => {
       if (!isUpcoming || daysUntilRelease === null) return undefined;
       if (daysUntilRelease > 0) return `${daysUntilRelease}天后上映`;
@@ -913,16 +919,13 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       }
 
       // 豆瓣链接操作
-      if (config.showDoubanLink && actualDoubanId && actualDoubanId !== 0) {
+      if (config.showDoubanLink && externalSubjectUrl) {
         actions.push({
           id: 'douban',
           label: isBangumi ? 'Bangumi 详情' : '豆瓣详情',
           icon: <Link size={20} />,
           onClick: () => {
-            const url = isBangumi
-              ? getBangumiSubjectUrl(actualDoubanId.toString())
-              : `https://movie.douban.com/subject/${actualDoubanId.toString()}`;
-            window.open(url, '_blank', 'noopener,noreferrer');
+            window.open(externalSubjectUrl, '_blank', 'noopener,noreferrer');
           },
           color: 'default' as const,
         });
@@ -1006,6 +1009,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       favorited,
       searchFavorited,
       actualDoubanId,
+      externalSubjectUrl,
       isBangumi,
       isAggregate,
       dynamicSourceNames,
@@ -1146,13 +1150,13 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                       return;
                     }
 
-                    const bangumiFallbackPoster =
-                      getBangumiImageFallbackUrl(actualPoster);
                     if (
-                      bangumiFallbackPoster &&
-                      tryApplyBangumiImageFallback(img, actualPoster)
+                      tryApplyBangumiImageFallback(
+                        img,
+                        actualPoster,
+                        setDisplayPoster
+                      )
                     ) {
-                      setDisplayPoster(bangumiFallbackPoster);
                       return;
                     }
 
@@ -1166,9 +1170,12 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                     // 图片加载失败时的重试机制
                     if (!img.dataset.retried) {
                       img.dataset.retried = 'true';
+                      const failedSrc = img.src;
                       setTimeout(() => {
-                        setDisplayPoster(processedPoster);
-                        img.src = processedPoster;
+                        if (!img.isConnected || img.src !== failedSrc) return;
+                        const retryUrl = processImageUrl(actualPoster);
+                        setDisplayPoster(retryUrl);
+                        img.src = retryUrl;
                       }, 2000);
                     }
                   }}
@@ -1605,14 +1612,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
 
             {/* 豆瓣链接 */}
             {config.showDoubanLink &&
-              actualDoubanId &&
-              actualDoubanId !== 0 && (
+              externalSubjectUrl && (
                 <a
-                  href={
-                    isBangumi
-                      ? getBangumiSubjectUrl(actualDoubanId.toString())
-                      : `https://movie.douban.com/subject/${actualDoubanId.toString()}`
-                  }
+                  href={externalSubjectUrl}
                   target='_blank'
                   rel='noopener noreferrer'
                   onClick={(e) => e.stopPropagation()}
