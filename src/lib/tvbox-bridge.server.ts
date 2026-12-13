@@ -133,21 +133,9 @@ export interface TVBoxBridgeEndpoint {
 /**
  * 读取桥接连接信息。配置为空时回退到环境变量，与 CONFIG_SUBSCRIPTION_PROXY 同思路。
  */
-export async function getTVBoxBridgeEndpoint({
-  requireSubscription = true,
-}: { requireSubscription?: boolean } = {}): Promise<TVBoxBridgeEndpoint | null> {
-  const config = await getConfig();
-  const bridge = config.TVBoxBridgeConfig;
-  if (!bridge?.Enabled) return null;
-  if (requireSubscription && !getActiveTVBoxBridgeConfigUrl(bridge)) return null;
-
-  const baseUrl = normalizeApiBaseUrl(
-    bridge.BaseUrl || process.env.TVBOX_BRIDGE_URL || ''
-  );
-  if (!baseUrl) return null;
-
-  const token = bridge.Token || process.env.TVBOX_BRIDGE_TOKEN || '';
-  return { baseUrl, token };
+export async function getTVBoxBridgeEndpoint(_options: { requireSubscription?: boolean } = {}): Promise<TVBoxBridgeEndpoint | null> {
+  // Retired even if an old database or environment still enables the bridge.
+  return null;
 }
 
 function buildHeaders(endpoint: TVBoxBridgeEndpoint): Record<string, string> {

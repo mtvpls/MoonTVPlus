@@ -15,22 +15,8 @@ export async function GET(request: NextRequest) {
 
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
 
-  const isLiteMode = process.env.MOONTV_LITE === 'true';
-
-  // Lite 镜像不暴露内置观影室能力，避免前端尝试连接本地 Socket.IO 服务
-  // 注意：不要暴露 externalServerAuth 到前端，这是敏感凭据
-  const watchRoomConfig = isLiteMode
-    ? {
-        enabled: false,
-        serverType: 'external' as const,
-        externalServerUrl: undefined,
-      }
-    : {
-        enabled: process.env.WATCH_ROOM_ENABLED === 'true',
-        serverType:
-          (process.env.WATCH_ROOM_SERVER_TYPE as 'internal' | 'external') || 'internal',
-        externalServerUrl: process.env.WATCH_ROOM_EXTERNAL_SERVER_URL,
-      };
+  // 4UTV Slim intentionally has no shared-room service.
+  const watchRoomConfig = { enabled: false, serverType: 'external' as const };
 
   // 如果使用 localStorage，返回默认配置
   if (storageType === 'localstorage') {
@@ -41,7 +27,7 @@ export async function GET(request: NextRequest) {
       TVModeEnabled: process.env.ENABLE_TV_MODE !== 'false',
       WatchRoom: watchRoomConfig,
       EnableOfflineDownload: process.env.NEXT_PUBLIC_ENABLE_OFFLINE_DOWNLOAD === 'true',
-      DanmakuAutoLoadDefault: true,
+      DanmakuAutoLoadDefault: false,
       EnableTelegramLogin: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_BOT_USERNAME && process.env.TELEGRAM_LOGIN_ENABLED !== 'false'),
       TelegramBotUsername: process.env.TELEGRAM_BOT_USERNAME || '',
     });
@@ -71,7 +57,7 @@ export async function GET(request: NextRequest) {
       (config.TelegramConfig?.botUsername || process.env.TELEGRAM_BOT_USERNAME)
     ),
     TelegramBotUsername: config.TelegramConfig?.botUsername || process.env.TELEGRAM_BOT_USERNAME || '',
-    DanmakuAutoLoadDefault: config.SiteConfig.DanmakuAutoLoadDefault !== false,
+    DanmakuAutoLoadDefault: false,
     loginBackgroundImage: config.ThemeConfig?.loginBackgroundImage || '',
     registerBackgroundImage: config.ThemeConfig?.registerBackgroundImage || '',
     homeBackgroundImage: config.ThemeConfig?.homeBackgroundImage || '',

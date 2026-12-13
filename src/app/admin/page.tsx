@@ -96,7 +96,6 @@ import CorrectDialog from '@/components/CorrectDialog';
 import DataMigration from '@/components/DataMigration';
 import OpenListPathInput from '@/components/OpenListPathInput';
 import PageLayout from '@/components/PageLayout';
-import TVBoxBridgeAdminComponent from '@/components/TVBoxBridgeAdminComponent';
 
 // 统一按钮样式系统
 const buttonStyles = {
@@ -12277,140 +12276,6 @@ const SiteConfigComponent = ({
         </div>
       </details>
 
-      {/* 弹幕 API 配置 */}
-      <details className='pt-4 border-t border-gray-200 dark:border-gray-700'>
-        <summary className='text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer'>
-          弹幕配置
-        </summary>
-        <div className='mt-4 space-y-4'>
-          <div className='inline-flex rounded-lg bg-gray-100 p-1 dark:bg-gray-800'>
-            <button
-              type='button'
-              onClick={() =>
-                setSiteSettings((prev) => ({
-                  ...prev,
-                  DanmakuSourceType: 'builtin',
-                }))
-              }
-              className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
-                siteSettings.DanmakuSourceType !== 'custom'
-                  ? 'bg-white text-green-600 shadow-sm dark:bg-gray-700 dark:text-green-400'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
-              }`}
-            >
-              内置源
-            </button>
-            <button
-              type='button'
-              onClick={() =>
-                setSiteSettings((prev) => ({
-                  ...prev,
-                  DanmakuSourceType: 'custom',
-                }))
-              }
-              className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
-                siteSettings.DanmakuSourceType === 'custom'
-                  ? 'bg-white text-green-600 shadow-sm dark:bg-gray-700 dark:text-green-400'
-                  : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
-              }`}
-            >
-              自定义源
-            </button>
-          </div>
-
-          {siteSettings.DanmakuSourceType !== 'custom' && (
-            <p className='text-xs text-amber-600 dark:text-amber-400'>
-              ⚠️
-              内置弹幕源为多人共享服务，稳定性可能受使用高峰影响，建议自行部署后使用自定义源。
-            </p>
-          )}
-
-          {siteSettings.DanmakuSourceType === 'custom' && (
-            <>
-              {/* 弹幕 API 地址 */}
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  弹幕 API 地址
-                </label>
-                <input
-                  type='text'
-                  placeholder='http://localhost:9321'
-                  value={siteSettings.DanmakuApiBase}
-                  onChange={(e) =>
-                    setSiteSettings((prev) => ({
-                      ...prev,
-                      DanmakuApiBase: e.target.value,
-                    }))
-                  }
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
-                />
-                <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                  自定义弹幕服务器的 API 地址。API部署参考
-                  <a
-                    href='https://github.com/huangxd-/danmu_api.git'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                    className='ml-1 text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300'
-                  >
-                    danmu_api
-                  </a>
-                </p>
-              </div>
-
-              {/* 弹幕 API Token */}
-              <div>
-                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-                  弹幕 API Token
-                </label>
-                <input
-                  type='text'
-                  placeholder='87654321'
-                  value={siteSettings.DanmakuApiToken}
-                  onChange={(e) =>
-                    setSiteSettings((prev) => ({
-                      ...prev,
-                      DanmakuApiToken: e.target.value,
-                    }))
-                  }
-                  className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
-                />
-                <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                  自定义弹幕服务器的访问令牌，默认为 87654321
-                </p>
-              </div>
-            </>
-          )}
-
-          <div className='flex items-center justify-between'>
-            <div>
-              <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                默认自动加载弹幕
-              </h4>
-              <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                新用户或未设置本地偏好时，播放页是否默认自动匹配并加载弹幕。用户仍可在个人设置中自行覆盖。
-              </p>
-            </div>
-            <label className='flex items-center cursor-pointer'>
-              <div className='relative'>
-                <input
-                  type='checkbox'
-                  className='sr-only peer'
-                  checked={siteSettings.DanmakuAutoLoadDefault !== false}
-                  onChange={(e) =>
-                    setSiteSettings((prev) => ({
-                      ...prev,
-                      DanmakuAutoLoadDefault: e.target.checked,
-                    }))
-                  }
-                />
-                <div className='w-11 h-6 bg-gray-300 rounded-full peer-checked:bg-green-500 transition-colors dark:bg-gray-600'></div>
-                <div className='absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5'></div>
-              </div>
-            </label>
-          </div>
-        </div>
-      </details>
-
       {/* TMDB 配置 */}
       <details className='pt-4 border-t border-gray-200 dark:border-gray-700'>
         <summary className='text-sm font-semibold text-gray-900 dark:text-gray-100 cursor-pointer'>
@@ -18400,13 +18265,6 @@ const LiveSourceConfig = ({
           </h4>
           <div className='flex flex-wrap items-center gap-2'>
             <button
-              onClick={() => withLoading('syncTVBoxLives', () => callLiveSourceApi({ action: 'sync-tvbox' })).catch(() => undefined)}
-              disabled={!config.TVBoxBridgeConfig?.Enabled || isLoading('syncTVBoxLives')}
-              className={`px-3 py-1.5 text-sm ${!config.TVBoxBridgeConfig?.Enabled || isLoading('syncTVBoxLives') ? buttonStyles.disabled : buttonStyles.primary}`}
-            >
-              {isLoading('syncTVBoxLives') ? '读取中...' : '读取 TVBox 直播源'}
-            </button>
-            <button
               onClick={handleRefreshLiveSources}
               disabled={isRefreshing || isLoading('refreshLiveSources')}
               className={`px-3 py-1.5 text-sm font-medium flex items-center space-x-2 ${
@@ -19549,17 +19407,6 @@ function AdminPageClient() {
           title: '视频源脚本',
           icon: <Bot size={20} className={navIconClass} />,
           render: () => <VideoSourceScriptLab />,
-        },
-        {
-          key: 'tvboxBridge',
-          title: 'TVBox 桥接',
-          icon: <Server size={20} className={navIconClass} />,
-          render: () => (
-            <TVBoxBridgeAdminComponent
-              config={config}
-              refreshConfig={fetchConfig}
-            />
-          ),
         },
         {
           key: 'liveSource',
