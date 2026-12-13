@@ -64,7 +64,7 @@ export async function writeTVState(previous:Snapshot|null,state:TVState):Promise
     const redis=redisClient();if(!redis)throw Error('TV_STORAGE_UNAVAILABLE');
     // Atomic revision check and write across Worker instances.
     const script="local old=redis.call('GET',KEYS[1]); if not old then if ARGV[1]~='0' then return 0 end else local revision=string.match(old,'^(%d+):'); if revision~=ARGV[1] then return 0 end end; redis.call('SET',KEYS[1],ARGV[2]); return 1";
-    const result=await redis.eval<number>(script,[REDIS_KEY],[String(previous?.rev||0),String(rev)+':'+payload]);
+    const result=await redis.eval(script,[REDIS_KEY],[String(previous?.rev||0),String(rev)+':'+payload]);
     if(Number(result)!==1)throw Error('TV_STATE_CHANGED');
     return {rev,state};
   }
