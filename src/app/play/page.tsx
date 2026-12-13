@@ -558,18 +558,15 @@ function PlayPageClient() {
   // 跳过检查的时间间隔控制
   const lastSkipCheckRef = useRef(0);
 
-  // 去广告开关（从 localStorage 继承，默认 true）
-  const [blockAdEnabled, setBlockAdEnabled] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const v = localStorage.getItem('enable_blockad');
-      if (v !== null) return v === 'true';
-    }
-    return true;
-  });
-  const blockAdEnabledRef = useRef(blockAdEnabled);
+  // 4UTV: always filter HLS ad segments; ignore legacy disabled preferences.
+  const blockAdEnabled = true;
+  const blockAdEnabledRef = useRef(true);
   useEffect(() => {
-    blockAdEnabledRef.current = blockAdEnabled;
-  }, [blockAdEnabled]);
+    try {
+      localStorage.setItem('enable_blockad', 'true');
+      localStorage.setItem('external_player_adblock', 'true');
+    } catch { /* storage may be unavailable */ }
+  }, []);
 
   // 本地设置「禁用短剧竖屏模式」：影响是否渲染「短剧模式」入口，
   // 所以挂载后再读 localStorage，别让 SSR/CSR 首屏不一致
@@ -578,19 +575,8 @@ function PlayPageClient() {
     setDuanjuVerticalDisabled(isDuanjuVerticalDisabled());
   }, []);
 
-  // 工具栏去广告开关：用于外部播放器及鸿蒙原生 HLS，默认 false
-  const [externalPlayerAdBlock, setExternalPlayerAdBlock] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const v = localStorage.getItem('external_player_adblock');
-      if (v !== null) return v === 'true';
-    }
-    return false;
-  });
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('external_player_adblock', String(externalPlayerAdBlock));
-    }
-  }, [externalPlayerAdBlock]);
+  // External HLS playback uses the same always-on policy.
+  const externalPlayerAdBlock = true;
 
   // 自定义去广告代码（从服务器获取并缓存）
   const customAdFilterCodeRef = useRef<string>('');
@@ -4893,7 +4879,7 @@ function PlayPageClient() {
 
         if (sourceProxyMode && newUrl && isM3u8) {
           // 如果视频源启用了代理模式,且不是本地下载,则通过代理播放
-          newUrl = `/api/proxy/vod/m3u8?url=${encodeURIComponent(newUrl)}&source=${encodeURIComponent(currentSource)}`;
+          newUrl = `/api/proxy/vod/m3u8?url=${encodeURIComponent(newUrl)}&source=${encodeURIComponent(currentSource)}&adblock=true`;
           console.log('使用代理模式播放:', newUrl);
         } else if (currentSource === 'directplay' && newUrl && isM3u8) {
           // 直链播放模式：检查 localStorage 是否记录了该域名需要代理
@@ -4946,7 +4932,7 @@ function PlayPageClient() {
       // 离线下载模式：无论是否开启去广告，都走非去广告逻辑
       const proxyUrl = offlineMode
         ? episodeUrl  // 离线下载不使用代理，直接使用原始URL
-        : (externalPlayerAdBlock
+        : (shouldFilterExternalUrl(episodeUrl)
           ? `${origin}/api/proxy-m3u8?url=${encodeURIComponent(episodeUrl)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
           : episodeUrl);
 
@@ -5187,15 +5173,13 @@ function PlayPageClient() {
     setNetdiskHlsPlaybackMode(mode);
   };
 
-  const toggleToolbarAdBlock = () => {
-    if (
-      isHarmonyOS &&
-      harmonyHlsPlaybackMode === 'native' &&
-      isHlsPlaybackUrl(videoUrl)
-    ) {
-      prepareHarmonyHlsReinit();
-    }
-    setExternalPlayerAdBlock(!externalPlayerAdBlock);
+  const shouldFilterExternalUrl = (url: string) => {
+    try {
+      const parsed = new URL(url);
+      return /^https?:$/.test(parsed.protocol) &&
+        parsed.origin !== window.location.origin &&
+        /\.m3u8?$/i.test(parsed.pathname);
+    } catch { return false; }
   };
 
   // Wake Lock 相关函数
@@ -8785,32 +8769,6 @@ function PlayPageClient() {
           },
           settings: [
             {
-              html: '去广告',
-              icon: '<text x="50%" y="50%" font-size="20" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#ffffff">AD</text>',
-              tooltip: blockAdEnabled ? '已开启' : '已关闭',
-              onClick() {
-                const newVal = !blockAdEnabled;
-                try {
-                  localStorage.setItem('enable_blockad', String(newVal));
-                  if (artPlayerRef.current) {
-                    resumeTimeRef.current = artPlayerRef.current.currentTime;
-                    if (
-                      artPlayerRef.current.video &&
-                      artPlayerRef.current.video.hls
-                    ) {
-                      artPlayerRef.current.video.hls.destroy();
-                    }
-                    artPlayerRef.current.destroy();
-                    artPlayerRef.current = null;
-                  }
-                  setBlockAdEnabled(newVal);
-                } catch (_) {
-                  // ignore
-                }
-                return newVal ? '当前开启' : '当前关闭';
-              },
-            },
-            {
               html: '弹幕过滤',
               icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" fill="#ffffff"/><path d="M8 12h8" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/></svg>',
               tooltip: '配置弹幕过滤规则',
@@ -11934,7 +11892,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL（与外部播放器逻辑一致）
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
 
@@ -12158,7 +12116,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
                             // URL encode 避免冒号被吃掉
@@ -12188,7 +12146,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
                             // URL encode 避免冒号被吃掉
@@ -12218,7 +12176,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
                             // URL encode 避免冒号被吃掉
@@ -12248,7 +12206,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
                             window.open(
@@ -12282,7 +12240,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
                             window.open(`nplayer-${proxyUrl}`, '_blank');
@@ -12311,7 +12269,7 @@ function PlayPageClient() {
                             }
                             // 使用代理 URL
                             const tokenParam = proxyToken ? `&token=${encodeURIComponent(proxyToken)}` : '';
-                            const proxyUrl = externalPlayerAdBlock
+                            const proxyUrl = shouldFilterExternalUrl(urlToUse)
                               ? `${window.location.origin}/api/proxy-m3u8?url=${encodeURIComponent(urlToUse)}&source=${encodeURIComponent(currentSource)}${tokenParam}`
                               : urlToUse;
                             window.open(
@@ -12334,42 +12292,6 @@ function PlayPageClient() {
                           </span>
                         </button>
                       </div>
-
-                      {/* 去广告开关 */}
-                      <button
-                        onClick={toggleToolbarAdBlock}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-200 shadow-sm hover:shadow-md cursor-pointer border flex-shrink-0 ${externalPlayerAdBlock
-                          ? 'bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white border-blue-400'
-                          : 'bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600'
-                          }`}
-                        title={externalPlayerAdBlock ? '去广告已开启' : '去广告已关闭'}
-                      >
-                        <svg
-                          className='w-4 h-4 flex-shrink-0'
-                          fill='none'
-                          stroke='currentColor'
-                          viewBox='0 0 24 24'
-                        >
-                          {externalPlayerAdBlock ? (
-                            <path
-                              strokeLinecap='round'
-                              strokeLinejoin='round'
-                              strokeWidth='2'
-                              d='M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z'
-                            />
-                          ) : (
-                            <path
-                              strokeLinecap='round'
-                              strokeLinejoin='round'
-                              strokeWidth='2'
-                              d='M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636'
-                            />
-                          )}
-                        </svg>
-                        <span className='whitespace-nowrap'>
-                          {externalPlayerAdBlock ? '去广告' : '去广告'}
-                        </span>
-                      </button>
 
                       {/* 鸿蒙 HLS.js 开关：关闭后使用原生 HLS，便于浏览器投屏 */}
                       {isHarmonyOS && isHlsPlaybackUrl(videoUrl) && (
