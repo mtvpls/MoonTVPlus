@@ -15,6 +15,7 @@ import {
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import { createAnime4KRenderer } from '@/lib/anime4k';
+import { getCompatibleNativeHlsUrl } from '@/lib/native-hls-compat';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import {
   clearDanmakuCacheByTitle,
@@ -8112,6 +8113,16 @@ function PlayPageClient() {
       return false;
     })();
 
+    // Prefer native HLS for the verified CMS/CDN pair only.
+    const compatibleNativeUrl = (video: HTMLVideoElement | null | undefined, url: string) => {
+      if (!video || videoMediaTypeRef.current === 'file' ||
+          !video.canPlayType('application/vnd.apple.mpegurl')) return null;
+      return getCompatibleNativeHlsUrl(
+        url, currentSourceRef.current, window.location.origin,
+        blockAdEnabledRef.current, proxyToken
+      );
+    };
+
     // 辅助函数：检测代理 URL 是否需要显式声明 m3u8 类型
     // Artplayer 通过 URL 扩展名自动检测类型，但代理 URL（如 /api/proxy-m3u8?url=...）没有 .m3u8 扩展名
     const getVideoType = (url: string): string | undefined => {
@@ -8146,7 +8157,8 @@ function PlayPageClient() {
       !isWebkit &&
       artPlayerRef.current &&
       !needsHarmonyHlsModeReinit &&
-      !needsNetdiskHlsModeReinit
+      !needsNetdiskHlsModeReinit &&
+      !compatibleNativeUrl(artPlayerRef.current.video, videoUrl)
     ) {
       // 显式设置类型，确保代理 URL 能被 HLS.js 正确处理
       const videoType = getVideoType(videoUrl);
@@ -8180,11 +8192,11 @@ function PlayPageClient() {
       artPlayerRef.current.poster = videoCover;
       if (artPlayerRef.current?.video) {
         const exposedVideoUrl =
-          isNetdiskNativeHlsActive(currentSourceRef.current)
+          compatibleNativeUrl(artPlayerRef.current.video, videoUrl) || (isNetdiskNativeHlsActive(currentSourceRef.current)
             ? videoUrl
             : isHarmonyOS && harmonyHlsPlaybackMode === 'native'
               ? buildNativeHlsPlaybackUrl(videoUrl)
-              : videoUrl;
+              : videoUrl);
         ensureVideoSource(
           artPlayerRef.current.video as HTMLVideoElement,
           exposedVideoUrl
@@ -8445,6 +8457,18 @@ function PlayPageClient() {
           // HLS 支持配置
           customType: {
             m3u8: function (video: HTMLVideoElement, url: string) {
+              const compatUrl = compatibleNativeUrl(video, url);
+              if (compatUrl) {
+                if (video.hls) {
+                  video.hls.destroy();
+                  delete video.hls;
+                }
+                video.src = compatUrl;
+                ensureVideoSource(video, compatUrl);
+                video.load();
+                return;
+              }
+
               // 网盘挂载原生 HLS：直接把 m3u8 交给浏览器原生播放器（Edge/Safari），
               // 直连网盘 CDN，无需代理与去广告。此时 video 已乐观带上 crossOrigin
               // （配合扩展注入 ACAO 供 Anime4K 读帧）；无 ACAO 时首次播放 error
@@ -10942,6 +10966,14 @@ function PlayPageClient() {
           // 需要触发播放失败 UI，否则会永远卡在"加载中"
           const currentUrl = artPlayerRef.current?.option?.url || videoUrl;
           const isUsingHls = currentUrl.includes('/api/proxy-m3u8') || currentUrl.includes('/api/proxy/vod/m3u8') || currentUrl.toLowerCase().includes('.m3u8') || currentUrl.toLowerCase().includes('.m3u');
+          const nativeVideo = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+          if (isUsingHls && nativeVideo && !nativeVideo.hls &&
+              compatibleNativeUrl(nativeVideo, currentUrl)) {
+            const code = nativeVideo.error?.code;
+            setIsVideoLoading(false);
+            setVideoError(`原生 HLS 播放失败${code ? ' (MEDIA_ERR ' + code + ')' : ''}，请尝试其他片源`);
+            return;
+          }
           if (!isUsingHls) {
             // 非 HLS 场景下的原生视频错误，显示错误 UI
             if (proxyAttemptedRef.current) {
@@ -11117,11 +11149,11 @@ function PlayPageClient() {
 
         if (artPlayerRef.current?.video) {
           const exposedVideoUrl =
-            isNetdiskNativeHlsActive(currentSourceRef.current)
+            compatibleNativeUrl(artPlayerRef.current.video, videoUrl) || (isNetdiskNativeHlsActive(currentSourceRef.current)
               ? videoUrl
               : isHarmonyOS && harmonyHlsPlaybackMode === 'native'
                 ? buildNativeHlsPlaybackUrl(videoUrl)
-                : videoUrl;
+                : videoUrl);
           ensureVideoSource(
             artPlayerRef.current.video as HTMLVideoElement,
             exposedVideoUrl
