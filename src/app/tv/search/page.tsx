@@ -149,6 +149,7 @@ export default function TVSearchPage() {
   useEffect(() => {
     if (loading || error || displayResults.length === 0) return;
     window.requestAnimationFrame(() => {
+      if (document.activeElement?.closest('[data-tv-side-nav="true"]')) return;
       firstResultRef.current?.focus({ preventScroll: true });
       firstResultRef.current?.scrollIntoView({
         block: 'center',
@@ -236,7 +237,7 @@ export default function TVSearchPage() {
                 未找到相关结果
               </div>
             ) : (
-              <div className='grid grid-cols-2 items-start gap-4 md:grid-cols-4 2xl:grid-cols-6'>
+              <div data-tv-focus-grid className='grid grid-cols-2 items-start gap-4 md:grid-cols-4 2xl:grid-cols-6'>
                 {displayResults.map((item, index) => (
                   <button
                     key={item.key}
@@ -289,7 +290,7 @@ export default function TVSearchPage() {
             {history.length > 0 && (
               <section className='mt-8'>
                 <h2 className='text-2xl font-medium lg:text-3xl'>搜索历史</h2>
-                <div className='mt-4 grid grid-cols-2 gap-3 md:grid-cols-4'>
+                <div data-tv-focus-grid className='mt-4 grid grid-cols-2 gap-3 md:grid-cols-4'>
                   {history.slice(0, 20).map((item) => (
                     <button
                       key={item}
@@ -304,7 +305,7 @@ export default function TVSearchPage() {
             )}
             <section className='mt-8'>
               <h2 className='text-2xl font-medium lg:text-3xl'>热门搜索</h2>
-              <div className='mt-4 grid grid-cols-2 gap-3 md:grid-cols-4'>
+              <div data-tv-focus-grid className='mt-4 grid grid-cols-2 gap-3 md:grid-cols-4'>
                 {hot.map((item) => (
                   <button
                     key={item}
