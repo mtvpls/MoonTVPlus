@@ -187,9 +187,11 @@ export async function listQuarkTVFolder(id:string,page:number) {
   const data=await request('/file',{method:'list',parent_fid:id,order_by:'1',desc:'0',category:'',source:'',ex_source:'',list_all:'0',page_size:String(size),page_index:String(page-1)}) as {files?:Array<{fid?:string;filename?:string;isdir?:number;size?:number}>;total_count?:number}|undefined;
   if(!data || !Array.isArray(data.files))throw new Error('TV_API_FAILED');
   const files=data.files;
-  const items=files.map(f=>({id:String(f.fid||''),name:String(f.filename||''),folder:Number(f.isdir)===1,size:Number(f.size||0)})).filter(f=>f.id&&(f.folder||VIDEO.test(f.name)));
+  const entries=files.map(f=>({id:String(f.fid||''),name:String(f.filename||''),folder:Number(f.isdir)===1,size:Number(f.size||0)})).filter(f=>f.id);
+  const items=entries.filter(f=>f.folder||VIDEO.test(f.name));
+  const subtitles=entries.filter(f=>!f.folder&&/\.(srt|vtt)$/i.test(f.name)&&f.size>0&&f.size<=1048576);
   const total=Number(data.total_count);
-  return {items,nextPage:Number.isFinite(total)?page*size<total?page+1:null:files.length>=size?page+1:null,mode:'tv'};
+  return {items,subtitles,nextPage:Number.isFinite(total)?page*size<total?page+1:null:files.length>=size?page+1:null,mode:'tv'};
 }
 function validLink(value:unknown):value is string {
   if(typeof value!=='string')return false;
@@ -243,4 +245,38 @@ export async function diagnoseQuarkTVLinks(id:string){
     }catch{return {label,host,result:controller.signal.aborted?'请求超时':'网络连接失败'};}
     finally{clearTimeout(timer);}
   }));
+}
+
+// Retrieve only a verified small text subtitle from a listed personal-drive folder.
+// Never accept an arbitrary URL or relay video. No credential forwarding or redirects.
+export async function readQuarkTVSubtitle(folder:string,id:string){
+  let page:number|null=1;
+  let entry:{id:string;name:string;size:number}|undefined;
+  for(let i=0;i<5&&page;i++){
+    const result=await listQuarkTVFolder(folder,page);
+    entry=result.subtitles.find(x=>x.id===id);
+    if(entry)break;
+    page=result.nextPage;
+  }
+  if(!entry)throw Error('TV_SUBTITLE_NOT_FOUND');
+  const data=await request('/file',{method:'download',fid:id,group_by:'source'}) as {download_url?:string}|undefined;
+  const link=data?.download_url;
+  if(!validLink(link))throw Error('TV_SUBTITLE_UNAVAILABLE');
+  const url=new URL(link);
+  if(!/(^|\.)quark\.cn$/i.test(url.hostname)||(url.port&&url.port!=='443'))throw Error('TV_SUBTITLE_UNAVAILABLE');
+  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+  try{
+    const response=await fetch(link,{signal:controller.signal,redirect:'manual',cache:'no-store'});
+    if(!response.ok||!response.body)throw Error('TV_SUBTITLE_UNAVAILABLE');
+    const mime=(response.headers.get('content-type')||'').toLowerCase();
+    if(/^(video|audio|image)\//.test(mime)||mime.includes('text/html')||Number(response.headers.get('content-length'))>1048576){await response.body.cancel();throw Error('TV_SUBTITLE_UNAVAILABLE');}
+    const reader=response.body.getReader(),chunks:Uint8Array[]=[];let total=0;
+    try{while(true){const result=await reader.read();if(result.done)break;total+=result.value.byteLength;if(total>1048576)throw Error('TV_SUBTITLE_UNAVAILABLE');chunks.push(result.value);}}
+    finally{try{await reader.cancel();}catch{}}
+    const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    const encoding=bytes[0]===255&&bytes[1]===254?'utf-16le':bytes[0]===254&&bytes[1]===255?'utf-16be':'utf-8';
+    const text=new TextDecoder(encoding).decode(bytes);
+    if(!text.includes('-->')||text.includes('\0'))throw Error('TV_SUBTITLE_UNAVAILABLE');
+    return {name:entry.name,text};
+  }finally{clearTimeout(timer);}
 }
