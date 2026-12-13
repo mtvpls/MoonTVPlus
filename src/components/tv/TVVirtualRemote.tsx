@@ -1,5 +1,8 @@
 'use client';
 
+import { isTVBackKey, navigateTVBack } from '@/lib/tv-navigation';
+
+
 import {
   ChevronDown,
   ChevronLeft,
@@ -564,13 +567,14 @@ export default function TVVirtualRemote() {
         return;
       }
 
-      if (event.key === 'Escape') {
+      if (isTVBackKey(event)) {
         const path = window.location.pathname;
         const playerPage = path === '/tv/play' || path === '/tv/live/play';
         // 播放页需要优先用返回键关闭选集/频道面板，不能被全局遥控器直接 history.back。
         if (!playerPage) {
           event.preventDefault();
-          window.history.back();
+          event.stopImmediatePropagation();
+          if (!event.repeat) navigateTVBack(router);
         }
         return;
       }
