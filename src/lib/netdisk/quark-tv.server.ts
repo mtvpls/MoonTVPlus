@@ -39,10 +39,11 @@ async function request(path:'/file'|'/user', query:Record<string,string>) {
 export async function listQuarkTVFolder(id:string,page:number) {
   const size=60;
   const data=await request('/file',{method:'list',parent_fid:id,order_by:'1',desc:'0',category:'',source:'',ex_source:'',list_all:'0',page_size:String(size),page_index:String(page-1)}) as {files?:Array<{fid?:string;filename?:string;isdir?:number;size?:number}>;total_count?:number}|undefined;
-  if(!Array.isArray(data?.files))throw new Error('TV_API_FAILED');
-  const items=data.files.map(f=>({id:String(f.fid||''),name:String(f.filename||''),folder:Number(f.isdir)===1,size:Number(f.size||0)})).filter(f=>f.id&&(f.folder||VIDEO.test(f.name)));
+  if(!data || !Array.isArray(data.files))throw new Error('TV_API_FAILED');
+  const files=data.files;
+  const items=files.map(f=>({id:String(f.fid||''),name:String(f.filename||''),folder:Number(f.isdir)===1,size:Number(f.size||0)})).filter(f=>f.id&&(f.folder||VIDEO.test(f.name)));
   const total=Number(data.total_count);
-  return {items,nextPage:Number.isFinite(total)?page*size<total?page+1:null:data.files.length>=size?page+1:null,mode:'tv'};
+  return {items,nextPage:Number.isFinite(total)?page*size<total?page+1:null:files.length>=size?page+1:null,mode:'tv'};
 }
 function validLink(value:unknown):value is string {
   if(typeof value!=='string')return false;
@@ -54,12 +55,18 @@ export async function getQuarkTVLinks(id:string) {
   let authError=false;
   try{
     const data=await request('/file',{...base,method:'download'}) as {download_url?:string}|undefined;
-    if(validLink(data?.download_url))candidates.push({url:data.download_url,mediaType:'file',label:'TV 原画'});
+    const url=data?.download_url;
+    if(validLink(url))candidates.push({url,mediaType:'file',label:'TV 原画'});
   }catch(error){authError=error instanceof Error&&error.message==='TV_AUTH_REJECTED';}
   if(authError)throw new Error('TV_AUTH_REJECTED');
   try{
     const data=await request('/file',{...base,method:'streaming'}) as {video_info?:Array<{url?:string;resolution?:string}>}|undefined;
-    for(const entry of data?.video_info||[])if(validLink(entry.url)&&!candidates.some(x=>x.url===entry.url))candidates.push({url:entry.url,mediaType:/\.m3u8(?:[?#]|$)/i.test(entry.url)?'hls':'file',label:'TV '+(entry.resolution||'转码')});
+    const videoInfo=data?.video_info;
+    const entries=Array.isArray(videoInfo)?videoInfo:[];
+    for(const entry of entries){
+      const url=entry?.url;
+      if(validLink(url)&&!candidates.some(x=>x.url===url))candidates.push({url,mediaType:/\.m3u8(?:[?#]|$)/i.test(url)?'hls':'file',label:'TV '+(entry.resolution||'转码')});
+    }
   }catch(error){if(!candidates.length)throw error;}
   if(!candidates.length)throw new Error('TV_API_FAILED');
   return candidates;
