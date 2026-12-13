@@ -72,7 +72,10 @@ const TV_EPISODE_FOCUS_GROUPS = [
 ] as const;
 type TVEpisodeFocusGroup = (typeof TV_EPISODE_FOCUS_GROUPS)[number];
 type TVEpisodeFocusDirection = 'up' | 'down' | 'left' | 'right';
-type TVPlayerDialog = 'episodes';
+type TVPlayerDialog = 'episodes' | 'quality' | 'subtitles' | 'audio';
+type TVAudioTrack = {index:number;label:string;selected:boolean};
+type TVAudioElement = HTMLVideoElement & {audioTracks?:ArrayLike<{label?:string;language?:string;enabled:boolean}>};
+const qualityName=(label:string)=>({'TV 原画':'原画','TV low':'流畅','TV normal':'标清','TV high':'高清','TV super':'超清','TV 2k':'2K','TV 4k':'4K'} as Record<string,string>)[label]||label.replace(/^TV /,'');
 
 function blurTVPlayerControl() {
   const active = document.activeElement;
@@ -268,6 +271,9 @@ function TVPlayClient() {
   const [error, setError] = useState('');
   const [showPanel, setShowPanel] = useState(true);
   const [showEpisodes, setShowEpisodes] = useState(false);
+  const [activeDialog,setActiveDialog]=useState<TVPlayerDialog>('episodes');
+  const [audioTracks,setAudioTracks]=useState<TVAudioTrack[]>([]);
+  const [selectedSubtitle,setSelectedSubtitle]=useState<number|null>(null);
   const [toggleCommand, setToggleCommand] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
   const [startTime, setStartTime] = useState(0);
@@ -297,10 +303,7 @@ function TVPlayClient() {
     delta: number;
   } | null>(null);
   const adFilterEnabled = true;
-  const [playbackRate, setPlaybackRate] = useState(() => {
-    if (typeof window === 'undefined') return 1;
-    return Number(localStorage.getItem('tv_playback_rate') || '1') || 1;
-  });
+  const playbackRate=1;
   const [skipConfig, setSkipConfig] = useState<{
     enable?: boolean;
     intro_time?: number;
@@ -338,9 +341,37 @@ function TVPlayClient() {
   const id = searchParams.get('id');
   const folder=searchParams.get('folder');
   useEffect(()=>{let active=true;setFolderMedia(null);if(source==='quark-personal'&&folder)void quarkFolderMedia(folder).then(data=>{if(active)setFolderMedia(data);}).catch(()=>{});return()=>{active=false;};},[source,folder]);
-  useEffect(()=>{subtitleRequest.current++;setSubtitleUrl(undefined);setSubtitleMessage('');setNativeTracks([]);return()=>{subtitleRequest.current++;};},[id,episodeIndex]);
+  useEffect(()=>{subtitleRequest.current++;setSubtitleUrl(undefined);setSubtitleMessage('');setNativeTracks([]);setSelectedSubtitle(null);return()=>{subtitleRequest.current++;};},[id,episodeIndex]);
   useEffect(()=>()=>{if(subtitleUrl)URL.revokeObjectURL(subtitleUrl);},[subtitleUrl]);
   useEffect(()=>{setNativeTracks([]);if(!videoUrl)return;const video=document.querySelector<HTMLVideoElement>('[data-tv-player-root] video');if(!video)return;const update=()=>{const tracks=Array.from(video.textTracks).map((t,index)=>({t,index})).filter(x=>['subtitles','captions'].includes(x.t.kind)&&x.t.label!=='外置字幕').map(x=>({index:x.index,label:x.t.label||x.t.language||'字幕 '+(x.index+1)}));setNativeTracks(tracks);};update();video.addEventListener('loadedmetadata',update);video.textTracks.addEventListener?.('addtrack',update);video.textTracks.addEventListener?.('removetrack',update);return()=>{video.removeEventListener('loadedmetadata',update);video.textTracks.removeEventListener?.('addtrack',update);video.textTracks.removeEventListener?.('removetrack',update);};},[videoUrl,subtitleUrl]);
+  useEffect(()=>{
+    setAudioTracks([]);
+    if(!showEpisodes||activeDialog!=='audio'||!videoUrl)return;
+    const video=document.querySelector<TVAudioElement>('[data-tv-player-root] video');
+    if(!video)return;
+    const update=()=>{
+      const hls=video.hls;
+      const native=video.audioTracks;
+      const list:TVAudioTrack[]=hls&&Array.isArray(hls.audioTracks)&&hls.audioTracks.length
+        ?hls.audioTracks.map((track:{name?:string;lang?:string},index:number)=>({index,label:track.name||track.lang||'声轨 '+(index+1),selected:hls.audioTrack===index}))
+        :native?Array.from(native).map((track,index)=>({index,label:track.label||track.language||'声轨 '+(index+1),selected:track.enabled})):[];
+      setAudioTracks(old=>JSON.stringify(old)===JSON.stringify(list)?old:list);
+    };
+    update();video.addEventListener('loadedmetadata',update);
+    const timer=window.setInterval(update,1000);
+    return()=>{window.clearInterval(timer);video.removeEventListener('loadedmetadata',update);};
+  },[showEpisodes,activeDialog,videoUrl]);
+  const chooseAudioTrack=(index:number)=>{
+    const video=document.querySelector<TVAudioElement>('[data-tv-player-root] video');
+    if(!video)return;
+    if(video.hls&&Array.isArray(video.hls.audioTracks)&&video.hls.audioTracks.length){
+      if(index<0||index>=video.hls.audioTracks.length)return;
+      video.hls.audioTrack=index;
+    }else if(video.audioTracks&&index>=0&&index<video.audioTracks.length){
+      for(let i=0;i<video.audioTracks.length;i++)video.audioTracks[i].enabled=i===index;
+    }else return;
+    setAudioTracks(old=>old.map(track=>({...track,selected:track.index===index})));
+  };
   const title = searchParams.get('title');
   const fileName = searchParams.get('fileName');
   const initialIndex = Number(searchParams.get('index') || '0');
@@ -495,10 +526,6 @@ function TVPlayClient() {
       localStorage.setItem('enable_blockad', String(adFilterEnabled));
   }, [adFilterEnabled]);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined')
-      localStorage.setItem('tv_playback_rate', String(playbackRate));
-  }, [playbackRate]);
 
   useEffect(() => {
     if (!detail?.source || !detail?.id) return;
@@ -510,8 +537,8 @@ function TVPlayClient() {
   const folderIndex=folderMedia?.files.findIndex(x=>x.id===id)??-1;
   const goQuarkFile=(index:number)=>{const file=folderMedia?.files[index];if(!file||file.id===id||!folder)return;setShowEpisodes(false);router.replace('/tv/play?source=quark-personal&id='+encodeURIComponent(file.id)+'&folder='+encodeURIComponent(folder)+'&title='+encodeURIComponent(file.name.replace(/\.[^.]+$/,'')));};
   const switchQuality=(label:string)=>{if(playback?.label===label)return;setStartTime(timeRef.current.current);setPreferredQuality(label);setRetryNonce(x=>x+1);setShowEpisodes(false);};
-  const chooseNativeSubtitle=(index:number)=>{subtitleRequest.current++;setSubtitleUrl(undefined);const video=document.querySelector<HTMLVideoElement>('[data-tv-player-root] video');if(video)for(let i=0;i<video.textTracks.length;i++)video.textTracks[i].mode=i===index?'showing':'disabled';setSubtitleMessage(index<0?'字幕已关闭':'已选择内嵌字幕');};
-  const loadSubtitle=async(read:()=>Promise<{name:string;text:string}>)=>{const seq=++subtitleRequest.current;setSubtitleMessage('正在读取字幕…');try{const data=await read();const vtt=subtitleToVtt(data.text,data.name);if(seq!==subtitleRequest.current)return;setSubtitleUrl(URL.createObjectURL(new Blob([vtt],{type:'text/vtt'})));setSubtitleMessage(data.name);}catch(e){if(seq===subtitleRequest.current)setSubtitleMessage(e instanceof Error?e.message:'字幕读取失败');}};
+  const chooseNativeSubtitle=(index:number)=>{subtitleRequest.current++;setSelectedSubtitle(index);setSubtitleUrl(undefined);const video=document.querySelector<HTMLVideoElement>('[data-tv-player-root] video');if(video)for(let i=0;i<video.textTracks.length;i++)video.textTracks[i].mode=i===index?'showing':'disabled';setSubtitleMessage(index<0?'字幕已关闭':'已选择内嵌字幕');};
+  const loadSubtitle=async(read:()=>Promise<{name:string;text:string}>)=>{const seq=++subtitleRequest.current;setSubtitleMessage('正在读取字幕…');try{const data=await read();const vtt=subtitleToVtt(data.text,data.name);if(seq!==subtitleRequest.current)return;setSelectedSubtitle(null);setSubtitleUrl(URL.createObjectURL(new Blob([vtt],{type:'text/vtt'})));setSubtitleMessage(data.name);}catch(e){if(seq===subtitleRequest.current)setSubtitleMessage(e instanceof Error?e.message:'字幕读取失败');}};
   const switchEpisode = (next: number) => {
     if (!detail) return;
     if(detail.source==='quark-personal'&&folderIndex>=0){goQuarkFile(folderIndex+next-episodeIndex);return;}
@@ -685,7 +712,8 @@ function TVPlayClient() {
 
   const openPlayerDialog = (dialog: TVPlayerDialog, trigger: HTMLElement) => {
     dialogReturnFocusRef.current = { trigger, dialog };
-    setShowEpisodes(dialog === 'episodes');
+    setActiveDialog(dialog);
+    setShowEpisodes(true);
     revealPanel();
   };
 
@@ -739,11 +767,6 @@ function TVPlayClient() {
     });
   };
 
-  const cyclePlaybackRate = () => {
-    const rates = [0.75, 1, 1.25, 1.5, 2];
-    const currentIndex = rates.findIndex((rate) => rate === playbackRate);
-    setPlaybackRate(rates[(currentIndex + 1 + rates.length) % rates.length]);
-  };
 
   useEffect(() => {
     if (showPanel || showEpisodes)
@@ -1257,7 +1280,7 @@ function TVPlayClient() {
                 onClick={(event) => {
                   setPlaybackError(false);
                   setError('');
-                  openPlayerDialog('episodes', event.currentTarget);
+                  openPlayerDialog(detail.source==='quark-personal'?'quality':'episodes', event.currentTarget);
                 }}
                 className='tv-focusable flex cursor-pointer items-center gap-3 rounded-lg bg-[#232325] px-5 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
               >
@@ -1266,7 +1289,7 @@ function TVPlayClient() {
                   aria-hidden='true'
                   className='h-[18px] w-[18px]'
                 />
-                换源/线路/选集
+                {detail.source==='quark-personal'?'切换画质':'换源/线路/选集'}
               </button>
             </div>
           </section>
@@ -1355,7 +1378,7 @@ function TVPlayClient() {
                 className='h-[18px] w-[18px]'
               />
             </button>
-            <button
+            {detail.source!=='quark-personal'&&<button
               onClick={(event) =>
                 openPlayerDialog('episodes', event.currentTarget)
               }
@@ -1369,7 +1392,7 @@ function TVPlayClient() {
                 className='h-[18px] w-[18px]'
               />
               选集
-            </button>
+            </button>}
             <button
               aria-pressed={favorited}
               onClick={toggleFavorite}
@@ -1387,13 +1410,10 @@ function TVPlayClient() {
               />
               收藏
             </button>
-            <button
-              onClick={cyclePlaybackRate}
-              data-tv-player-control
-              className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-            >
-              {playbackRate}x
-            </button>
+            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control data-tv-player-dialog-trigger='quality' onClick={event=>openPlayerDialog('quality',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>画质{playback?.label?' · '+qualityName(playback.label):''}</button>}
+            <button type='button' data-tv-player-control data-tv-player-dialog-trigger='subtitles' onClick={event=>openPlayerDialog('subtitles',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>字幕</button>
+            <button type='button' data-tv-player-control data-tv-player-dialog-trigger='audio' onClick={event=>openPlayerDialog('audio',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>声轨</button>
+            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control aria-pressed={autoNext} onClick={()=>setAutoNext(v=>!v)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>连播 · {autoNext?'开':'关'}</button>}
             <span className='shrink-0 whitespace-nowrap px-2 text-lg tabular-nums text-[#a1a1a6]'>
               {formatTVTime(time.current)} / {formatTVTime(time.duration)}
             </span>
@@ -1434,11 +1454,11 @@ function TVPlayClient() {
           data-tv-focus-scope='active'
           role='dialog'
           aria-modal='true'
-          aria-label='选集与线路'
+          aria-label={activeDialog==='quality'?'画质':activeDialog==='subtitles'?'字幕':activeDialog==='audio'?'声轨':'选集与线路'}
           className='absolute inset-y-6 right-6 z-20 w-[min(640px,calc(100vw-48px))] overflow-y-auto overscroll-contain rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:right-8'
         >
           <div className='mb-5 flex items-center justify-between gap-3'>
-            <h2 className='text-2xl font-medium'>选集与线路</h2>
+            <h2 className='text-2xl font-medium'>{activeDialog==='quality'?'选择画质':activeDialog==='subtitles'?'选择字幕':activeDialog==='audio'?'选择声轨':'选集与线路'}</h2>
             <button
               type='button'
               aria-label='关闭选集'
@@ -1454,17 +1474,20 @@ function TVPlayClient() {
               />
             </button>
           </div>
-          {detail.source==='quark-personal'&&<div className='mb-6 space-y-3'>
-            <h3 className='text-xl'>画质 / 字幕</h3>
-            <div className='flex flex-wrap gap-2'>{qualityLines.map(label=><button key={label} type='button' data-tv-player-control data-tv-episode-focus-group='lines' aria-pressed={playback?.label===label} className='tv-focusable rounded bg-white/10 px-4 py-3 text-lg' onClick={()=>switchQuality(label)}>{label}</button>)}</div>
-            <h3 className='text-xl'>字幕</h3>
-            <div className='flex flex-wrap gap-2'><button type='button' data-tv-player-control data-tv-episode-focus-group='lines' className='tv-focusable rounded bg-white/10 px-4 py-3' onClick={()=>chooseNativeSubtitle(-1)}>关闭字幕</button>{nativeTracks.map(track=><button key={track.index} type='button' data-tv-player-control data-tv-episode-focus-group='lines' className='tv-focusable rounded bg-white/10 px-4 py-3' onClick={()=>chooseNativeSubtitle(track.index)}>{track.label}</button>)}</div>
-            {!nativeTracks.length&&<p className='text-sm text-neutral-400'>设备暂未提供可选内嵌字幕，可选择外置 SRT / VTT。</p>}
-            {folderMedia&&matchingQuarkSubtitles(folderMedia.files[folderIndex]?.name||'',folderMedia.subtitles).map(sub=><button key={sub.id} type='button' data-tv-player-control data-tv-episode-focus-group='lines' className='tv-focusable block max-w-full break-all rounded bg-white/10 px-4 py-3 text-left' onClick={()=>void loadSubtitle(async()=>{const res=await fetch('/api/netdisk/quark/personal?action=subtitle&id='+encodeURIComponent(sub.id)+'&folder='+encodeURIComponent(folder||''),{cache:'no-store'});const data=await res.json();if(!res.ok)throw Error(data.error||'字幕读取失败');return data;})}>{sub.name}</button>)}
-            <input aria-label='导入本地字幕' data-tv-player-control data-tv-episode-focus-group='lines' type='file' accept='.srt,.vtt' className='tv-focusable block max-w-full text-base' onChange={e=>{const file=e.target.files?.[0];if(file)void loadSubtitle(async()=>{if(file.size>1048576)throw Error('字幕文件不能超过 1 MB');return {name:file.name,text:await file.text()};});e.target.value='';}}/>
-            {subtitleMessage&&<p role='status' className='text-sm break-all'>{subtitleMessage}</p>}
-            <button type='button' data-tv-player-control data-tv-episode-focus-group='lines' aria-pressed={autoNext} className='tv-focusable rounded bg-white/10 px-4 py-3' onClick={()=>setAutoNext(v=>!v)}>自动下一集：{autoNext?'开':'关'}</button>
+          {activeDialog==='quality'&&<div className='grid grid-cols-1 gap-3'>
+            {qualityLines.length?qualityLines.map(label=><button key={label} type='button' data-tv-player-control data-tv-episode-focus-group='episodes' aria-pressed={playback?.label===label} className='tv-focusable rounded-lg bg-white/10 px-4 py-4 text-left text-xl' onClick={()=>{switchQuality(label);closePlayerDialog();}}>{qualityName(label)}{playback?.label===label?' · 当前':''}</button>):<p className='text-lg text-neutral-400'>暂无可用画质线路</p>}
           </div>}
+          {activeDialog==='subtitles'&&<div className='grid grid-cols-1 gap-3'>
+            <div className='grid grid-cols-1 gap-2'><button type='button' data-tv-player-control data-tv-episode-focus-group='episodes' className='tv-focusable rounded bg-white/10 px-4 py-3' aria-pressed={selectedSubtitle===-1&&!subtitleUrl} onClick={()=>chooseNativeSubtitle(-1)}>关闭字幕</button>{nativeTracks.map(track=><button key={track.index} type='button' data-tv-player-control data-tv-episode-focus-group='episodes' className='tv-focusable rounded bg-white/10 px-4 py-3' aria-pressed={selectedSubtitle===track.index&&!subtitleUrl} onClick={()=>chooseNativeSubtitle(track.index)}>{track.label}</button>)}</div>
+            {!nativeTracks.length&&<p className='text-sm text-neutral-400'>设备暂未提供可选内嵌字幕，可选择外置 SRT / VTT。</p>}
+            {folderMedia&&matchingQuarkSubtitles(folderMedia.files[folderIndex]?.name||'',folderMedia.subtitles).map(sub=><button key={sub.id} type='button' data-tv-player-control data-tv-episode-focus-group='episodes' className='tv-focusable block max-w-full break-all rounded bg-white/10 px-4 py-3 text-left' onClick={()=>void loadSubtitle(async()=>{const res=await fetch('/api/netdisk/quark/personal?action=subtitle&id='+encodeURIComponent(sub.id)+'&folder='+encodeURIComponent(folder||''),{cache:'no-store'});const data=await res.json();if(!res.ok)throw Error(data.error||'字幕读取失败');return data;})}>{sub.name}</button>)}
+            <input aria-label='导入本地字幕' data-tv-player-control data-tv-episode-focus-group='episodes' type='file' accept='.srt,.vtt' className='tv-focusable block max-w-full text-base' onChange={e=>{const file=e.target.files?.[0];if(file)void loadSubtitle(async()=>{if(file.size>1048576)throw Error('字幕文件不能超过 1 MB');return {name:file.name,text:await file.text()};});e.target.value='';}}/>
+            {subtitleMessage&&<p role='status' className='text-sm break-all'>{subtitleMessage}</p>}
+          </div>}
+          {activeDialog==='audio'&&<div className='grid grid-cols-1 gap-3'>
+            {audioTracks.length?audioTracks.map(track=><button key={track.index} type='button' data-tv-player-control data-tv-episode-focus-group='episodes' aria-pressed={track.selected} className='tv-focusable rounded-lg bg-white/10 px-4 py-4 text-left text-xl' onClick={()=>chooseAudioTrack(track.index)}>{track.label}{track.selected?' · 当前':''}</button>):<p className='text-lg text-neutral-400'>当前媒体或设备未提供可切换声轨。</p>}
+          </div>}
+          {activeDialog==='episodes'&&detail.source!=='quark-personal'&&<>
           <div className='mb-6'>
             <div className='mb-2 text-xl font-medium text-[#a1a1a6]'>
               播放源
@@ -1541,7 +1564,7 @@ function TVPlayClient() {
               ))}
             </div>
           )}
-          {detail.source==='quark-personal'&&folderMedia&&folderIndex>=0?<div className='space-y-2'><h3 className='text-xl'>同目录视频</h3>{folderMedia.limited&&<p className='text-sm'>仅加载前 300 个目录条目</p>}{folderMedia.files.map((file,index)=><button type='button' key={file.id} data-tv-player-control data-tv-episode-index={index} data-tv-episode-focus-group='episodes' aria-pressed={index===folderIndex} className='tv-focusable block w-full break-all rounded-lg bg-white/10 px-4 py-3 text-left' onClick={()=>goQuarkFile(index)}>{file.name}</button>)}</div>:<div className='grid grid-cols-2 gap-4 sm:grid-cols-4'>
+          <div className='grid grid-cols-2 gap-4 sm:grid-cols-4'>
             {visibleEpisodeIndexes.map((index) => (
               <button
                 key={index}
@@ -1560,7 +1583,8 @@ function TVPlayClient() {
                 {detail.episodes_titles?.[index] || `第 ${index + 1} 集`}
               </button>
             ))}
-          </div>}
+          </div>
+          </>}
         </aside>
       )}
       {digitBuffer && (
