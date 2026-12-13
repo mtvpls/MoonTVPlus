@@ -38,7 +38,7 @@ const Logo = () => {
       className='fouru-brand justify-center h-16 select-none hover:opacity-80 transition-opacity duration-200'
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src='/icons/4utv.svg' alt='' width={34} height={34} />
+      <img src='/icons/4utv-192.png' alt='' width={34} height={34} />
       <span className='fouru-brand-name text-2xl'>{siteName === '4UTV' ? <>4U<span>TV</span></> : siteName}</span>
     </Link>
   );
