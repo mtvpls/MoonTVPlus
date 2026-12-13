@@ -2,6 +2,8 @@
 
 import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { loadCinemaPage } from '@/lib/tv-cinema.client';
 
 import TVCard, { TVCardMenuHandler } from './TVCard';
 import { TVSection } from './types';
@@ -9,10 +11,51 @@ import { TVSection } from './types';
 export default function TVRow({
   section,
   onItemMenu,
+  onPreview,
 }: {
   section: TVSection;
   onItemMenu?: TVCardMenuHandler;
+  onPreview?: (item: import('./types').TVItem) => void;
 }) {
+  const [extra, setExtra] = useState<import('./types').TVItem[]>([]);
+  const [nextPage, setNextPage] = useState(section.nextPage);
+  const [visibleCount, setVisibleCount] = useState(12);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const busy = useRef(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current++;
+    busy.current = false;
+    setExtra([]);
+    setNextPage(section.nextPage);
+    setVisibleCount(12);
+    setLoadingMore(false);
+    return () => { generation.current++; };
+  }, [section.category, section.updatedAt, section.nextPage]);
+  const items = [...section.items, ...extra].filter((item, index, list) => list.findIndex(x => x.id === item.id) === index);
+  const showMore = async () => {
+    if (visibleCount < items.length) {
+      setVisibleCount(n => Math.min(n + 12, items.length));
+      return;
+    }
+    if (!section.category || !nextPage || busy.current) return;
+    const token = generation.current;
+    busy.current = true;
+    setLoadingMore(true);
+    try {
+      const result = await loadCinemaPage(section.category, nextPage);
+      if (token !== generation.current) return;
+      setExtra(current => [...current, ...result.items]);
+      setNextPage(result.nextPage);
+      setVisibleCount(n => n + 12);
+    } catch { /* Leave the retry button available. */ }
+    finally {
+      if (token === generation.current) {
+        busy.current = false;
+        setLoadingMore(false);
+      }
+    }
+  };
   return (
     <section className='mt-8 first:mt-0'>
       <div className='mb-2 flex items-end justify-between gap-4'>
@@ -42,13 +85,19 @@ export default function TVRow({
         data-tv-focus-row='horizontal'
         className='-mx-2 flex gap-4 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
       >
-        {section.items.map((item) => (
+        {items.slice(0, section.category ? visibleCount : items.length).map((item) => (
           <TVCard
             key={`${section.title}-${item.id}`}
             item={item}
             onMenu={onItemMenu}
+            onPreview={onPreview}
           />
         ))}
+        {section.category && (visibleCount < items.length || nextPage) && (
+          <button type='button' aria-label='加载更多影片' onClick={() => void showMore()} className='tv-focusable min-h-44 w-36 shrink-0 self-center rounded-xl bg-white/10 p-4 text-xl text-white'>
+            {loadingMore ? '加载中…' : '更多影片 →'}
+          </button>
+        )}
       </div>
     </section>
   );
