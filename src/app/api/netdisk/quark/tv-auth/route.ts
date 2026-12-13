@@ -41,10 +41,13 @@ export async function POST(request:NextRequest){
       TV_STORAGE_INVALID:'已保存的授权记录格式无效',
       TV_TOKEN_REJECTED:'令牌交换未返回有效授权，请确认服务支持当前客户端'
     };
-    const match=/^TV_(QR|TOKEN_HTTP|TOKEN|CONFIRM|API)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
-    const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',TOKEN_HTTP:'HTTP 备用令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克账户接口'};
+    const authHttp=/^TV_(CONFIRM|USER)_HTTP_(\d{3})_(JSON|HTML|TEXT|OTHER)(?:_CODE_(-?\d{1,9}))?$/.exec(code);
+    const match=/^TV_(QR|TOKEN_HTTP|TOKEN|CONFIRM|API|USER)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
+    const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',TOKEN_HTTP:'HTTP 备用令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克接口',USER:'扫码后账户校验（令牌交换已完成）'};
     let detail='';
-    if(match){
+    if(authHttp){
+      detail=stages[authHttp[1]]+'：HTTP '+authHttp[2]+' · '+authHttp[3]+(authHttp[4]?' · 服务代码 '+authHttp[4]:'');
+    }else if(match){
       const reason=match[2];
       const explanation=reason==='NETWORK'?'连接失败（可能为 DNS、TLS、网络或重定向）':reason==='TIMEOUT'?'请求超时':reason==='INVALID_RESPONSE'?'响应不是有效的 JSON':reason.startsWith('HTTP_')?'HTTP '+reason.slice(5):'服务返回代码 '+reason.slice(9);
       detail=stages[match[1]]+'：'+explanation;

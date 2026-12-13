@@ -55,9 +55,10 @@ export async function setTVHttpFallback(allow:boolean){
 }
 
 // Diagnostic codes contain only a stage and numeric HTTP status; never include
-// request URLs, headers, response bodies, account tokens or upstream error text.
+// request URLs, raw headers, response bodies, account tokens or upstream error text.
+// For confirmation and user validation, retain only bounded numeric codes and response format.
 async function json(url:string,init:RequestInit){
-  const stage=url===HTTP_BROKER?'TOKEN_HTTP':url===BROKER?'TOKEN':url.startsWith(API+'/oauth/authorize?')?'QR':url.startsWith(API+'/oauth/code?')?'CONFIRM':'API';
+  const stage=url===HTTP_BROKER?'TOKEN_HTTP':url===BROKER?'TOKEN':url.startsWith(API+'/oauth/authorize?')?'QR':url.startsWith(API+'/oauth/code?')?'CONFIRM':url.startsWith(API+'/user?')?'USER':'API';
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
   try{
     let res:Response;
@@ -66,8 +67,27 @@ async function json(url:string,init:RequestInit){
     // Fail closed on redirects, including on older Workers runtimes where
     // redirect:'error' is unsupported. Never forward credentials to a redirect.
     if(res.status>=300&&res.status<400){try{await res.body?.cancel();}catch{}throw Error('TV_'+stage+'_HTTP_'+res.status);}
-    if(stage==='API'&&(res.status===401||res.status===403))throw Error('TV_AUTH_REJECTED');
-    if(!res.ok)throw Error('TV_'+stage+'_HTTP_'+res.status);
+    if((stage==='API'||stage==='USER')&&(res.status===401||res.status===403))throw Error('TV_AUTH_REJECTED');
+    if(!res.ok){
+      if(stage==='CONFIRM'||stage==='USER'){
+        const mime=(res.headers.get('content-type')||'').toLowerCase();
+        const format=mime.includes('json')?'JSON':mime.includes('html')?'HTML':mime.includes('text/plain')?'TEXT':'OTHER';
+        let suffix='';
+        // Never expose arbitrary provider strings or credential-bearing bodies.
+        // Read at most 4096 bytes of JSON to extract a numeric business code.
+        if(format==='JSON'&&res.body){
+          const reader=res.body.getReader();const chunks:Uint8Array[]=[];let total=0;
+          try{
+            while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>4096)throw Error('too large');chunks.push(part.value);}
+            const parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const code=[parsed?.errno,parsed?.code,parsed?.error_code,parsed?.data?.errno,parsed?.data?.code,parsed?.status].map(v=>typeof v==='string'&&/^-?\d{1,9}$/.test(v)?Number(v):v).find(v=>typeof v==='number'&&Number.isSafeInteger(v)&&Math.abs(v)<=999999999&&v!==0);
+            if(code!==undefined)suffix='_CODE_'+code;
+          }catch{/* Keep the format even if the body is invalid or too large. */}finally{try{await reader.cancel();}catch{}reader.releaseLock();}
+        }else{try{await res.body?.cancel();}catch{}}
+        throw Error('TV_'+stage+'_HTTP_'+res.status+'_'+format+suffix);
+      }
+      throw Error('TV_'+stage+'_HTTP_'+res.status);
+    }
     let body:unknown;
     try{body=await res.json();}catch{throw Error('TV_'+stage+'_INVALID_RESPONSE');}
     if(!body||typeof body!=='object')throw Error('TV_'+stage+'_INVALID_RESPONSE');
@@ -83,7 +103,7 @@ async function signedRequest(state:TVState,path:string,query:Record<string,strin
   if(!pending){
     if(path!=='/oauth/authorize'&&(data.errno===10001||data.errno===11001))throw Error('TV_AUTH_REJECTED');
     if((data.errno!==undefined&&data.errno!==0)||(data.status!==undefined&&data.status>=400)){
-      const stage=path==='/oauth/authorize'?'QR':'API';
+      const stage=path==='/oauth/authorize'?'QR':path==='/user'?'USER':'API';
       const code=typeof data.errno==='number'&&Number.isSafeInteger(data.errno)&&data.errno!==0?data.errno:typeof data.status==='number'&&Number.isSafeInteger(data.status)?data.status:0;
       throw Error('TV_'+stage+'_RESPONSE_'+code);
     }
