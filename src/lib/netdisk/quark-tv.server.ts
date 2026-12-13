@@ -61,8 +61,11 @@ async function json(url:string,init:RequestInit){
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
   try{
     let res:Response;
-    try{res=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'error'});}
+    try{res=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'manual'});}
     catch{throw Error('TV_'+stage+(controller.signal.aborted?'_TIMEOUT':'_NETWORK'));}
+    // Fail closed on redirects, including on older Workers runtimes where
+    // redirect:'error' is unsupported. Never forward credentials to a redirect.
+    if(res.status>=300&&res.status<400){try{await res.body?.cancel();}catch{}throw Error('TV_'+stage+'_HTTP_'+res.status);}
     if(stage==='API'&&(res.status===401||res.status===403))throw Error('TV_AUTH_REJECTED');
     if(!res.ok)throw Error('TV_'+stage+'_HTTP_'+res.status);
     let body:unknown;
