@@ -828,3 +828,26 @@ export async function getTMDBImages(
     return { code: 500, images: null };
   }
 }
+
+/** Fixed catalogue requests for the TV UI; no user-controlled upstream path. */
+export async function getTVCinemaPage(
+  apiKey: string,
+  path: string,
+  params: Record<string, string>,
+  page: number,
+  proxy?: string,
+  reverseProxyBaseUrl?: string
+): Promise<{ results: any[]; total_pages: number }> {
+  if (!/^\/(?:trending\/(?:all|movie|tv)\/(?:day|week)|(?:movie|tv)\/(?:now_playing|on_the_air|popular|top_rated)|discover\/(?:movie|tv))$/.test(path)) {
+    throw new Error('Unsupported cinema catalogue');
+  }
+  const key = getNextApiKey(apiKey);
+  if (!key) throw new Error('TMDB API Key 未配置');
+  const query = new URLSearchParams({ ...params, api_key: key, language: 'zh-CN', page: String(page), include_adult: 'false' });
+  const base = (reverseProxyBaseUrl || DEFAULT_TMDB_BASE_URL).replace(/\/+$/, '');
+  const response = await universalFetch(base + '/3' + path + '?' + query.toString(), proxy);
+  if (!response.ok) throw new Error('TMDB HTTP ' + response.status);
+  const data = await response.json() as { results?: any[]; total_pages?: number };
+  if (!Array.isArray(data.results)) throw new Error('Invalid TMDB response');
+  return { results: data.results, total_pages: Math.min(500, Math.max(1, Number(data.total_pages) || 1)) };
+}

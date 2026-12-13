@@ -245,21 +245,26 @@ function focusElement(element: HTMLElement) {
 
   // 播放页浮层是 fixed/absolute，不能 scrollIntoView，否则会把全屏播放器滚出视口。
   if (!isInFixedChrome) {
+    const cinemaHero = document.querySelector<HTMLElement>('[data-tv-cinema-hero]');
+    const cinemaContent = cinemaHero && !cinemaHero.contains(element) &&
+      window.matchMedia('(min-height: 700px)').matches;
     element.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
-      behavior: 'smooth',
+      behavior: cinemaContent ? 'auto' : 'smooth',
     });
     window.requestAnimationFrame(() => {
       const rect = element.getBoundingClientRect();
       const header = document.querySelector('header');
-      const safeTop = header ? header.getBoundingClientRect().bottom + 24 : 24;
+      const safeTop = cinemaContent
+        ? Math.max(24, cinemaHero.getBoundingClientRect().bottom + 16)
+        : header && !header.hasAttribute('data-tv-side-nav') ? header.getBoundingClientRect().bottom + 24 : 24;
       const safeBottom = window.innerHeight - 96;
 
       if (rect.top < safeTop) {
-        window.scrollBy({ top: rect.top - safeTop, behavior: 'smooth' });
+        window.scrollBy({ top: rect.top - safeTop, behavior: cinemaContent ? 'auto' : 'smooth' });
       } else if (rect.bottom > safeBottom) {
-        window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'smooth' });
+        window.scrollBy({ top: rect.bottom - safeBottom, behavior: cinemaContent ? 'auto' : 'smooth' });
       }
     });
   } else {
@@ -300,6 +305,37 @@ function moveSpatialFocus(
     }
   }
 
+  // Cinema side rail: up/down move within the rail, right returns to content.
+  // Keep the existing horizontal top-navigation behavior for other screens.
+  const sideRail = document.querySelector<HTMLElement>('[data-tv-side-nav="true"]');
+  if (sideRail && !document.querySelector('[aria-modal="true"]') &&
+      !document.querySelector('[data-tv-focus-scope="active"]')) {
+    const nav = getTopNavigationElements();
+    if (sideRail.contains(active)) {
+      if (direction === 'up' || direction === 'down') {
+        const index = nav.indexOf(active);
+        const next = nav[Math.max(0, Math.min(nav.length - 1, index + (direction === 'down' ? 1 : -1)))];
+        if (next) focusElement(next);
+      } else if (direction === 'right') {
+        const content = getContentFocusableElements();
+        const visible = content.filter(element => {
+          const rect = element.getBoundingClientRect();
+          return rect.top >= 0 && rect.bottom <= window.innerHeight && rect.left >= 88 && rect.right <= window.innerWidth;
+        });
+        if (visible[0] || content[0]) focusElement(visible[0] || content[0]);
+      }
+      return;
+    }
+    if (direction === 'left') {
+      const row = active.closest<HTMLElement>('[data-tv-focus-row="horizontal"]');
+      const first = row?.querySelector<HTMLElement>(focusableSelector);
+      if (first === active || (!row && active.getBoundingClientRect().left < 220)) {
+        const current = nav.find(element => element.getAttribute('aria-current') === 'page') || nav[0];
+        if (current) { focusElement(current); return; }
+      }
+    }
+  }
+
   if (
     (direction === 'left' || direction === 'right') &&
     isTopNavigationElement(active)
@@ -332,7 +368,7 @@ function moveSpatialFocus(
       return rect.top + rect.height / 2 < activeCenterY - 8;
     });
 
-    if (!hasContentAbove) {
+    if (!hasContentAbove && !sideRail) {
       if (focusNearestTopNavigationElement(active)) return;
     }
   }
