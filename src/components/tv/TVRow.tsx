@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -16,10 +16,12 @@ export default function TVRow({
   section,
   onItemMenu,
   onPreview,
+  onCleanHistory,
 }: {
   section: TVSection;
   onItemMenu?: TVCardMenuHandler;
   onPreview?: (item: import('./types').TVItem) => void;
+  onCleanHistory?: (trigger: HTMLButtonElement) => void;
 }) {
   const pathname = usePathname();
   const rowKey = pathname + ':' + (section.category || section.title);
@@ -91,6 +93,7 @@ export default function TVRow({
             <p className='mt-1 text-lg text-[#a1a1a6]'>{section.subtitle}</p>
           )}
         </div>
+        {onCleanHistory && <button type='button' data-tv-shelf-action='true' data-tv-focus-id='shelf-clean-history' onClick={event => onCleanHistory(event.currentTarget)} className='tv-focusable flex shrink-0 items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-lg text-white'><Trash2 className='h-5 w-5' aria-hidden='true' />清理记录</button>}
         {section.href && (
           <Link
             href={section.href}

@@ -18,11 +18,20 @@ const keyConfigs: Record<
   back: { key: 'Escape', code: 'Escape', keyCode: 27 },
   menu: { key: 'ContextMenu', code: 'ContextMenu', keyCode: 93 },
   home: { key: 'Home', code: 'Home', keyCode: 36 },
-  playPause: { key: 'Enter', code: 'Enter', keyCode: 13 },
+  playPause: { key: 'MediaPlayPause', code: 'MediaPlayPause', keyCode: 179 },
   pageUp: { key: 'PageUp', code: 'PageUp', keyCode: 33 },
   pageDown: { key: 'PageDown', code: 'PageDown', keyCode: 34 },
   digit: { key: '0', code: 'Digit0', keyCode: 48 },
 };
+
+export function getTVMediaAction(event: Pick<KeyboardEvent, 'key' | 'code' | 'keyCode' | 'which'>): 'play' | 'pause' | 'toggle' | null {
+  const keys = [event.key, event.code];
+  const codes = [event.keyCode, event.which];
+  if (keys.includes('MediaPlayPause') || codes.includes(179)) return 'toggle';
+  if (keys.includes('MediaPlay') || keys.includes('Play') || codes.includes(415)) return 'play';
+  if (keys.includes('MediaPause') || keys.includes('Pause') || codes.includes(19)) return 'pause';
+  return null;
+}
 
 export function isTVRemoteMenuKey(
   event: Pick<KeyboardEvent, 'key' | 'code' | 'keyCode' | 'which'>
@@ -60,9 +69,7 @@ function dispatchKeyboardEvent(
   Object.defineProperty(event, 'keyCode', { get: () => cfg.keyCode });
   Object.defineProperty(event, 'which', { get: () => cfg.keyCode });
 
-  document.activeElement?.dispatchEvent(event);
-  window.dispatchEvent(event);
-  document.dispatchEvent(event);
+  (document.activeElement || document.body || window).dispatchEvent(event);
 }
 
 export function fireTVRemoteKey(

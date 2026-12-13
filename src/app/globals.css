@@ -1300,3 +1300,39 @@ html.cinema-tv body { height: auto; overflow: visible; }
   .cinema-hero-overview { -webkit-line-clamp: 1; }
   .cinema-shelf .cinema-card { width: clamp(112px, 12.5vw, 178px); }
 }
+
+/* Ten-foot UI: /tv only. REM scaling also covers detail, playback and portal dialogs. */
+html.fourutv-ten-foot { font-size: 19px; }
+@media (min-height: 950px) { html.fourutv-ten-foot { font-size: 21px; } }
+@media (max-height: 650px) { html.fourutv-ten-foot { font-size: 17px; } }
+html.fourutv-ten-foot .cinema-layout { --cinema-rail-width: clamp(116px, 8.3vw, 160px); }
+html.fourutv-ten-foot .cinema-nav { padding: 10px 6px; }
+html.fourutv-ten-foot .cinema-nav nav { padding: 4px 8px; overflow-y: auto; }
+html.fourutv-ten-foot .cinema-nav-brand { flex: none; margin-bottom: 6px; font-size: 1.65rem; line-height: 1.3; }
+html.fourutv-ten-foot .cinema-nav-items { min-height: 480px; flex: 1; gap: 5px; }
+html.fourutv-ten-foot .cinema-nav-item { flex: 1 0 0; min-height: 48px; font-size: .94rem; line-height: 1.15; padding: 4px 1px; }
+html.fourutv-ten-foot .cinema-nav-icon { width: clamp(25px, 3.8vh, 42px); height: clamp(25px, 3.8vh, 42px); transition: transform 120ms ease; }
+html.fourutv-ten-foot .cinema-nav-item[aria-current='page'] { background: #232e38; color: #fff; }
+html.fourutv-ten-foot .cinema-nav-item[aria-current='page'] .cinema-nav-icon { transform: scale(1.12); }
+html.fourutv-ten-foot .cinema-nav-item:focus .cinema-nav-icon { transform: scale(1.22); }
+html.fourutv-ten-foot .cinema-nav-item:focus { background: #29444c; color: #fff; }
+html.fourutv-ten-foot .cinema-nav-item:focus .cinema-nav-label { transform: scale(1.08); }
+html.fourutv-ten-foot .cinema-hero { height: clamp(260px, 32vh, 370px); }
+html.fourutv-ten-foot .cinema-hero-copy { max-width: 1000px; }
+html.fourutv-ten-foot .cinema-hero-copy h1 { line-height: 1.12; }
+html.fourutv-ten-foot .cinema-hero-copy .cinema-hero-overview { -webkit-line-clamp: 1; }
+html.fourutv-ten-foot .cinema-shelf .cinema-card { width: clamp(140px, 13.3vw, 232px); }
+html.fourutv-ten-foot .cinema-card h3 { font-weight: 600; }
+html.fourutv-ten-foot .fouru-loader-message { font-size: 1rem; }
+html.fourutv-ten-foot .tv-pause-symbol { width: clamp(88px, 12vh, 144px); height: clamp(88px, 12vh, 144px); }
+@media (max-height: 650px) {
+  html.fourutv-ten-foot .cinema-nav-items { min-height: 420px; gap: 3px; }
+  html.fourutv-ten-foot .cinema-nav-item { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.fourutv-ten-foot .cinema-nav-icon { transition: none; }
+}
+
+html.fourutv-ten-foot [data-tv-player-control] button > svg,
+html.fourutv-ten-foot button[data-tv-player-control] > svg,
+html.fourutv-ten-foot [data-tv-live-control] button > svg { min-width: 24px; min-height: 24px; }

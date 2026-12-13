@@ -1,9 +1,9 @@
 'use client';
-import { Play } from 'lucide-react';
+import { Play, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import type { TVItem } from './types';
 
-export default function TVCinemaHero({ item }: { item?: TVItem }) {
+export default function TVCinemaHero({ item, onCleanHistory }: { item?: TVItem; onCleanHistory?: (trigger: HTMLButtonElement) => void }) {
   const backdrop = item?.backdrop || item?.poster;
   const href = item?.href || '/tv/search';
   return (
@@ -21,9 +21,12 @@ export default function TVCinemaHero({ item }: { item?: TVItem }) {
           {item.genres?.length ? <span>{item.genres.join(' · ')}</span> : null}
         </p>}
         <p className='cinema-hero-overview mt-2 line-clamp-2 max-w-2xl text-base leading-relaxed text-neutral-200'>{item?.overview || '浏览全球热门电影和剧集，选择影片查找可用播放线路。'}</p>
-        <Link href={href} data-tv-focus-id='cinema-featured' className='tv-focusable tv-focusable-light mt-3 inline-flex min-h-12 items-center gap-3 rounded-lg bg-white px-5 py-2 text-lg font-bold text-black'>
+        <div data-tv-focus-row='horizontal' className='mt-3 flex flex-wrap items-center gap-3'>
+        <Link href={href} data-tv-focus-id='cinema-featured' className='tv-focusable tv-focusable-light inline-flex min-h-12 items-center gap-3 rounded-lg bg-white px-5 py-2 text-lg font-bold text-black'>
           <Play className='h-6 w-6 fill-current' aria-hidden='true' />{item ? '查看并播放' : '搜索影片'}
         </Link>
+        {onCleanHistory && <button type='button' data-tv-focus-id='cinema-clean-history' onClick={event => onCleanHistory(event.currentTarget)} className='tv-focusable inline-flex min-h-12 items-center gap-3 rounded-lg bg-white/15 px-5 py-2 text-lg font-bold text-white'><Trash2 className='h-6 w-6' aria-hidden='true' />清理最近播放</button>}
+        </div>
       </div>
     </section>
   );
