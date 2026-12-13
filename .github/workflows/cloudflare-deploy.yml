@@ -2,6 +2,10 @@ name: Deploy to Cloudflare
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cloudflare-deploy.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,6 +17,8 @@ permissions:
 
 jobs:
   deploy:
+    # One-time authorized release; all other deployments remain manual.
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Deploy Quark authorization recovery once (2026-12-14)'
     runs-on: ubuntu-latest
     name: Deploy to Cloudflare Pages
 
