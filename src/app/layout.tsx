@@ -174,15 +174,14 @@ export default async function RootLayout({
     tmdbApiKey = config.SiteConfig.TMDBApiKey || '';
     tmdbImageBaseUrl =
       config.SiteConfig.TMDBImageBaseUrl || 'https://image.tmdb.org';
-    bangumiDataSource = config.SiteConfig.BangumiDataSource || 'direct';
+    bangumiDataSource = 'direct';
     animeScheduleDataSource = resolveAnimeScheduleDataSourceSetting(
       config.SiteConfig.AnimeScheduleDataSource
     );
-    bangumiCustomBaseUrl = config.SiteConfig.BangumiCustomBaseUrl || '';
-    bangumiCustomImageBaseUrl = config.SiteConfig.BangumiCustomImageBaseUrl || '';
-    bangumiApiBaseUrl =
-      config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv';
-    bangumiImageBaseUrl = config.SiteConfig.BangumiImageBaseUrl || '';
+    bangumiCustomBaseUrl = '';
+    bangumiCustomImageBaseUrl = '';
+    bangumiApiBaseUrl = 'https://api.bgm.tv';
+    bangumiImageBaseUrl = '';
     loginRequireTurnstile = config.SiteConfig.LoginRequireTurnstile || false;
     turnstileSiteKey = config.SiteConfig.TurnstileSiteKey || '';
     // 自定义去广告代码版本号

@@ -2045,7 +2045,7 @@ export const UserMenu: React.FC = () => {
         case 'homeModules':
           try {
             const parsed = JSON.parse(value);
-            if (Array.isArray(parsed)) setHomeModules(parsed);
+            if (Array.isArray(parsed)) setHomeModules(parsed.filter((module:{id:string})=>module.id!=='bangumiCalendar'));
           } catch {
             // 忽略解析失败
           }
