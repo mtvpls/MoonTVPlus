@@ -56,7 +56,7 @@ export default function TVLayout({
             className='flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
           >
             <div className='cinema-nav-brand mb-4 text-center text-2xl font-black tracking-tighter text-cyan-300' aria-label='4UTV'>4U<span className='text-sm'>TV</span></div>
-            <div className='cinema-nav-items flex flex-col gap-2'>
+            <div className='cinema-nav-items flex min-h-0 flex-1 flex-col'>
               {navItems.map((item) => {
                 const active =
                   item.href === '/tv'
@@ -72,14 +72,14 @@ export default function TVLayout({
                     aria-label={item.label}
                     data-tv-focus-id={'nav:' + item.href}
                     data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
-                    className={`tv-focusable cinema-nav-item relative flex min-h-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium outline-none ${
+                    className={`tv-focusable cinema-nav-item relative flex min-h-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 font-semibold outline-none ${
                       active
                         ? 'bg-[#232325] text-[#ededed] after:absolute after:left-0 after:inset-y-2 after:w-0.5 after:rounded-sm after:bg-cyan-300'
                         : 'text-[#a1a1a6]'
                     }`}
                   >
                     <Icon
-                      className='h-6 w-6 shrink-0'
+                      className='cinema-nav-icon shrink-0'
                       strokeWidth={1.5}
                       aria-hidden='true'
                     />
