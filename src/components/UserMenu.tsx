@@ -5485,40 +5485,6 @@ export const UserMenu: React.FC = () => {
                 </div>
               </div>
 
-              {/* OrionTV TV专用客户端 */}
-              <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
-                <div className='flex items-start gap-4'>
-                  <div className='flex-shrink-0 relative'>
-                    <img
-                      src='/icons/OrionTV.png'
-                      alt='OrionTV'
-                      className='w-16 h-16 rounded-xl object-cover'
-                    />
-                    <span className='absolute -top-1 -right-1 px-1.5 py-0.5 bg-orange-500 text-white text-[10px] font-bold rounded'>
-                      二开
-                    </span>
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h4 className='text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2'>
-                      OrionTV TV专用客户端
-                    </h4>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mb-3'>
-                      tv专用
-                    </p>
-                    <a
-                      href='https://github.com/mtvpls/OrionTV_Build/tags'
-                      target='_blank'
-                      rel='noopener noreferrer'
-                      className='inline-flex items-center gap-2 px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-medium rounded-lg transition-colors'
-                    >
-                      <Download className='w-4 h-4' />
-                      下载
-                      <ExternalLink className='w-3 h-3' />
-                    </a>
-                  </div>
-                </div>
-              </div>
-
               {/* 私人影库转码器 */}
               <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
                 <div className='flex items-start gap-4'>
