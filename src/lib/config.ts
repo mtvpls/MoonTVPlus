@@ -1255,7 +1255,16 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     adminConfig.AIConfig.CompressThreshold = adminConfig.AIConfig.CompressThreshold ?? 90;
   }
 
+  // Retire bridge sources without deleting old database records.
+  adminConfig.SiteConfig.DanmakuAutoLoadDefault = false;
+  for (const source of adminConfig.SourceConfig) {
+    if (source.key.startsWith('tvbox:')) source.disabled = true;
+  }
+  for (const live of adminConfig.LiveConfig) {
+    if (live.tvbox || live.key.startsWith('tvbox-live:')) live.disabled = true;
+  }
   if (adminConfig.TVBoxBridgeConfig) {
+    adminConfig.TVBoxBridgeConfig.Enabled = false;
     adminConfig.TVBoxBridgeConfig.BaseUrl = normalizeApiBaseUrl(
       adminConfig.TVBoxBridgeConfig.BaseUrl
     );
@@ -1316,7 +1325,7 @@ export async function getAvailableApiSites(
   const filterSpecialSources = <T extends { key: string }>(sites: T[]): T[] =>
     sites.filter((site) => specialSourceSet.has(site.key) === specialOnly);
   const allApiSites = filterSpecialSources(
-    config.SourceConfig.filter((s) => !s.disabled)
+    config.SourceConfig.filter((s) => !s.disabled && !s.key.startsWith('tvbox:'))
   );
 
   if (!user) {
