@@ -175,6 +175,9 @@ export default function TVNativeVideo({
     // VOD manifest on the existing server endpoint, without proxying media.
     // Preserve private library, bridge, live and existing full-proxy paths.
     function nativePlaybackUrl() {
+      if (adFilterEnabled && !live && url.startsWith('/api/proxy/vod/m3u8?')) {
+        return `${url}&adblock=true`;
+      }
       if (!adFilterEnabled || live || !adFilterSource ||
           /^(?:openlist|xiaoya|emby|netdisk|script:|tvbox)/i.test(adFilterSource) ||
           getSourceType(url, sourceType) !== 'm3u8' ||
