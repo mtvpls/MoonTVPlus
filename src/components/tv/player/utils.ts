@@ -272,8 +272,8 @@ export async function resolveTVEpisodePlayback(
       type QuarkLine={url:string;mediaType?:string;label?:string};
       const items:unknown[]=[data,...(Array.isArray(data.alternatives)?data.alternatives:[])];
       const lines=items.filter((item):item is QuarkLine=>!!item&&typeof item==='object'&&'url' in item&&typeof item.url==='string'&&/^https:\/\//i.test(item.url));
-      // Prefer the provider's browser-friendly transcodes during rollout.
-      // Original files can be large MKV or other unsupported containers.
+      // Prefer the original and allow explicit quality selection; native startup
+      // timeout safely advances to the provider's available transcodes.
       const priority=(line:QuarkLine)=>preferredQuality&&line.label===preferredQuality?-1:line.label==='TV 原画'?0:line.label==='TV normal'?1:line.label==='TV low'?3:2;
       lines.sort((a,b)=>priority(a)-priority(b));
       const first=lines[0];
