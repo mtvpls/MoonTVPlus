@@ -17,9 +17,11 @@ export type TVCardMenuHandler = (
 export default function TVCard({
   item,
   onMenu,
+  onPreview,
 }: {
   item: TVItem;
   onMenu?: TVCardMenuHandler;
+  onPreview?: (item: TVItem) => void;
 }) {
   const router = useRouter();
   const poster = item.poster ? processImageUrl(item.poster) : '';
@@ -57,6 +59,7 @@ export default function TVCard({
       disabled={item.isInvalid}
       data-tv-record-key={onMenu ? item.id : undefined}
       aria-haspopup={onMenu ? 'dialog' : undefined}
+      onFocus={() => onPreview?.(item)}
       onClick={() => {
         if (!item.isInvalid) router.push(playUrl);
       }}
@@ -71,7 +74,7 @@ export default function TVCard({
         event.preventDefault();
         onMenu(item, event.currentTarget);
       }}
-      className={`tv-focusable group w-44 shrink-0 rounded-2xl p-2 text-left outline-none lg:w-52 2xl:w-56 ${
+      className={`tv-focusable cinema-card group w-44 shrink-0 rounded-2xl p-2 text-left outline-none lg:w-52 2xl:w-56 ${
         item.isInvalid
           ? 'cursor-not-allowed'
           : 'cursor-pointer hover:bg-[#232325] focus:bg-[#232325]'
@@ -90,6 +93,8 @@ export default function TVCard({
           <img
             src={poster}
             alt={item.title}
+            loading='lazy'
+            decoding='async'
             className='h-full w-full object-cover'
           />
         ) : (
