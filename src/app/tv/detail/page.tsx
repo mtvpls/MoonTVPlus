@@ -1,9 +1,7 @@
 'use client';
 
-import { navigateTVBack } from '@/lib/tv-navigation';
 
 import {
-  ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -631,27 +629,6 @@ function TVDetailClient() {
   return (
     <TVLayout showNav={false} fullBleed>
       <div className='relative min-h-screen bg-[#050505] pb-20'>
-        <header className='absolute left-6 top-6 z-20 md:left-12 md:top-8 lg:left-[5.5vw]'>
-          <button
-            type='button'
-            onClick={() => navigateTVBack(router)}
-            onFocus={(event) =>
-              event.currentTarget.scrollIntoView({
-                block: 'start',
-                inline: 'nearest',
-                behavior: window.matchMedia?.(
-                  '(prefers-reduced-motion: reduce)'
-                ).matches
-                  ? 'auto'
-                  : 'smooth',
-              })
-            }
-            className='tv-focusable flex cursor-pointer items-center gap-2 rounded-full bg-black/35 px-5 py-3 text-lg font-semibold text-white outline-none transition-colors hover:bg-white/15 md:text-xl'
-          >
-            <ArrowLeft className='h-6 w-6' aria-hidden='true' />
-            返回
-          </button>
-        </header>
         <div
           className='pointer-events-none absolute inset-x-0 top-0 h-screen overflow-hidden'
           aria-hidden='true'

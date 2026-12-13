@@ -1,6 +1,5 @@
 'use client';
 
-import TVCinemaHero from '@/components/tv/TVCinemaHero';
 import { loadCinemaSections } from '@/lib/tv-cinema.client';
 import { HOME_CINEMA_KEYS, cinemaCatalogue } from '@/lib/tv-cinema-catalogue';
 
@@ -90,35 +89,10 @@ function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
   };
 }
 
-// Public recommendations only. Continue-watching and favorites are fetched
-// using the active account and never persisted in this shared cache.
-const HOME_CACHE_KEY = '4utv_cinema_home_v1';
-const isPublicSection = (section: TVSection) => Boolean(section.category);
-function readHomeCache(): TVSection[] {
-  try {
-    const cached = JSON.parse(localStorage.getItem(HOME_CACHE_KEY) || 'null');
-    if (!cached || Date.now() - cached.at > 7 * 86400000 || !Array.isArray(cached.sections)) return [];
-    return cached.sections.filter((section: TVSection) =>
-      isPublicSection(section) && Array.isArray(section.items) && typeof section.updatedAt === 'number' && Date.now() - section.updatedAt < 7 * 86400000);
-  } catch { return []; }
-}
-
 export default function TVHomeClient() {
   const [sections, setSections] = useState<TVSection[]>([]);
   const [loading, setLoading] = useState(true);
-  const [preview, setPreview] = useState<TVItem>();
   const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
-  const previewTimer = useRef<number | null>(null);
-  const onPreview = useCallback((item: TVItem) => {
-    // The feature banner scrolls away. Do not fetch hidden backdrops while browsing lower shelves.
-    const hero = document.querySelector('[data-tv-cinema-hero]');
-    if (!item.backdrop || !hero || hero.getBoundingClientRect().bottom < 60) return;
-    if (previewTimer.current !== null) window.clearTimeout(previewTimer.current);
-    previewTimer.current = window.setTimeout(() => {
-      if (hero.isConnected && hero.getBoundingClientRect().bottom >= 60) setPreview(item);
-    }, 260);
-  }, []);
-  useEffect(() => () => { if (previewTimer.current !== null) window.clearTimeout(previewTimer.current); }, []);
   const lastRefresh = useRef(0);
   const [clearingHistory, setClearingHistory] = useState(false);
   const clearingHistoryRef = useRef(false);
@@ -189,19 +163,14 @@ export default function TVHomeClient() {
       }
     );
     let refreshing = false;
-    const cached = readHomeCache();
-    let memoryRows = cached;
-    if (cached.length) {
-      setSections(cached);
-      setLoading(false);
-    }
+    let memoryRows: TVSection[] = [];
     async function load() {
       if (refreshing) return;
       refreshing = true;
-      const prior = memoryRows.filter(row => typeof row.updatedAt === 'number' && Date.now() - row.updatedAt < 7 * 86400000);
+      const prior = memoryRows.filter(row => typeof row.updatedAt === 'number' && Date.now() - row.updatedAt < 30 * 60000);
       const due = HOME_CINEMA_KEYS.filter(key => {
         const row = prior.find(s => s.category === key);
-        return !row || Date.now() - (row.updatedAt || 0) >= (cinemaCatalogue(key)?.ttl || 3600) * 1000;
+        return !row || Date.now() - (row.updatedAt || 0) >= Math.min(cinemaCatalogue(key)?.ttl || 3600, 900) * 1000;
       });
       const [records, favorites, recommendations] = await Promise.all([
         getAllPlayRecords().catch(() => ({})),
@@ -235,11 +204,6 @@ export default function TVHomeClient() {
           : row),
       ]);
       setCatalogueUnavailable(publicSections.length === 0);
-      try {
-        if (publicSections.length) localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
-          at: Date.now(), sections: publicSections
-        }));
-      } catch { /* storage unavailable */ }
       setLoading(false);
       lastRefresh.current = Date.now();
       refreshing = false;
@@ -322,10 +286,8 @@ export default function TVHomeClient() {
     [loading, sections.length]
   );
 
-  const featured = preview || sections.find(s => s.category)?.items.find(item => item.backdrop);
   return (
     <TVLayout>
-      <TVCinemaHero item={featured} onCleanHistory={clearRecentHistory} clearingHistory={clearingHistory} />
       {catalogueUnavailable && <p role='status' className='mt-4 text-sm text-neutral-400'>TMDB 暂时不可用，请检查后台 TMDB API 配置；如有缓存则继续显示。</p>}
       {loading ? (
         <div
@@ -351,7 +313,6 @@ export default function TVHomeClient() {
           <TVRow
             key={section.title}
             section={section}
-            onPreview={onPreview}
             onCleanHistory={section.title === '继续观看' ? clearRecentHistory : undefined}
             clearingHistory={clearingHistory}
             onItemMenu={

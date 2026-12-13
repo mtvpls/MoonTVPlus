@@ -15,6 +15,8 @@ export const CINEMA_CATALOGUE = {
   cnAnime: { title: '国产动画', kind: 'tv', path: '/discover/tv', params: { with_genres: '16', with_origin_country: 'CN', sort_by: 'popularity.desc' } },
   animationMovies: { title: '动画电影', kind: 'movie', path: '/discover/movie', params: { with_genres: '16', sort_by: 'popularity.desc' } },
   classic: { title: '高分经典电影', kind: 'movie', path: '/movie/top_rated', ttl: 86400 },
+  westernMovies: { title: '欧美电影', kind: 'movie', path: '/discover/movie', params: { with_origin_country: 'US|CA|GB|FR|DE|IT|ES|NL|SE|NO|DK|FI|BE|CH|AT|IE|PT|PL|CZ|GR|IS', sort_by: 'popularity.desc' } },
+  asianMovies: { title: '亚洲电影', kind: 'movie', path: '/discover/movie', params: { with_origin_country: 'CN|HK|TW|JP|KR|IN|TH|ID|MY|SG|PH|VN|IR|PK|BD|LK|NP|TR|IL|SA|AE', sort_by: 'popularity.desc' } },
   action: { title: '动作电影', kind: 'movie', path: '/discover/movie', params: { with_genres: '28', sort_by: 'popularity.desc' } },
   scifi: { title: '科幻电影', kind: 'movie', path: '/discover/movie', params: { with_genres: '878', sort_by: 'popularity.desc' } },
   variety: { title: '热门综艺', kind: 'tv', path: '/discover/tv', params: { with_genres: '10764|10767', sort_by: 'popularity.desc' } },

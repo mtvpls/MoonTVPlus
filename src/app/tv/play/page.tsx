@@ -1110,12 +1110,6 @@ function TVPlayClient() {
               />
               重试
             </button>
-            <button
-              onClick={() => navigateTVBack(router)}
-              className='tv-focusable rounded-lg bg-[#232325] px-5 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-            >
-              返回
-            </button>
           </div>
         </section>
         <TVVirtualRemote />

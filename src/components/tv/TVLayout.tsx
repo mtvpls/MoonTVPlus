@@ -17,13 +17,13 @@ import { ReactNode, useEffect, useRef } from 'react';
 import TVVirtualRemote from './TVVirtualRemote';
 
 const navItems = [
-  { label: '搜索', href: '/tv/search', icon: Search },
   { label: '主页', href: '/tv', icon: Home },
   { label: '电影', href: '/tv/movie', icon: Film },
   { label: '剧集', href: '/tv/series', icon: Tv },
   { label: '动漫', href: '/tv/anime', icon: Clapperboard },
   { label: '综艺', href: '/tv/variety', icon: MonitorPlay },
   { label: '私人影库', href: '/tv/private', icon: Heart },
+  { label: '搜索', href: '/tv/search', icon: Search },
   { label: '我的', href: '/tv/me', icon: User },
 ];
 
