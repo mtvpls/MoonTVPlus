@@ -1362,3 +1362,16 @@ html.fourutv-ten-foot .cinema-nav-item:focus .cinema-nav-label { transform: scal
 html.fourutv-ten-foot .cinema-nav-item[aria-current='page'] { background: #283b4b; outline: 2px solid rgba(255,255,255,.55) !important; outline-offset: -3px; }
 html.fourutv-ten-foot .cinema-nav-item:focus, html.fourutv-ten-foot .cinema-nav-item.tv-focused { outline: 3px solid white !important; outline-offset: -3px; background: #405d75; }
 html.fourutv-ten-foot .cinema-category-entry:focus { outline: 3px solid white !important; outline-offset: 2px; background: transparent; }
+
+/* Compact playback menus retain a clear TV focus ring without opaque green blocks. */
+[data-tv-player-root] [data-tv-compact-menu='true'] button.tv-focusable[aria-pressed='true']:not(:disabled),
+[data-tv-player-root] [data-tv-compact-menu='true'] button.tv-focusable[aria-pressed='true']:not(:disabled):hover {
+  background-color: rgba(255,255,255,0.18);
+  color: #fff;
+}
+[data-tv-player-root] [data-tv-compact-menu='true'] .tv-focusable:focus,
+[data-tv-player-root] [data-tv-compact-menu='true'] .tv-focusable:focus-visible,
+[data-tv-player-root] [data-tv-compact-menu='true'] .tv-focused {
+  outline: 2px solid rgba(255,255,255,0.95) !important;
+  outline-offset: 2px;
+}
