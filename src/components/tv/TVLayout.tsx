@@ -50,12 +50,12 @@ export default function TVLayout({
     <main className={`min-h-screen bg-[#08090c] text-[#ededed] ${showNav ? 'cinema-layout' : 'overflow-x-hidden'}`}>
       {showNav && (
         <header data-tv-side-nav='true'
-          className='cinema-nav fixed inset-y-0 left-0 z-40 flex flex-col overflow-y-auto bg-[#090b0e] px-2 py-4'>
+          className='cinema-nav fixed inset-y-0 left-0 z-40 flex flex-col overflow-y-auto px-2 py-4'>
           <nav
             aria-label='电视导航'
             className='flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
           >
-            <div className='cinema-nav-brand mb-4 text-center text-2xl font-black tracking-tighter text-cyan-300' aria-label='4UTV'>4U<span className='text-sm'>TV</span></div>
+            <div className='cinema-nav-brand mb-4 text-left text-2xl font-black tracking-tighter text-cyan-300' aria-label='4UTV'>4U<span className='text-sm'>TV</span></div>
             <div className='cinema-nav-items flex min-h-0 flex-1 flex-col'>
               {navItems.map((item) => {
                 const active =
@@ -72,9 +72,9 @@ export default function TVLayout({
                     aria-label={item.label}
                     data-tv-focus-id={'nav:' + item.href}
                     data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
-                    className={`tv-focusable cinema-nav-item relative flex min-h-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 font-semibold outline-none ${
+                    className={`tv-focusable cinema-nav-item relative flex min-h-0 flex-1 cursor-pointer flex-row items-center justify-start gap-3 rounded-xl px-3 py-1 font-semibold outline-none ${
                       active
-                        ? 'bg-[#232325] text-[#ededed] after:absolute after:left-0 after:inset-y-2 after:w-0.5 after:rounded-sm after:bg-cyan-300'
+                        ? 'text-white after:absolute after:left-0 after:inset-y-2 after:w-0.5 after:rounded-sm after:bg-cyan-300'
                         : 'text-[#a1a1a6]'
                     }`}
                   >
