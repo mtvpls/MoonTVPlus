@@ -1,7 +1,7 @@
 import { NextRequest,NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { requireFeaturePermission } from '@/lib/permissions';
-import { quarkTVStatus,configureTV,beginTVAuthorization,finishTVAuthorization,setTVEnabled } from '@/lib/netdisk/quark-tv.server';
+import { quarkTVStatus,configureTV,beginTVAuthorization,finishTVAuthorization,setTVEnabled,setTVHttpFallback } from '@/lib/netdisk/quark-tv.server';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const headers={'Cache-Control':'private, no-store'};
@@ -23,6 +23,7 @@ export async function POST(request:NextRequest){
   try{
     const body=await request.json();
     if(body.action==='configure')await configureTV(body.clientId,body.signKey);
+    else if(body.action==='http-fallback'&&typeof body.allow==='boolean')await setTVHttpFallback(body.allow);
     else if(body.action==='start')return reply(await beginTVAuthorization());
     else if(body.action==='confirm')return reply(await finishTVAuthorization());
     else if(body.action==='enable')await setTVEnabled(true);
@@ -38,10 +39,10 @@ export async function POST(request:NextRequest){
       TV_STORAGE_WRITE_FAILED:'授权存储写入失败，请检查 Redis/D1 写权限及加密运行环境',
       TV_STORAGE_KEY_MISSING:'缺少服务端加密密钥',
       TV_STORAGE_INVALID:'已保存的授权记录格式无效',
-      TV_TOKEN_REJECTED:'HTTPS 令牌交换未返回有效授权，请确认服务支持当前客户端'
+      TV_TOKEN_REJECTED:'令牌交换未返回有效授权，请确认服务支持当前客户端'
     };
-    const match=/^TV_(QR|TOKEN|CONFIRM|API)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
-    const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克账户接口'};
+    const match=/^TV_(QR|TOKEN_HTTP|TOKEN|CONFIRM|API)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
+    const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',TOKEN_HTTP:'HTTP 备用令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克账户接口'};
     let detail='';
     if(match){
       const reason=match[2];

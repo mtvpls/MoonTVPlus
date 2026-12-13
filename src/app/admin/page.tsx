@@ -3652,7 +3652,7 @@ const LocalAlistSettings = () => {
 };
 
 const QuarkTVStatusPanel = () => {
-  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;storageKind?:string;deviceId:string;compatibilityAvailable?:boolean;profile?:string};
+  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;storageKind?:string;deviceId:string;compatibilityAvailable?:boolean;profile?:string;allowHttpBroker?:boolean;lastBrokerProtocol?:'https'|'http'|null};
   const [status,setStatus]=useState<Status|null>(null);
   const [clientId,setClientId]=useState('');
   const [signKey,setSignKey]=useState('');
@@ -3668,7 +3668,7 @@ const QuarkTVStatusPanel = () => {
   const action=async(name:string)=>{
     setBusy(true);setMessage('');
     try{
-      const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(name==='configure'?{action:name,clientId,signKey}:{action:name})});
+      const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(name==='configure'?{action:name,clientId,signKey}:name==='http-fallback'?{action:name,allow:!status?.allowHttpBroker}:{action:name})});
       const data=await r.json();if(!r.ok)throw Error(data.error||'操作失败');
       if(name==='configure'){setSignKey('');setClientId('');setQR('');}
       if(name==='start'){setQR(data.qr);setMessage('请用手机夸克扫码，确认后点击完成授权。');}
@@ -3689,7 +3689,12 @@ const QuarkTVStatusPanel = () => {
     {status&&<p className='text-sm'>{status.enabled?'TV 模式已启用':'TV 模式关闭，使用本地 AList'} · {status.authorized?'已有账户授权':'未授权'}{status.deviceId?' · 设备 '+status.deviceId.slice(0,8):''}</p>}
     {status?.storageAvailable&&<p className='text-sm'>授权存储：{status.storageKind||'现有数据库'} · 加密保存</p>}
     {status?.storageAvailable===false&&<p className='text-sm text-amber-500'>未检测到可用的 D1 或 Upstash Redis 存储，请检查现有数据库配置。</p>}
-    <p className='text-sm'>客户端：{status?.profile==='custom'?'自定义授权参数':'TV 协议兼容模式（Xiaomi 设备配置）'}。扫码会使用你自己的夸克账户并可能占用一个 TV 设备名额。令牌通过 HTTPS 与 api.extscreen.com 交换；如不信任该服务，请使用本地 AList。</p>
+    <p className='text-sm'>客户端：{status?.profile==='custom'?'自定义授权参数':'TV 协议兼容模式（Xiaomi 设备配置）'}。扫码会使用你自己的夸克账户并可能占用一个 TV 设备名额。令牌优先通过 HTTPS 与 api.extscreen.com 交换；如不信任该服务，请使用本地 AList。</p>
+    <div className='rounded-lg border border-gray-500/30 p-3 space-y-2'>
+      <label className='flex items-center gap-2 text-sm'><input type='checkbox' checked={status?.allowHttpBroker===true} disabled={busy||!status?.storageAvailable} onChange={()=>void action('http-fallback')}/> HTTPS 不可用时允许 HTTP 令牌交换</label>
+      <p className='text-sm text-amber-500'>仅在 HTTPS 无法连接或接口不可用时使用。HTTP 会明文发送授权码及刷新令牌，可能被截获或篡改；建议仅使用专用影视账号。</p>
+      {status?.lastBrokerProtocol&&<p className='text-sm'>上次成功令牌交换：{status.lastBrokerProtocol.toUpperCase()}</p>}
+    </div>
     <details className='space-y-2'><summary className='cursor-pointer text-sm'>高级：自定义客户端{status?.profile==='custom'?'（已配置）':''}</summary>
       <p className='text-sm'>输入服务商分配给本应用的 Client ID 和签名密钥，不会回显或写入公开代码。</p>
       <input aria-label='Client ID' value={clientId} onChange={e=>setClientId(e.target.value)} placeholder='Client ID' className='w-full rounded border p-2 bg-transparent'/>

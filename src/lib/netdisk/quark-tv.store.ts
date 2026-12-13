@@ -7,6 +7,7 @@ export type TVState = {
   enabled: boolean; clientId: string; signKey: string; deviceId: string;
   accessToken?: string; refreshToken?: string; queryToken?: string;
   pendingUntil?: number; expiresAt?: number; refreshLockUntil?: number;
+  allowHttpBroker?: boolean; lastBrokerProtocol?: 'https' | 'http';
 };
 export type Snapshot = { rev:number; state:TVState };
 function database():D1Database|null {
