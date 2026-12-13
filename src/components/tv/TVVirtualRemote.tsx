@@ -245,21 +245,26 @@ function focusElement(element: HTMLElement) {
 
   // 播放页浮层是 fixed/absolute，不能 scrollIntoView，否则会把全屏播放器滚出视口。
   if (!isInFixedChrome) {
+    const cinemaHero = document.querySelector<HTMLElement>('[data-tv-cinema-hero]');
+    const cinemaContent = cinemaHero && !cinemaHero.contains(element) &&
+      window.matchMedia('(min-height: 700px)').matches;
     element.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
-      behavior: 'smooth',
+      behavior: cinemaContent ? 'auto' : 'smooth',
     });
     window.requestAnimationFrame(() => {
       const rect = element.getBoundingClientRect();
       const header = document.querySelector('header');
-      const safeTop = header && !header.hasAttribute('data-tv-side-nav') ? header.getBoundingClientRect().bottom + 24 : 24;
+      const safeTop = cinemaContent
+        ? Math.max(24, cinemaHero.getBoundingClientRect().bottom + 16)
+        : header && !header.hasAttribute('data-tv-side-nav') ? header.getBoundingClientRect().bottom + 24 : 24;
       const safeBottom = window.innerHeight - 96;
 
       if (rect.top < safeTop) {
-        window.scrollBy({ top: rect.top - safeTop, behavior: 'smooth' });
+        window.scrollBy({ top: rect.top - safeTop, behavior: cinemaContent ? 'auto' : 'smooth' });
       } else if (rect.bottom > safeBottom) {
-        window.scrollBy({ top: rect.bottom - safeBottom, behavior: 'smooth' });
+        window.scrollBy({ top: rect.bottom - safeBottom, behavior: cinemaContent ? 'auto' : 'smooth' });
       }
     });
   } else {
