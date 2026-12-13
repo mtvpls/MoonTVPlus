@@ -12,6 +12,10 @@ export default function TVAppLifecycle() {
   const query = useSearchParams().toString();
   const booted = useRef(false);
   useEffect(() => {
+    document.documentElement.classList.add('fourutv-ten-foot');
+    return () => document.documentElement.classList.remove('fourutv-ten-foot');
+  }, []);
+  useEffect(() => {
     const params = new URLSearchParams(query);
     if (!booted.current && params.get('webos') === '1' && params.get('resume') === '1') {
       booted.current = true;
