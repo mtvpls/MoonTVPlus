@@ -19,6 +19,7 @@ export async function configureTV(clientId:unknown,signKey:unknown){
   if(!validInput(clientId,256)||!validInput(signKey,512))throw Error('TV_INVALID_INPUT');
   const old=await readTVState();
   const oldState=old?.state;
+  if((oldState?.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
   const unchanged=oldState?.clientId===clientId.trim()&&oldState?.signKey===signKey.trim();
   if(unchanged&&oldState)return;
   await writeTVState(old,{enabled:false,clientId:clientId.trim(),signKey:signKey.trim(),deviceId:oldState?.deviceId||randomUUID().replace(/-/g,'')});
@@ -86,7 +87,9 @@ export async function finishTVAuthorization(){
 export async function setTVEnabled(enabled:boolean,disconnect=false){
   const old=await readTVState();
   if(!old){
-    const state=legacy();await writeTVState(null,{...state,enabled:false,accessToken:undefined,refreshToken:undefined,queryToken:undefined});return;
+    const state=legacy();
+    if(enabled&&(!state.clientId||!state.signKey||!state.deviceId||!state.accessToken))throw Error('TV_MODE_NOT_CONFIGURED');
+    await writeTVState(null,{...state,enabled,...(disconnect?{accessToken:undefined,refreshToken:undefined,queryToken:undefined}: {})});return;
   }
   if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
   if(enabled&&!old.state.accessToken&&!old.state.refreshToken)throw Error('TV_MODE_NOT_CONFIGURED');
