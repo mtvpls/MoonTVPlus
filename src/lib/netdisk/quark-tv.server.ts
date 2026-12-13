@@ -165,8 +165,21 @@ export async function finishTVAuthorization(){
   if(!validInput(response.code,8192))return {pending:true};
   const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+45000});
   try{
-    const next=await exchange(locked.state,response.code,false);
-    await signedRequest(next,'/user',{method:'user_info'});
+    let next=await exchange(locked.state,response.code,false);
+    try{
+      await signedRequest(next,'/user',{method:'user_info'});
+    }catch(error){
+      // A newly exchanged access token may be unusable. Try one standard
+      // refresh using the issued refresh token, never replay the QR code.
+      // 32009 is an observed validation failure, not a confirmed expiry code.
+      const message=error instanceof Error?error.message:'';
+      if(!next.refreshToken||next.lastBrokerProtocol!=='https'||
+        !['TV_AUTH_REJECTED','TV_USER_HTTP_400_JSON_CODE_32009','TV_USER_RESPONSE_32009'].includes(message))throw error;
+      // Keep recovery on HTTPS; never downgrade account credentials.
+      const refreshed=await exchange({...next,allowHttpBroker:false},next.refreshToken,true);
+      next={...refreshed,allowHttpBroker:next.allowHttpBroker};
+      await signedRequest(next,'/user',{method:'user_info'});
+    }
     await writeTVState(locked,{...next,enabled:true});
     return {pending:false};
   }catch(e){try{await writeTVState(locked,{...locked.state,refreshLockUntil:undefined,queryToken:undefined,pendingUntil:undefined});}catch{}throw e;}
