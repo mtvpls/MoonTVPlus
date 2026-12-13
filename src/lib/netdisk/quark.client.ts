@@ -1100,3 +1100,11 @@ export async function probeQuarkPlayRange(
     clearTimeout(timeoutId);
   }
 }
+
+/** Read-only, paginated personal drive listing. Never creates or transfers files. */
+export async function listQuarkPersonalFolder(cookie:string, folder='0', page=1) {
+  const size=60;
+  const rows=await fetchDriveFolderItems(assertQuarkCookieHeaderSafe(cookie),folder,page,size);
+  const items=rows.map(item=>({id:String(item.fid||item.file_id||''),name:getDriveItemName(item),folder:Boolean(item.dir||item.is_dir||item.file_type===0),size:Number(item.size||0)})).filter(item=>item.id && (item.folder||isVideoFile(item.name)));
+  return {items,nextPage:rows.length>=size?page+1:null};
+}

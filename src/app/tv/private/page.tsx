@@ -1,6 +1,6 @@
 'use client';
 
-import { Loader2, Server } from 'lucide-react';
+import { Cloud, Loader2, Server } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -253,6 +253,7 @@ export default function TVPrivatePage() {
         )}
       </section>
 
+      <button type='button' onClick={()=>router.push('/tv/private/quark')} className='tv-focusable mt-5 flex w-full items-center gap-3 rounded-xl bg-white/10 p-5 text-2xl'><Cloud className='h-7 w-7'/>夸克网盘 · 原生私人影库</button>
       {busy && (
         <div
           role='status'

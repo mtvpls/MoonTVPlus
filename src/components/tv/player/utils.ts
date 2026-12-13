@@ -135,6 +135,7 @@ export async function fetchTVSourceDetail(params: {
   line?: string | null;
 }): Promise<SearchResult> {
   const { source, id, title, fileName, line } = params;
+  if(source==='quark-personal') return {id,title:title||'夸克视频',poster:'',year:'',source,source_name:'夸克私人影库',episodes:['/api/netdisk/quark/personal?action=play&id='+encodeURIComponent(id)],episodes_titles:['原画优先'],proxyMode:false,vod_total:1};
   const qs = new URLSearchParams({ source, id, title: title || '' });
   if (fileName) qs.set('fileName', fileName);
   if (line) qs.set('line', line);
@@ -166,6 +167,7 @@ export async function fetchTVDetail(params: {
       fileName,
       line,
     });
+    if(source==='quark-personal') return {detail,sources:[detail]};
     let sources: SearchResult[] = [detail];
     const searchTitle = searchQuery || title || detail.title;
     if (searchTitle) {
@@ -235,6 +237,7 @@ export async function resolveTVEpisodePlayback(
     '/api/netdisk/115/play',
     '/api/netdisk/123/play',
     '/api/netdisk/quark/play',
+    '/api/netdisk/quark/personal',
     '/api/netdisk/uc/play',
     '/api/netdisk/baidu/play',
     '/api/source-script/play',
