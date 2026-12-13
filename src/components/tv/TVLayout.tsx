@@ -89,7 +89,7 @@ export default function TVLayout({
                     data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
                     className={`tv-focusable cinema-nav-item relative flex min-h-0 flex-1 cursor-pointer flex-row items-center justify-start gap-3 rounded-xl px-3 py-1 font-semibold outline-none ${
                       active
-                        ? 'text-white after:absolute after:left-0 after:inset-y-2 after:w-0.5 after:rounded-sm after:bg-cyan-300'
+                        ? 'text-white'
                         : 'text-[#a1a1a6]'
                     }`}
                   >

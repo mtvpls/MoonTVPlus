@@ -292,6 +292,18 @@ function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elem
   const shelves = Array.from(document.querySelectorAll<HTMLElement>(shelfSelector)).filter(s => shelfCards(s, elements).length > 0);
   const index = shelves.indexOf(shelf);
   if (index < 0) return false;
+  const entry = elements.find(el => shelf.contains(el) && el.dataset.tvCategoryEntry === 'true');
+  if (entry) {
+    const next = shelves[index + (direction === 'down' ? 1 : -1)];
+    if (next) {
+      const target = elements.find(el => next.contains(el) && el.dataset.tvCategoryEntry === 'true') || shelfCards(next, elements)[0];
+      if (target) focusElement(target, true);
+    } else if (direction === 'up') {
+      const hero = elements.find(el => el.dataset.tvFocusId === 'cinema-featured');
+      if (hero) focusElement(hero);
+    }
+    return true;
+  }
   const action = elements.find(el => shelf.contains(el) && el.dataset.tvShelfAction === 'true');
   if (action && direction === 'up' && active !== action) { focusElement(action); return true; }
   if (active === action && direction === 'down') {
@@ -308,6 +320,8 @@ function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elem
     }
     return true; // End of list: never jump diagonally to the rail.
   }
+  const entryNext = elements.find(el => next.contains(el) && el.dataset.tvCategoryEntry === 'true');
+  if (entryNext) { focusElement(entryNext, true); return true; }
   const cards = shelfCards(next, elements);
   const remembered = findByFocusId(cards, shelfMemory.get(window.location.pathname + ':' + next.dataset.tvShelf));
   if (remembered) { focusElement(remembered, true); return true; }
@@ -412,15 +426,31 @@ function moveSpatialFocus(
           const r = el.getBoundingClientRect();
           return r.top >= 0 && r.bottom <= window.innerHeight && r.left >= sideRail.getBoundingClientRect().right && r.right <= window.innerWidth;
         });
-        const target = remembered || firstCard || visible || content[0];
+        const target = content.find(el => el.dataset.tvCategoryEntry === 'true') || remembered || firstCard || visible || content[0];
         if (target) focusElement(target, Boolean(target.closest(shelfSelector)));
       }
       return;
+    }
+    if (active.dataset.tvCategoryEntry === 'true') {
+      if (direction === 'right') {
+        const shelf = active.closest<HTMLElement>(shelfSelector);
+        const first = shelf && shelfCards(shelf, content)[0];
+        if (first) focusElement(first, true);
+        return;
+      }
+      if (direction === 'left') {
+        const target = nav.find(el => el.getAttribute('aria-current') === 'page') || nav[0];
+        if (target) focusElement(target);
+        return;
+      }
     }
     if (direction === 'left') {
       const row = active.closest<HTMLElement>('[data-tv-focus-row="horizontal"]');
       const first = row ? content.find(el => row.contains(el)) : undefined;
       if (first === active) {
+        const shelf = active.closest<HTMLElement>(shelfSelector);
+        const entry = shelf && content.find(el => shelf.contains(el) && el.dataset.tvCategoryEntry === 'true');
+        if (entry) { focusElement(entry, true); return; }
         const target = nav.find(el => el.getAttribute('aria-current') === 'page') || nav[0];
         if (target) focusElement(target);
         return;
@@ -429,7 +459,7 @@ function moveSpatialFocus(
     if ((direction === 'up' || direction === 'down') && moveShelfVertically(active, direction, content)) return;
     if (moveGridFocus(active, direction, content)) return;
     if (direction === 'down' && active.closest('[data-tv-cinema-hero]')) {
-      const first = content.find(el => el.closest(shelfSelector) && el.dataset.tvCardId);
+      const first = content.find(el => el.dataset.tvCategoryEntry === 'true') || content.find(el => el.closest(shelfSelector) && el.dataset.tvCardId);
       if (first) { focusElement(first, true); return; }
     }
   }

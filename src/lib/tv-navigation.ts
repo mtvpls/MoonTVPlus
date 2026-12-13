@@ -1,7 +1,7 @@
 /* Shared TV-only navigation. Never leave /tv on a remote Back press. */
 type TVRouter = { replace: (href: string) => void };
 const HOME = '/tv';
-const ROUTES = /^\/tv(?:\/(?:search|movie|series|anime|variety|private|me|detail|play))?$/;
+const ROUTES = /^\/tv(?:\/(?:search|movie|series|anime|variety|private|me|detail|play|category\/[a-zA-Z0-9_-]+))?$/;
 const LAST_ROUTE = '4utv_webos_last_route_v1';
 let trail: string[] = [];
 let lastBack = 0;

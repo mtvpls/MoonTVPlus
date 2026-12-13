@@ -1,4 +1,5 @@
 'use client';
+import { navigateTVBack } from '@/lib/tv-navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { cinemaCatalogue } from '@/lib/tv-cinema-catalogue';
@@ -35,8 +36,8 @@ export default function CategoryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[category]);
   return <TVLayout showNav={false}>
-    <header className='mb-8 flex items-center gap-8'><button className='tv-focusable rounded-lg px-5 py-3 text-xl' onClick={()=>router.back()}>‹ 返回</button><h1 className='text-3xl font-bold'>{spec?.title || '未知分类'}</h1></header>
-    <div className='grid grid-cols-3 gap-4 md:grid-cols-5 xl:grid-cols-6'>{items.map(item=><div key={item.id} className='flex justify-center'><TVCard item={item} focusId={category+':'+item.id}/></div>)}</div>
+    <header className='mb-8 flex items-center gap-8'><button className='tv-focusable rounded-lg px-5 py-3 text-xl' onClick={()=>navigateTVBack(router)}>‹ 返回</button><h1 className='text-3xl font-bold'>{spec?.title || '未知分类'}</h1></header>
+    <div data-tv-focus-grid='true' className='grid grid-cols-3 gap-4 md:grid-cols-5 xl:grid-cols-6'>{items.map(item=><div key={item.id} className='flex justify-center'><TVCard item={item} focusId={category+':'+item.id}/></div>)}</div>
     {spec && next !== null && <button className='tv-focusable mt-8 rounded-xl bg-white/10 px-8 py-4 text-2xl' aria-disabled={busy} onClick={()=>{if(!busy) void load(next,generation.current)}}>{busy?'加载中…':error?'加载失败，重试':'加载更多'}</button>}
   </TVLayout>;
 }

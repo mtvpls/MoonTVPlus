@@ -89,35 +89,26 @@ export default function TVRow({
       <div className='mb-2 flex items-end justify-between gap-4'>
         <div>
           <h2 className='text-xl font-semibold leading-7 text-[#ededed] lg:text-2xl'>
-            {section.title}
+            {section.category || section.href ? (
+              <Link href={section.category ? '/tv/category/' + encodeURIComponent(section.category) : section.href!}
+                data-tv-shelf-action='true' data-tv-category-entry='true'
+                data-tv-focus-id={'category:' + (section.category || section.title)}
+                className='tv-focusable cinema-category-entry inline-flex items-center gap-4 rounded-lg px-3 py-2 text-white'>
+                <span>{section.title}</span><span className='flex items-center gap-1 text-base text-neutral-300'>查看更多 <ChevronRight className='h-5 w-5' aria-hidden='true' /></span>
+              </Link>
+            ) : section.title}
           </h2>
           {section.subtitle && (
             <p className='mt-1 text-lg text-[#a1a1a6]'>{section.subtitle}</p>
           )}
         </div>
         {onCleanHistory && <button type='button' data-tv-shelf-action='true' data-tv-focus-id='shelf-clean-history' aria-disabled={clearingHistory} aria-label='一键清理最近20条播放记录' onClick={event => { if (!clearingHistory) onCleanHistory(event.currentTarget); }} className='tv-focusable flex shrink-0 items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-lg text-white'><Trash2 className='h-5 w-5' aria-hidden='true' />{clearingHistory ? '正在清理…' : '清理记录'}</button>}
-        {(section.category || section.href) && (
-          <Link
-            href={section.category ? '/tv/category/' + encodeURIComponent(section.category) : section.href!}
-            data-tv-shelf-action='true'
-            data-tv-focus-id={'category:' + (section.category || section.title)}
-            className='tv-focusable flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-lg text-[#a1a1a6] outline-none hover:bg-[#232325] hover:text-[#ededed]'
-          >
-            查看全部{' '}
-            <ChevronRight
-              className='h-[18px] w-[18px]'
-              strokeWidth={1.5}
-              aria-hidden='true'
-            />
-          </Link>
-        )}
       </div>
       <div
         ref={trackRef}
         data-tv-focus-row='horizontal'
         className='cinema-shelf-track -mx-2 flex gap-3 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
       >
-        {section.category && <Link href={'/tv/category/' + encodeURIComponent(section.category)} data-tv-focus-id={'category-first:' + section.category} className='tv-focusable flex w-36 shrink-0 flex-col items-center justify-center gap-3 rounded-xl border border-white/20 text-xl text-white'><ChevronRight className='h-10 w-10' />查看全部</Link>}
         {items.slice(0, section.category ? visibleCount : items.length).map((item, index) => (
           <TVCard
             key={`${section.title}-${item.id}`}
