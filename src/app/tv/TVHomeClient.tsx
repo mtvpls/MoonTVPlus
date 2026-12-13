@@ -109,9 +109,13 @@ export default function TVHomeClient() {
   const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
   const previewTimer = useRef<number | null>(null);
   const onPreview = useCallback((item: TVItem) => {
-    if (!item.backdrop) return;
+    // The feature banner scrolls away. Do not fetch hidden backdrops while browsing lower shelves.
+    const hero = document.querySelector('[data-tv-cinema-hero]');
+    if (!item.backdrop || !hero || hero.getBoundingClientRect().bottom < 60) return;
     if (previewTimer.current !== null) window.clearTimeout(previewTimer.current);
-    previewTimer.current = window.setTimeout(() => setPreview(item), 260);
+    previewTimer.current = window.setTimeout(() => {
+      if (hero.isConnected && hero.getBoundingClientRect().bottom >= 60) setPreview(item);
+    }, 260);
   }, []);
   useEffect(() => () => { if (previewTimer.current !== null) window.clearTimeout(previewTimer.current); }, []);
   const lastRefresh = useRef(0);

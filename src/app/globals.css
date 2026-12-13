@@ -1277,24 +1277,26 @@ html.dark .fouru-source-panel .fouru-source-pill { color:#e1eaf2!important; back
   }
 }
 
-/* Cinema navigation overlays the content instead of reflowing it on focus. */
-.cinema-content { margin-left: 88px !important; }
-.cinema-nav { transition: width 150ms ease; overflow-x: hidden; }
-.cinema-nav:focus-within { width: 210px; box-shadow: 24px 0 42px rgba(0,0,0,.68); }
-.cinema-nav:focus-within .cinema-nav-item { flex-direction: row; justify-content: flex-start; gap: 14px; padding-left: 18px; font-size: 18px; }
-.cinema-nav-label { white-space: nowrap; }
-.cinema-hero { height: clamp(300px, 42vh, 500px); }
-@media (min-height: 700px) {
-  .cinema-hero { position: sticky; top: 0; z-index: 20; }
-}
-@media (max-height: 799px) {
-  .cinema-hero-copy { padding-top: 16px; padding-bottom: 16px; }
-  .cinema-hero-overview { -webkit-line-clamp: 1; }
-  .cinema-card { width: 154px; }
-}
-@media (prefers-reduced-motion: reduce) { .cinema-nav { transition: none; } }
-
+/* 4UTV D-pad layout: stable rail, normal-flow banner, visible card focus. */
 html.cinema-tv { overflow-x: hidden; overflow-y: auto; }
 html.cinema-tv body { height: auto; overflow: visible; }
-.cinema-layout { overflow: visible; }
-.cinema-content { min-width: 0; max-width: calc(100vw - 88px); }
+.cinema-layout { --cinema-rail-width: 104px; overflow: visible; }
+.cinema-nav { width: var(--cinema-rail-width); overflow-x: hidden; }
+.cinema-content { margin-left: var(--cinema-rail-width) !important; min-width: 0; max-width: calc(100vw - var(--cinema-rail-width)); }
+.cinema-nav-label { white-space: nowrap; }
+.cinema-nav-item:focus, .cinema-nav-item:focus-visible { background: #29444c; outline-offset: -2px; color: #fff; }
+.cinema-hero { position: relative; height: clamp(210px, 30vh, 330px); }
+.cinema-layout .tv-focusable { scroll-margin: 12px; }
+.cinema-shelf { scroll-margin-top: 20px; }
+.cinema-shelf-track { scroll-behavior: auto; padding: 14px 12px; }
+.cinema-shelf .cinema-card { width: clamp(124px, 13vw, 224px); }
+.cinema-card:focus, .cinema-card:focus-visible, .cinema-card.tv-focused { transform: none; outline-offset: 3px; z-index: 1; background: #292b30; }
+@media (max-height: 799px) {
+  .cinema-nav { padding-top: 8px; padding-bottom: 8px; }
+  .cinema-nav-items { gap: 4px; }
+  .cinema-nav-item { min-height: 50px; padding-top: 4px; padding-bottom: 4px; }
+  .cinema-nav-brand { margin-bottom: 10px; }
+  .cinema-hero-copy { padding-top: 12px; padding-bottom: 12px; }
+  .cinema-hero-overview { -webkit-line-clamp: 1; }
+  .cinema-shelf .cinema-card { width: clamp(112px, 12.5vw, 178px); }
+}

@@ -369,7 +369,7 @@ export default function TVLivePage() {
             <div className='mb-4 text-2xl font-bold text-slate-300'>
               {selectedGroup} · {filteredChannels.length} 个频道
             </div>
-            <div className='grid grid-cols-2 gap-4 lg:grid-cols-4'>
+            <div data-tv-focus-grid className='grid grid-cols-2 gap-4 lg:grid-cols-4'>
               {visibleChannels.map((channel, index) => (
                 <button
                   key={channel.id}
