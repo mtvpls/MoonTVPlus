@@ -1539,6 +1539,7 @@ function TVPlayClient() {
           onPlayingChange={setIsPlaying}
           onBufferingChange={setIsBuffering}
           adFilterEnabled={adFilterEnabled}
+          adFilterSource={detail.source}
           playbackRate={playbackRate}
         />
       ) : (
