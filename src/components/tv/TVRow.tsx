@@ -36,7 +36,8 @@ export default function TVRow({
     busy.current = false;
     setExtra([]);
     setNextPage(section.nextPage);
-    setVisibleCount(n => Math.max(12, Math.min(Math.max(n, revealedRows.get(rowKey) || 12), section.items.length)));
+    const previouslyRevealed = revealedRows.get(rowKey) || 12;
+    setVisibleCount(n => Math.max(12, Math.min(Math.max(n, previouslyRevealed), section.items.length)));
     setLoadingMore(false);
     return () => { generation.current++; };
   }, [rowKey, section.updatedAt, section.nextPage, section.items.length]);
