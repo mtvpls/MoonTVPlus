@@ -1,23 +1,14 @@
 'use client';
 
-import { Loader2, LogOut, Menu, Volume2, Wifi } from 'lucide-react';
+import { Loader2, LogOut, Wifi } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
-  type KeyboardEvent,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 
 import { clearAuthCookie, getAuthInfoFromBrowserCookie } from '@/lib/auth';
-import {
-  type TVPlayerUpDownAction,
-  DEFAULT_TV_PLAYER_UP_DOWN_ACTION,
-  loadTVPlayerUpDownAction,
-  saveTVPlayerUpDownAction,
-} from '@/lib/tv-preferences';
-
 import TVLayout from '@/components/tv/TVLayout';
 
 const LOCAL_REMOTE_URL_KEY = 'moontv_local_remote_url';
@@ -75,16 +66,9 @@ export default function TVMePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState('');
   const [localRemoteUrl, setLocalRemoteUrl] = useState('');
-  const [upDownAction, setUpDownAction] = useState<TVPlayerUpDownAction>(
-    DEFAULT_TV_PLAYER_UP_DOWN_ACTION
-  );
-  const wakeMenuButtonRef = useRef<HTMLButtonElement | null>(null);
-  const volumeButtonRef = useRef<HTMLButtonElement | null>(null);
-
   useEffect(() => {
     const auth = getAuthInfoFromBrowserCookie();
     setAuthInfo(auth);
-    setUpDownAction(loadTVPlayerUpDownAction());
     setReady(true);
   }, []);
 
@@ -139,31 +123,9 @@ export default function TVMePage() {
       setError('登出请求失败，已清理本地登录状态。');
     } finally {
       clearAuthCookie();
+      try { localStorage.removeItem('4utv_webos_last_route_v1'); } catch {}
       router.replace('/tv/login');
     }
-  };
-
-  const handleUpDownActionChange = (action: TVPlayerUpDownAction) => {
-    setUpDownAction(action);
-    saveTVPlayerUpDownAction(action);
-  };
-
-  const handleUpDownActionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-
-    event.preventDefault();
-    event.stopPropagation();
-
-    const nextAction: TVPlayerUpDownAction =
-      event.key === 'ArrowRight' ? 'volume' : 'wake-menu';
-    handleUpDownActionChange(nextAction);
-    window.requestAnimationFrame(() => {
-      const target =
-        nextAction === 'wake-menu'
-          ? wakeMenuButtonRef.current
-          : volumeButtonRef.current;
-      target?.focus({ preventScroll: true });
-    });
   };
 
   if (!ready || !authInfo) {
@@ -304,66 +266,6 @@ export default function TVMePage() {
         </div>
       </section>
 
-      <section className='mt-6 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
-        <div className='grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
-          <div>
-            <h2 className='text-2xl font-medium lg:text-3xl'>偏好设置</h2>
-            <p className='mt-3 text-lg leading-7 text-[#a1a1a6]'>
-              保存在当前电视设备上
-            </p>
-          </div>
-          <div className='min-w-0'>
-            <h3 className='text-xl font-medium'>播放页上下键功能</h3>
-            <p className='mt-2 text-lg text-[#a1a1a6]'>
-              选择遥控器上下键执行的操作
-            </p>
-            <div
-              data-tv-preference-up-down-action
-              data-tv-focus-row='horizontal'
-              aria-label='播放页上下键功能'
-              onKeyDownCapture={handleUpDownActionKeyDown}
-              className='mt-5 grid gap-4 sm:grid-cols-2'
-            >
-              <button
-                ref={wakeMenuButtonRef}
-                type='button'
-                aria-pressed={upDownAction === 'wake-menu'}
-                onClick={() => handleUpDownActionChange('wake-menu')}
-                className={`tv-focusable flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xl outline-none ${
-                  upDownAction === 'wake-menu'
-                    ? 'border-white/10 bg-[#232325] font-medium text-[#ededed]'
-                    : 'border-transparent text-[#a1a1a6] hover:bg-[#232325]'
-                }`}
-              >
-                <Menu
-                  className='h-[18px] w-[18px]'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-                唤醒菜单
-              </button>
-              <button
-                ref={volumeButtonRef}
-                type='button'
-                aria-pressed={upDownAction === 'volume'}
-                onClick={() => handleUpDownActionChange('volume')}
-                className={`tv-focusable flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xl outline-none ${
-                  upDownAction === 'volume'
-                    ? 'border-white/10 bg-[#232325] font-medium text-[#ededed]'
-                    : 'border-transparent text-[#a1a1a6] hover:bg-[#232325]'
-                }`}
-              >
-                <Volume2
-                  className='h-[18px] w-[18px]'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-                音量控制
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
     </TVLayout>
   );
 }

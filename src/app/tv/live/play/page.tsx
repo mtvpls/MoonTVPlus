@@ -1,16 +1,16 @@
 'use client';
 
+import { isTVBackKey, navigateTVBack } from '@/lib/tv-navigation';
+
+
 import {
   AlertTriangle,
   Clock,
   Heart,
   Loader2,
-  Maximize,
   Radio,
   RotateCcw,
   Search,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -39,25 +39,7 @@ type EpgProgram = { start: string; end: string; title: string };
 type TVPlayerSourceType = 'm3u8' | 'flv' | 'native';
 
 const TV_LIVE_LAST_CHANNEL_KEY = 'tv_live_last_channel';
-const TV_VOLUME_KEY = 'tv_player_volume';
-const TV_MUTED_KEY = 'tv_player_muted';
 const REMOTE_KEY_DEDUPE_MS = 350;
-
-function loadTVVolumeState() {
-  if (typeof window === 'undefined') return { volume: 1, muted: false };
-
-  const savedVolume = localStorage.getItem(TV_VOLUME_KEY);
-  const parsedVolume = savedVolume === null ? NaN : Number(savedVolume);
-  const volume = Number.isFinite(parsedVolume)
-    ? Math.max(0, Math.min(1, parsedVolume))
-    : 1;
-  const savedMuted = localStorage.getItem(TV_MUTED_KEY);
-
-  return {
-    volume,
-    muted: savedMuted === null ? volume <= 0 : savedMuted === 'true',
-  };
-}
 
 function getLogoUrl(logo?: string, source?: string) {
   if (!logo) return '';
@@ -163,10 +145,6 @@ function TVLivePlayClient() {
   );
   const [epgPrograms, setEpgPrograms] = useState<EpgProgram[]>([]);
   const [epgLoading, setEpgLoading] = useState(false);
-  const [initialVolumeState] = useState(loadTVVolumeState);
-  const [muted, setMuted] = useState(initialVolumeState.muted);
-  const [volume, setVolume] = useState(initialVolumeState.volume);
-  const [showVolumeHint, setShowVolumeHint] = useState(false);
   const [channelHint, setChannelHint] = useState<{
     number: number;
     name: string;
@@ -175,7 +153,6 @@ function TVLivePlayClient() {
     {}
   );
   const digitTimerRef = useRef<number | null>(null);
-  const volumeHintTimerRef = useRef<number | null>(null);
   const channelHintTimerRef = useRef<number | null>(null);
   const menuKeyTimeRef = useRef(0);
   const backKeyTimeRef = useRef(0);
@@ -315,11 +292,6 @@ function TVLivePlayClient() {
     }
   }, [channel, source]);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(TV_VOLUME_KEY, String(volume));
-    localStorage.setItem(TV_MUTED_KEY, String(muted));
-  }, [muted, volume]);
 
   useEffect(() => {
     if (!playbackError || !channel || retryCount >= 3) return;
@@ -412,55 +384,6 @@ function TVLivePlayClient() {
     });
   };
 
-  const setVideoVolume = (next: number) => {
-    const safe = Math.max(0, Math.min(1, next));
-    const video = document.querySelector<HTMLVideoElement>(
-      '[data-tv-player-root] video'
-    );
-    if (video) {
-      video.volume = safe;
-      video.muted = safe <= 0;
-    }
-    setVolume(safe);
-    setMuted(safe <= 0);
-    setShowVolumeHint(true);
-    if (volumeHintTimerRef.current)
-      window.clearTimeout(volumeHintTimerRef.current);
-    volumeHintTimerRef.current = window.setTimeout(
-      () => setShowVolumeHint(false),
-      1200
-    );
-  };
-
-  const toggleMute = () => {
-    const video = document.querySelector<HTMLVideoElement>(
-      '[data-tv-player-root] video'
-    );
-    const next = !muted;
-    if (video) video.muted = next;
-    setMuted(next);
-  };
-
-  const toggleFullscreen = () => {
-    const root = document.querySelector<HTMLElement>('[data-tv-player-root]');
-    if (!root) return;
-    if (document.fullscreenElement)
-      document.exitFullscreen().catch(() => undefined);
-    else root.requestFullscreen?.().catch(() => undefined);
-  };
-
-  useEffect(() => {
-    if (!videoUrl) return;
-    window.requestAnimationFrame(() => {
-      const video = document.querySelector<HTMLVideoElement>(
-        '[data-tv-player-root] video'
-      );
-      if (!video) return;
-      video.volume = volume;
-      video.muted = muted;
-    });
-  }, [muted, videoUrl, volume]);
-
   useEffect(() => {
     const togglePanelByRemoteKey = (event: { preventDefault: () => void }) => {
       const now = Date.now();
@@ -471,6 +394,7 @@ function TVLivePlayClient() {
     };
 
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       // 错误提示中的按钮继续接收方向键和确认键。
       if (
         event.target instanceof HTMLElement &&
@@ -500,7 +424,7 @@ function TVLivePlayClient() {
       if (
         event.target instanceof HTMLInputElement &&
         event.target.type !== 'range' &&
-        event.key !== 'Escape'
+        !isTVBackKey(event)
       )
         return;
 
@@ -558,18 +482,19 @@ function TVLivePlayClient() {
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        setVideoVolume(volume + (event.key === 'ArrowRight' ? 0.05 : -0.05));
+        setShowPanel(true);
         return;
       }
-      if (event.key === 'Escape') {
+      if (isTVBackKey(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (event.repeat) return;
         const now = Date.now();
         if (showPanel) {
           backKeyTimeRef.current = now;
           setShowPanel(false);
         } else if (now - backKeyTimeRef.current >= 250) {
-          router.back();
+          navigateTVBack(router);
         }
         return;
       }
@@ -592,7 +517,7 @@ function TVLivePlayClient() {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onKey, true);
     };
-  }, [channel?.id, channels, digitBuffer, router, showPanel, source, volume]);
+  }, [channel?.id, channels, digitBuffer, router, showPanel, source]);
 
   useEffect(() => {
     if (!showPanel || !channel?.id) return;
@@ -657,7 +582,7 @@ function TVLivePlayClient() {
             </button>
             <button
               type='button'
-              onClick={() => router.back()}
+              onClick={() => navigateTVBack(router)}
               className='tv-focusable min-h-14 rounded-lg bg-[#232325] px-5 py-3 text-xl outline-none hover:bg-[#303033]'
             >
               返回
@@ -852,49 +777,6 @@ function TVLivePlayClient() {
         <div className='-mx-1 flex basis-full items-center gap-3 overflow-x-auto p-2 [scrollbar-width:none] sm:basis-auto [&::-webkit-scrollbar]:hidden'>
           <button
             type='button'
-            aria-label={muted ? '取消静音' : '静音'}
-            aria-pressed={muted}
-            onClick={toggleMute}
-            className='tv-focusable flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-[#232325] outline-none hover:bg-[#303033]'
-          >
-            {muted ? (
-              <VolumeX
-                className='h-[18px] w-[18px]'
-                strokeWidth={1.5}
-                aria-hidden='true'
-              />
-            ) : (
-              <Volume2
-                className='h-[18px] w-[18px]'
-                strokeWidth={1.5}
-                aria-hidden='true'
-              />
-            )}
-          </button>
-          <input
-            aria-label='直播音量'
-            type='range'
-            min='0'
-            max='1'
-            step='0.05'
-            value={muted ? 0 : volume}
-            onChange={(e) => setVideoVolume(Number(e.target.value))}
-            className='tv-focusable h-10 w-24 shrink-0 cursor-pointer accent-[#ededed]'
-          />
-          <button
-            type='button'
-            aria-label='全屏'
-            onClick={toggleFullscreen}
-            className='tv-focusable flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-[#232325] outline-none hover:bg-[#303033]'
-          >
-            <Maximize
-              className='h-[18px] w-[18px]'
-              strokeWidth={1.5}
-              aria-hidden='true'
-            />
-          </button>
-          <button
-            type='button'
             aria-pressed={favorited}
             onClick={toggleFavorite}
             className={`tv-focusable flex min-h-14 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-4 py-3 text-xl outline-none ${
@@ -1079,36 +961,6 @@ function TVLivePlayClient() {
           </div>
           <div className='mt-1 truncate text-2xl font-medium'>
             {channelHint.name}
-          </div>
-        </div>
-      )}
-      {showVolumeHint && !showPanel && (
-        <div
-          role='status'
-          aria-label='音量'
-          className='absolute right-6 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 rounded-2xl bg-[#19191b]/95 px-4 py-5 text-2xl tabular-nums'
-        >
-          {muted || volume <= 0 ? (
-            <VolumeX
-              className='h-[18px] w-[18px]'
-              strokeWidth={1.5}
-              aria-hidden='true'
-            />
-          ) : (
-            <Volume2
-              className='h-[18px] w-[18px]'
-              strokeWidth={1.5}
-              aria-hidden='true'
-            />
-          )}
-          <div className='relative h-40 w-2 overflow-hidden rounded-full bg-white/20'>
-            <div
-              className='absolute bottom-0 left-0 right-0 rounded-full bg-[#ededed]'
-              style={{ height: `${Math.round((muted ? 0 : volume) * 100)}%` }}
-            />
-          </div>
-          <div className='min-w-12 text-center'>
-            {Math.round((muted ? 0 : volume) * 100)}
           </div>
         </div>
       )}

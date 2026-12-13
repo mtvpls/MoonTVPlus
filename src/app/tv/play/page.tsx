@@ -1,28 +1,22 @@
 'use client';
 
+import { isTVBackKey, navigateTVBack } from '@/lib/tv-navigation';
+
 import {
   AlertTriangle,
   Heart,
-  Info,
   ListVideo,
   Loader2,
-  Maximize,
-  MessageCircle,
   Pause,
   Play,
   RotateCcw,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  type Dispatch,
   type FocusEvent,
-  type SetStateAction,
   Suspense,
   useCallback,
   useEffect,
@@ -33,22 +27,12 @@ import {
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import {
-  convertDanmakuFormat,
-  getDanmakuById,
-  getEpisodes,
-  initDanmakuModule,
-  loadDanmakuDisplayState,
-  saveDanmakuDisplayState,
-  searchAnime,
-} from '@/lib/danmaku/api';
-import {
   type PlayRecord,
   generateStorageKey,
   getAllPlayRecords,
   getSkipConfig,
   savePlayRecord,
 } from '@/lib/db.client';
-import { loadTVPlayerUpDownAction } from '@/lib/tv-preferences';
 import {
   mergeTVBoxBridgePlaybackSources,
   restoreTVBoxBridgePlaybackLine,
@@ -74,13 +58,6 @@ import {
 } from '@/components/tv/player/utils';
 import TVVirtualRemote from '@/components/tv/TVVirtualRemote';
 
-const TV_DANMAKU_LANES = 8;
-const TV_DANMAKU_SPAWN_GRACE = 0.6;
-const TV_DANMAKU_SEEK_WINDOW = 8;
-const TV_DANMAKU_MAX_ITEMS = 3000;
-const TV_DANMAKU_SETTINGS_KEY = 'tv_danmaku_settings';
-const TV_VOLUME_KEY = 'tv_player_volume';
-const TV_MUTED_KEY = 'tv_player_muted';
 const REMOTE_KEY_DEDUPE_MS = 350;
 const TV_EPISODE_GRID_COLUMNS = 4;
 
@@ -93,65 +70,7 @@ const TV_EPISODE_FOCUS_GROUPS = [
 ] as const;
 type TVEpisodeFocusGroup = (typeof TV_EPISODE_FOCUS_GROUPS)[number];
 type TVEpisodeFocusDirection = 'up' | 'down' | 'left' | 'right';
-type TVPlayerDialog = 'episodes' | 'detail' | 'danmaku';
-
-type TVDanmakuSettings = {
-  fontSize: number;
-  displayArea: number;
-  opacity: number;
-};
-
-const DEFAULT_TV_DANMAKU_SETTINGS: TVDanmakuSettings = {
-  fontSize: 30,
-  displayArea: 42,
-  opacity: 0.75,
-};
-
-function loadTVVolumeState() {
-  if (typeof window === 'undefined') return { volume: 1, muted: false };
-
-  const savedVolume = localStorage.getItem(TV_VOLUME_KEY);
-  const parsedVolume = savedVolume === null ? NaN : Number(savedVolume);
-  const volume = Number.isFinite(parsedVolume)
-    ? Math.max(0, Math.min(1, parsedVolume))
-    : 1;
-  const savedMuted = localStorage.getItem(TV_MUTED_KEY);
-
-  return {
-    volume,
-    muted: savedMuted === null ? volume <= 0 : savedMuted === 'true',
-  };
-}
-
-function loadTVDanmakuSettings(): TVDanmakuSettings {
-  if (typeof window === 'undefined') return DEFAULT_TV_DANMAKU_SETTINGS;
-
-  try {
-    const saved = localStorage.getItem(TV_DANMAKU_SETTINGS_KEY);
-    if (!saved) return DEFAULT_TV_DANMAKU_SETTINGS;
-    const parsed = JSON.parse(saved) as Partial<TVDanmakuSettings>;
-    return {
-      fontSize:
-        typeof parsed.fontSize === 'number'
-          ? parsed.fontSize
-          : DEFAULT_TV_DANMAKU_SETTINGS.fontSize,
-      displayArea:
-        typeof parsed.displayArea === 'number'
-          ? parsed.displayArea
-          : DEFAULT_TV_DANMAKU_SETTINGS.displayArea,
-      opacity:
-        typeof parsed.opacity === 'number'
-          ? parsed.opacity
-          : DEFAULT_TV_DANMAKU_SETTINGS.opacity,
-    };
-  } catch {
-    return DEFAULT_TV_DANMAKU_SETTINGS;
-  }
-}
-
-function getTVDanmakuDuration(text: string) {
-  return Math.max(6, 12 - Math.min(6, text.length / 6));
-}
+type TVPlayerDialog = 'episodes';
 
 function blurTVPlayerControl() {
   const active = document.activeElement;
@@ -168,70 +87,6 @@ function scrollFocusedControlIntoView(event: FocusEvent<HTMLElement>) {
   if (target instanceof HTMLElement) {
     scrollTVPlayerControlIntoView(target);
   }
-}
-
-function updateTVDanmakuSetting(
-  field: keyof TVDanmakuSettings,
-  direction: -1 | 1,
-  setDanmakuSettings: Dispatch<SetStateAction<TVDanmakuSettings>>
-) {
-  setDanmakuSettings((prev) => {
-    if (field === 'opacity') {
-      const next = Math.max(0.25, Math.min(1, prev.opacity + direction * 0.05));
-      return { ...prev, opacity: Math.round(next * 100) / 100 };
-    }
-
-    if (field === 'displayArea') {
-      const next = Math.max(24, Math.min(72, prev.displayArea + direction * 2));
-      return { ...prev, displayArea: next };
-    }
-
-    const next = Math.max(20, Math.min(46, prev.fontSize + direction * 1));
-    return { ...prev, fontSize: next };
-  });
-}
-
-function getDanmakuSettingField(
-  target: HTMLElement | null
-): keyof TVDanmakuSettings | null {
-  if (!(target instanceof HTMLInputElement) || target.type !== 'range')
-    return null;
-  const field = target.dataset.tvDanmakuField;
-  if (field === 'fontSize' || field === 'displayArea' || field === 'opacity')
-    return field;
-  return null;
-}
-
-function getFocusableElementsInScope(scope: HTMLElement) {
-  return Array.from(
-    scope.querySelectorAll<HTMLElement>(
-      [
-        'button:not([disabled])',
-        'input:not([disabled])',
-        'select:not([disabled])',
-        'textarea:not([disabled])',
-        '[tabindex]:not([tabindex="-1"])',
-      ].join(',')
-    )
-  ).filter((element) => !element.closest('[data-tv-no-focus="true"]'));
-}
-
-function moveFocusWithinScope(scope: HTMLElement, direction: 'up' | 'down') {
-  const elements = getFocusableElementsInScope(scope);
-  if (elements.length === 0) return;
-
-  const active = document.activeElement;
-  const index = active instanceof HTMLElement ? elements.indexOf(active) : -1;
-  if (index === -1) {
-    elements[0].focus({ preventScroll: true });
-    return;
-  }
-
-  const nextIndex =
-    direction === 'down'
-      ? Math.min(elements.length - 1, index + 1)
-      : Math.max(0, index - 1);
-  elements[nextIndex]?.focus({ preventScroll: true });
 }
 
 function getEpisodePanelGroupElements(
@@ -411,8 +266,6 @@ function TVPlayClient() {
   const [error, setError] = useState('');
   const [showPanel, setShowPanel] = useState(true);
   const [showEpisodes, setShowEpisodes] = useState(false);
-  const [showDetail, setShowDetail] = useState(false);
-  const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
   const [toggleCommand, setToggleCommand] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
   const [startTime, setStartTime] = useState(0);
@@ -420,45 +273,17 @@ function TVPlayClient() {
   const [episodePage, setEpisodePage] = useState(0);
   const [playbackError, setPlaybackError] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isBuffering, setIsBuffering] = useState(false);
+  const [, setIsBuffering] = useState(false);
   const { favorited, toggleFavorite: updateFavorite } = useTVFavorite(
     detail?.source,
     detail?.id
   );
-  const [initialVolumeState] = useState(loadTVVolumeState);
-  const [muted, setMuted] = useState(initialVolumeState.muted);
-  const [volume, setVolume] = useState(initialVolumeState.volume);
-  const [showVolumeHint, setShowVolumeHint] = useState(false);
-  const [upDownAction] = useState(loadTVPlayerUpDownAction);
   const [seekHint, setSeekHint] = useState<{
     current: number;
     duration: number;
     delta: number;
   } | null>(null);
   const adFilterEnabled = true;
-  const [danmakuEnabled, setDanmakuEnabled] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    const saved = loadDanmakuDisplayState();
-    if (saved !== null) return saved;
-    const legacySaved = localStorage.getItem('tv_danmaku_enabled');
-    return legacySaved === null ? true : legacySaved === 'true';
-  });
-  const [danmakuItems, setDanmakuItems] = useState<
-    Array<{ text: string; time: number; color: string; mode: number }>
-  >([]);
-  const [danmakuSettings, setDanmakuSettings] = useState<TVDanmakuSettings>(
-    () => loadTVDanmakuSettings()
-  );
-  const [activeDanmakuItems, setActiveDanmakuItems] = useState<
-    Array<{
-      id: string;
-      text: string;
-      time: number;
-      color: string;
-      duration: number;
-      lane: number;
-    }>
-  >([]);
   const [playbackRate, setPlaybackRate] = useState(() => {
     if (typeof window === 'undefined') return 1;
     return Number(localStorage.getItem('tv_playback_rate') || '1') || 1;
@@ -475,19 +300,14 @@ function TVPlayClient() {
   const episodeButtonRefs = useRef<Record<number, HTMLButtonElement | null>>(
     {}
   );
-  const detailCloseButtonRef = useRef<HTMLButtonElement | null>(null);
-  const danmakuFontSizeInputRef = useRef<HTMLInputElement | null>(null);
   const dialogReturnFocusRef = useRef<{
     trigger: HTMLElement;
     dialog: TVPlayerDialog;
   } | null>(null);
   const digitTimerRef = useRef<number | null>(null);
   const idleTimerRef = useRef<number | null>(null);
-  const volumeHintTimerRef = useRef<number | null>(null);
   const seekHintTimerRef = useRef<number | null>(null);
   const menuKeyTimeRef = useRef(0);
-  const spawnedDanmakuRef = useRef<Set<string>>(new Set());
-  const lastDanmakuTimeRef = useRef(0);
   const skippedIntroRef = useRef('');
   const skippedOutroRef = useRef('');
   const manualPlaybackParamsRef = useRef<string | null>(null);
@@ -641,139 +461,14 @@ function TVPlayClient() {
   );
 
   useEffect(() => {
-    initDanmakuModule();
-  }, []);
-
-  useEffect(() => {
     if (typeof window !== 'undefined')
       localStorage.setItem('enable_blockad', String(adFilterEnabled));
   }, [adFilterEnabled]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    saveDanmakuDisplayState(danmakuEnabled);
-    localStorage.setItem('tv_danmaku_enabled', String(danmakuEnabled));
-  }, [danmakuEnabled]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(
-      TV_DANMAKU_SETTINGS_KEY,
-      JSON.stringify(danmakuSettings)
-    );
-  }, [danmakuSettings]);
-
-  useEffect(() => {
     if (typeof window !== 'undefined')
       localStorage.setItem('tv_playback_rate', String(playbackRate));
   }, [playbackRate]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(TV_VOLUME_KEY, String(volume));
-    localStorage.setItem(TV_MUTED_KEY, String(muted));
-  }, [muted, volume]);
-
-  useEffect(() => {
-    let alive = true;
-    async function loadDanmaku() {
-      setDanmakuItems([]);
-      setActiveDanmakuItems([]);
-      spawnedDanmakuRef.current.clear();
-      lastDanmakuTimeRef.current = timeRef.current.current;
-      if (!danmakuEnabled || !detail?.title) return;
-      try {
-        const search = await searchAnime(title || detail.title);
-        const anime = search.animes?.[0];
-        if (!alive || !anime?.animeId) return;
-        const eps = await getEpisodes(anime.animeId);
-        const ep =
-          eps.bangumi?.episodes?.[
-            Math.min(
-              episodeIndex,
-              Math.max(0, (eps.bangumi?.episodes?.length || 1) - 1)
-            )
-          ];
-        if (!alive || !ep?.episodeId) return;
-        const comments = await getDanmakuById(
-          ep.episodeId,
-          detail.title,
-          episodeIndex,
-          undefined,
-          {
-            animeId: anime.animeId,
-            animeTitle: anime.animeTitle,
-            episodeTitle: ep.episodeTitle,
-            searchKeyword: title || detail.title,
-          }
-        );
-        if (!alive) return;
-        lastDanmakuTimeRef.current = Math.max(
-          0,
-          timeRef.current.current - TV_DANMAKU_SEEK_WINDOW - 1
-        );
-        setDanmakuItems(
-          convertDanmakuFormat(comments).slice(0, TV_DANMAKU_MAX_ITEMS)
-        );
-      } catch {
-        if (alive) setDanmakuItems([]);
-      }
-    }
-    loadDanmaku();
-    return () => {
-      alive = false;
-    };
-  }, [danmakuEnabled, detail?.title, episodeIndex, title]);
-
-  useEffect(() => {
-    if (!danmakuEnabled || danmakuItems.length === 0) {
-      setActiveDanmakuItems([]);
-      spawnedDanmakuRef.current.clear();
-      lastDanmakuTimeRef.current = time.current;
-      return;
-    }
-
-    const current = time.current;
-    const previous = lastDanmakuTimeRef.current;
-    const jumped = current < previous - 1 || current - previous > 2;
-    const spawnWindow = jumped
-      ? TV_DANMAKU_SEEK_WINDOW
-      : Math.max(TV_DANMAKU_SPAWN_GRACE, current - previous + 0.2);
-
-    const spawned = spawnedDanmakuRef.current;
-    if (jumped) spawned.clear();
-    const nextItems = danmakuItems
-      .map((item, index) => {
-        const id = `${index}-${item.time}-${item.text}`;
-        return {
-          id,
-          text: item.text,
-          time: item.time,
-          color: item.color,
-          duration: getTVDanmakuDuration(item.text),
-          lane: index % TV_DANMAKU_LANES,
-        };
-      })
-      .filter((item) => {
-        const delta = jumped
-          ? Math.abs(item.time - current)
-          : current - item.time;
-        return delta >= 0 && delta <= spawnWindow && !spawned.has(item.id);
-      })
-      .slice(0, TV_DANMAKU_LANES);
-
-    if (nextItems.length > 0) {
-      nextItems.forEach((item) => spawned.add(item.id));
-    }
-
-    setActiveDanmakuItems((prev) => {
-      if (jumped) return nextItems;
-      if (nextItems.length === 0) return prev;
-      return [...prev, ...nextItems];
-    });
-
-    lastDanmakuTimeRef.current = current;
-  }, [danmakuEnabled, danmakuItems, time.current]);
 
   useEffect(() => {
     if (!detail?.source || !detail?.id) return;
@@ -893,8 +588,16 @@ function TVPlayClient() {
     const timer = window.setInterval(() => {
       saveProgress();
     }, 20000);
+    const onHidden = () => {
+      if (document.hidden) saveProgress();
+    };
+    const onPageHide = () => saveProgress();
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
       saveProgress();
     };
   }, [detail, episodeIndex, title, startTime, loading]);
@@ -934,70 +637,29 @@ function TVPlayClient() {
     showSeekOverlay(next, duration, 0);
   };
 
-  const setVideoVolume = (next: number) => {
-    const safe = Math.max(0, Math.min(1, next));
-    const video = document.querySelector<HTMLVideoElement>(
-      '[data-tv-player-root] video'
-    );
-    if (video) {
-      video.volume = safe;
-      video.muted = safe <= 0;
-    }
-    setVolume(safe);
-    setMuted(safe <= 0);
-    setShowVolumeHint(true);
-    if (volumeHintTimerRef.current)
-      window.clearTimeout(volumeHintTimerRef.current);
-    volumeHintTimerRef.current = window.setTimeout(
-      () => setShowVolumeHint(false),
-      1200
-    );
-  };
-
-  const toggleMute = () => {
-    const video = document.querySelector<HTMLVideoElement>(
-      '[data-tv-player-root] video'
-    );
-    const next = !muted;
-    if (video) video.muted = next;
-    setMuted(next);
-  };
-
-  const toggleFullscreen = () => {
-    const root = document.querySelector<HTMLElement>('[data-tv-player-root]');
-    if (!root) return;
-    if (document.fullscreenElement)
-      document.exitFullscreen().catch(() => undefined);
-    else root.requestFullscreen?.().catch(() => undefined);
-  };
-
   const revealPanel = useCallback(() => {
     setShowPanel(true);
     if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-    if (showEpisodes || showDetail || showDanmakuSettings) return;
+    if (showEpisodes) return;
     idleTimerRef.current = window.setTimeout(() => {
       setShowPanel(false);
       blurTVPlayerControl();
     }, 10000);
-  }, [showDanmakuSettings, showDetail, showEpisodes]);
+  }, [showEpisodes]);
 
   const openPlayerDialog = (dialog: TVPlayerDialog, trigger: HTMLElement) => {
     dialogReturnFocusRef.current = { trigger, dialog };
     setShowEpisodes(dialog === 'episodes');
-    setShowDetail(dialog === 'detail');
-    setShowDanmakuSettings(dialog === 'danmaku');
     revealPanel();
   };
 
   const closePlayerDialog = useCallback(() => {
     setShowEpisodes(false);
-    setShowDetail(false);
-    setShowDanmakuSettings(false);
     revealPanel();
   }, [revealPanel]);
 
   useEffect(() => {
-    if (showEpisodes || showDetail || showDanmakuSettings) return;
+    if (showEpisodes) return;
     const returnFocus = dialogReturnFocusRef.current;
     if (!showPanel) {
       dialogReturnFocusRef.current = null;
@@ -1023,8 +685,6 @@ function TVPlayClient() {
     error,
     loading,
     playbackError,
-    showDanmakuSettings,
-    showDetail,
     showEpisodes,
     showPanel,
   ]);
@@ -1050,24 +710,12 @@ function TVPlayClient() {
   };
 
   useEffect(() => {
-    if (!videoUrl) return;
-    window.requestAnimationFrame(() => {
-      const video = document.querySelector<HTMLVideoElement>(
-        '[data-tv-player-root] video'
-      );
-      if (!video) return;
-      video.volume = volume;
-      video.muted = muted;
-    });
-  }, [muted, videoUrl, volume]);
-
-  useEffect(() => {
-    if (showPanel || showEpisodes || showDetail || showDanmakuSettings)
+    if (showPanel || showEpisodes)
       revealPanel();
     return () => {
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     };
-  }, [revealPanel, showDanmakuSettings, showDetail, showEpisodes, showPanel]);
+  }, [revealPanel, showEpisodes, showPanel]);
 
   const updatePlaybackUrl = (target: SearchResult, index: number) => {
     const nextUrl = new URL(window.location.href);
@@ -1181,24 +829,6 @@ function TVPlayClient() {
   };
 
   useEffect(() => {
-    if (showDetail) {
-      const raf = window.requestAnimationFrame(() =>
-        detailCloseButtonRef.current?.focus({ preventScroll: true })
-      );
-      return () => window.cancelAnimationFrame(raf);
-    }
-  }, [showDetail]);
-
-  useEffect(() => {
-    if (showDanmakuSettings) {
-      const raf = window.requestAnimationFrame(() =>
-        danmakuFontSizeInputRef.current?.focus({ preventScroll: true })
-      );
-      return () => window.cancelAnimationFrame(raf);
-    }
-  }, [showDanmakuSettings]);
-
-  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // 虚拟遥控器会在多个目标派发同一个事件，每个按键只能处理一次。
       if (event.defaultPrevented) return;
@@ -1214,11 +844,12 @@ function TVPlayClient() {
         return;
 
       if (
-        (showEpisodes || showDetail || showDanmakuSettings) &&
-        event.key === 'Escape'
+        showEpisodes &&
+        isTVBackKey(event)
       ) {
         event.preventDefault();
-        closePlayerDialog();
+        event.stopImmediatePropagation();
+        if (!event.repeat) closePlayerDialog();
         return;
       }
 
@@ -1238,10 +869,9 @@ function TVPlayClient() {
         const now = Date.now();
         if (now - menuKeyTimeRef.current < REMOTE_KEY_DEDUPE_MS) return;
         menuKeyTimeRef.current = now;
-        if (showPanel || showEpisodes || showDanmakuSettings) {
+        if (showPanel || showEpisodes) {
           setShowPanel(false);
           setShowEpisodes(false);
-          setShowDanmakuSettings(false);
           blurTVPlayerControl();
         } else {
           revealPanel();
@@ -1330,23 +960,21 @@ function TVPlayClient() {
         (event.key === 'ArrowUp' || event.key === 'ArrowDown')
       ) {
         event.preventDefault();
-        if (upDownAction === 'volume') {
-          setVideoVolume(volume + (event.key === 'ArrowUp' ? 0.05 : -0.05));
-        } else {
-          revealPanel();
-        }
+        revealPanel();
         return;
       }
 
       if (showPanel || showEpisodes) {
         revealPanel();
       }
-      if (event.key === 'Escape') {
+      if (isTVBackKey(event)) {
         event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat) return;
         if (showPanel) {
           setShowPanel(false);
           blurTVPlayerControl();
-        } else router.back();
+        } else navigateTVBack(router);
       }
       if (event.key === 'PageUp') switchEpisode(episodeIndex - 1);
       if (event.key === 'PageDown') switchEpisode(episodeIndex + 1);
@@ -1360,12 +988,8 @@ function TVPlayClient() {
     episodeIndex,
     revealPanel,
     router,
-    showDanmakuSettings,
-    showDetail,
     showEpisodes,
     showPanel,
-    upDownAction,
-    volume,
   ]);
 
   useEffect(() => {
@@ -1477,7 +1101,7 @@ function TVPlayClient() {
               重试
             </button>
             <button
-              onClick={() => router.back()}
+              onClick={() => navigateTVBack(router)}
               className='tv-focusable rounded-lg bg-[#232325] px-5 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
             >
               返回
@@ -1493,7 +1117,7 @@ function TVPlayClient() {
     <main
       data-tv-player-root
       data-tv-controls-open={
-        showPanel || showEpisodes || showDetail || showDanmakuSettings
+        showPanel || showEpisodes
           ? 'true'
           : 'false'
       }
@@ -1503,10 +1127,9 @@ function TVPlayClient() {
         const now = Date.now();
         if (now - menuKeyTimeRef.current < REMOTE_KEY_DEDUPE_MS) return;
         menuKeyTimeRef.current = now;
-        if (showPanel || showEpisodes || showDanmakuSettings) {
+        if (showPanel || showEpisodes) {
           setShowPanel(false);
           setShowEpisodes(false);
-          setShowDanmakuSettings(false);
           blurTVPlayerControl();
         } else {
           revealPanel();
@@ -1529,8 +1152,6 @@ function TVPlayClient() {
             setError(message || '');
             setPlaybackError(true);
             setShowEpisodes(false);
-            setShowDanmakuSettings(false);
-            setShowDetail(false);
           }}
           onPlayingChange={setIsPlaying}
           onBufferingChange={setIsBuffering}
@@ -1548,46 +1169,6 @@ function TVPlayClient() {
           {resolving ? '正在解析播放地址' : '准备播放'}
         </div>
       )}
-      {activeDanmakuItems.length > 0 && (
-        <div
-          className='pointer-events-none absolute inset-x-0 top-12 z-10 overflow-hidden'
-          style={{ height: `${danmakuSettings.displayArea}vh` }}
-        >
-          {activeDanmakuItems.map((item) => (
-            <div
-              key={item.id}
-              className='absolute whitespace-nowrap text-3xl font-black drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]'
-              onAnimationEnd={() => {
-                setActiveDanmakuItems((prev) =>
-                  prev.filter((active) => active.id !== item.id)
-                );
-              }}
-              style={{
-                top: `${item.lane * 12}%`,
-                color: item.color || '#fff',
-                fontSize: `${danmakuSettings.fontSize}px`,
-                opacity: danmakuSettings.opacity,
-                animation: `tv-danmaku ${item.duration}s linear forwards`,
-                animationPlayState:
-                  isPlaying && !isBuffering ? 'running' : 'paused',
-              }}
-            >
-              {item.text}
-            </div>
-          ))}
-          <style jsx>{`
-            @keyframes tv-danmaku {
-              from {
-                transform: translateX(100vw);
-              }
-              to {
-                transform: translateX(-120%);
-              }
-            }
-          `}</style>
-        </div>
-      )}
-
       {(playbackError || error) && !resolving && (
         <div
           role='alert'
@@ -1757,90 +1338,11 @@ function TVPlayClient() {
               收藏
             </button>
             <button
-              onClick={(event) =>
-                openPlayerDialog('detail', event.currentTarget)
-              }
-              data-tv-player-dialog-trigger='detail'
-              data-tv-player-control
-              className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-            >
-              <Info
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
-              详情
-            </button>
-            <button
-              aria-pressed={danmakuEnabled}
-              onClick={() => setDanmakuEnabled((v) => !v)}
-              data-tv-player-control
-              className={`tv-focusable flex cursor-pointer items-center gap-2 rounded-lg px-4 py-3 text-xl font-medium outline-none ${
-                danmakuEnabled ? 'bg-[#303033]' : 'bg-[#232325]'
-              }`}
-            >
-              <MessageCircle
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
-              弹幕
-            </button>
-            <button
-              onClick={(event) =>
-                openPlayerDialog('danmaku', event.currentTarget)
-              }
-              data-tv-player-dialog-trigger='danmaku'
-              data-tv-player-control
-              className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-            >
-              <SlidersHorizontal
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
-              弹幕设置
-            </button>
-            <button
               onClick={cyclePlaybackRate}
               data-tv-player-control
               className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
             >
               {playbackRate}x
-            </button>
-            <button
-              aria-label={muted ? '取消静音' : '静音'}
-              aria-pressed={muted}
-              onClick={toggleMute}
-              data-tv-player-control
-              className='tv-focusable h-14 w-14 rounded-lg bg-[#232325] p-4 outline-none hover:bg-[#303033]'
-              title='静音'
-            >
-              {muted ? (
-                <VolumeX
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                  className='h-[18px] w-[18px]'
-                />
-              ) : (
-                <Volume2
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                  className='h-[18px] w-[18px]'
-                />
-              )}
-            </button>
-            <button
-              aria-label='全屏'
-              onClick={toggleFullscreen}
-              data-tv-player-control
-              className='tv-focusable h-14 w-14 rounded-lg bg-[#232325] p-4 outline-none hover:bg-[#303033]'
-            >
-              <Maximize
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
             </button>
             <span className='shrink-0 whitespace-nowrap px-2 text-lg tabular-nums text-[#a1a1a6]'>
               {formatTVTime(time.current)} / {formatTVTime(time.duration)}
@@ -2000,247 +1502,9 @@ function TVPlayClient() {
           </div>
         </aside>
       )}
-      {showDanmakuSettings && (
-        <div className='absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6'>
-          <section
-            data-tv-player-control
-            data-tv-focus-scope='active'
-            data-tv-danmaku-settings
-            role='dialog'
-            aria-modal='true'
-            aria-label='弹幕设置'
-            className='max-h-[calc(100dvh-48px)] w-[720px] max-w-full overflow-y-auto rounded-2xl border border-white/[0.08] bg-[#19191b] p-7 text-[#ededed]'
-            onKeyDownCapture={(event) => {
-              const target = event.target;
-              if (
-                !(target instanceof HTMLElement) ||
-                !target.closest('[data-tv-danmaku-settings]')
-              )
-                return;
-
-              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                if (
-                  target instanceof HTMLInputElement &&
-                  target.type === 'range'
-                ) {
-                  const field = getDanmakuSettingField(target);
-                  if (!field) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  updateTVDanmakuSetting(
-                    field,
-                    event.key === 'ArrowRight' ? 1 : -1,
-                    setDanmakuSettings
-                  );
-                  revealPanel();
-                }
-                return;
-              }
-
-              if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                event.preventDefault();
-                event.stopPropagation();
-                moveFocusWithinScope(
-                  event.currentTarget as HTMLElement,
-                  event.key === 'ArrowDown' ? 'down' : 'up'
-                );
-                revealPanel();
-              }
-            }}
-          >
-            <div className='mb-6 flex items-center justify-between gap-4'>
-              <h2 className='flex items-center gap-3 text-2xl font-medium'>
-                <SlidersHorizontal
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                  className='h-[18px] w-[18px] text-[#a1a1a6]'
-                />
-                弹幕设置
-              </h2>
-              <button
-                onClick={closePlayerDialog}
-                data-tv-player-control
-                className='tv-focusable flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-              >
-                <X
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                  className='h-[18px] w-[18px]'
-                />
-                关闭
-              </button>
-            </div>
-
-            <div className='space-y-6'>
-              <label className='block'>
-                <div className='mb-3 flex items-center justify-between text-xl font-medium'>
-                  <span>字号</span>
-                  <span className='text-[#ededed]'>
-                    {danmakuSettings.fontSize}px
-                  </span>
-                </div>
-                <input
-                  ref={danmakuFontSizeInputRef}
-                  aria-label='弹幕字号'
-                  data-tv-danmaku-field='fontSize'
-                  data-tv-player-control
-                  type='range'
-                  min='20'
-                  max='46'
-                  step='1'
-                  value={danmakuSettings.fontSize}
-                  onChange={(event) =>
-                    setDanmakuSettings((prev) => ({
-                      ...prev,
-                      fontSize: Number(event.target.value),
-                    }))
-                  }
-                  className='tv-focusable h-6 w-full cursor-pointer accent-[#ededed] outline-none'
-                />
-              </label>
-
-              <label className='block'>
-                <div className='mb-3 flex items-center justify-between text-xl font-medium'>
-                  <span>显示区域</span>
-                  <span className='text-[#ededed]'>
-                    {danmakuSettings.displayArea}%
-                  </span>
-                </div>
-                <input
-                  aria-label='弹幕显示区域'
-                  data-tv-danmaku-field='displayArea'
-                  data-tv-player-control
-                  type='range'
-                  min='24'
-                  max='72'
-                  step='2'
-                  value={danmakuSettings.displayArea}
-                  onChange={(event) =>
-                    setDanmakuSettings((prev) => ({
-                      ...prev,
-                      displayArea: Number(event.target.value),
-                    }))
-                  }
-                  className='tv-focusable h-6 w-full cursor-pointer accent-[#ededed] outline-none'
-                />
-              </label>
-
-              <label className='block'>
-                <div className='mb-3 flex items-center justify-between text-xl font-medium'>
-                  <span>不透明度</span>
-                  <span className='text-[#ededed]'>
-                    {Math.round(danmakuSettings.opacity * 100)}%
-                  </span>
-                </div>
-                <input
-                  aria-label='弹幕不透明度'
-                  data-tv-danmaku-field='opacity'
-                  data-tv-player-control
-                  type='range'
-                  min='25'
-                  max='100'
-                  step='5'
-                  value={Math.round(danmakuSettings.opacity * 100)}
-                  onChange={(event) =>
-                    setDanmakuSettings((prev) => ({
-                      ...prev,
-                      opacity: Number(event.target.value) / 100,
-                    }))
-                  }
-                  className='tv-focusable h-6 w-full cursor-pointer accent-[#ededed] outline-none'
-                />
-              </label>
-            </div>
-          </section>
-        </div>
-      )}
-      {showDetail && (
-        <div className='absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-6'>
-          <section
-            data-tv-player-control
-            data-tv-focus-scope='active'
-            role='dialog'
-            aria-modal='true'
-            aria-label='视频详情'
-            className='max-h-[calc(100dvh-48px)] w-[980px] max-w-full overflow-y-auto rounded-2xl border border-white/[0.08] bg-[#19191b] p-8 text-[#ededed]'
-          >
-            <div className='mb-6 flex items-start justify-between gap-4'>
-              <div className='min-w-0'>
-                <h2 className='break-words text-3xl font-medium'>
-                  {detail.title}
-                </h2>
-                <div className='mt-4 flex flex-wrap gap-3 text-xl font-medium text-[#a1a1a6]'>
-                  <span className='text-[#a1a1a6]'>
-                    {detail.source_name || detail.source}
-                  </span>
-                  {detail.year && (
-                    <span className='text-[#a1a1a6]'>{detail.year}</span>
-                  )}
-                  {detail.type_name && (
-                    <span className='text-[#a1a1a6]'>{detail.type_name}</span>
-                  )}
-                  {detail.vod_remarks && (
-                    <span className='text-[#a1a1a6]'>{detail.vod_remarks}</span>
-                  )}
-                  <span className='text-[#a1a1a6]'>{episodeTitle}</span>
-                </div>
-              </div>
-              <button
-                ref={detailCloseButtonRef}
-                onClick={closePlayerDialog}
-                data-tv-player-control
-                className='tv-focusable flex shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-              >
-                <X
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                  className='h-[18px] w-[18px]'
-                />
-                关闭
-              </button>
-            </div>
-            {detail.poster && (
-              <img
-                src={detail.poster}
-                alt=''
-                className='mb-4 w-32 rounded-lg object-cover sm:float-left sm:mr-6 sm:w-48'
-              />
-            )}
-            <p className='whitespace-pre-line break-words text-xl leading-8 text-[#a1a1a6]'>
-              {detail.desc || '暂无详情简介'}
-            </p>
-          </section>
-        </div>
-      )}
       {digitBuffer && (
         <div className='absolute right-6 top-24 rounded-2xl bg-[#19191b]/95 px-6 py-4 text-4xl font-medium text-[#ededed]'>
           第 {digitBuffer} 集
-        </div>
-      )}
-      {showVolumeHint && !showPanel && !showEpisodes && (
-        <div className='absolute right-6 top-1/2 flex -translate-y-1/2 flex-col items-center gap-3 rounded-2xl bg-[#19191b]/95 px-4 py-5 text-xl text-[#ededed]'>
-          {muted || volume <= 0 ? (
-            <VolumeX
-              strokeWidth={1.5}
-              aria-hidden='true'
-              className='h-[18px] w-[18px]'
-            />
-          ) : (
-            <Volume2
-              strokeWidth={1.5}
-              aria-hidden='true'
-              className='h-[18px] w-[18px]'
-            />
-          )}
-          <div className='relative h-40 w-2 overflow-hidden rounded-full bg-white/20'>
-            <div
-              className='absolute bottom-0 left-0 right-0 rounded-full bg-[#ededed]'
-              style={{ height: `${Math.round((muted ? 0 : volume) * 100)}%` }}
-            />
-          </div>
-          <div className='min-w-16 text-center'>
-            {Math.round((muted ? 0 : volume) * 100)}
-          </div>
         </div>
       )}
       {seekHint && !showPanel && !showEpisodes && (
