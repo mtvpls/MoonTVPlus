@@ -29,12 +29,10 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
-    // 观影室的 Socket.IO 连接：整体交给 hub DO。
-    // 客户端在 internal 模式下连同源 /socket.io（server-config 默认就是 internal），
-    // 所以这里在进 Next 之前拦下来。
+    // Keep the historical Durable Object export/binding for migration compatibility,
+    // but no new watch-room connections are accepted by 4UTV Slim.
     if (url.pathname === '/socket.io' || url.pathname.startsWith('/socket.io/')) {
-      const id = env.WATCH_ROOM.idFromName('hub');
-      return env.WATCH_ROOM.get(id).fetch(request);
+      return new Response('Watch room retired', { status: 410 });
     }
 
     return openNextWorker.fetch(request, env, ctx);
