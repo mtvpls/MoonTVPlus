@@ -1,7 +1,7 @@
 /* Shared TV-only navigation. Never leave /tv on a remote Back press. */
 type TVRouter = { replace: (href: string) => void };
 const HOME = '/tv';
-const ROUTES = /^\/tv(?:\/(?:search|movie|series|anime|variety|private(?:\/quark)?|me|detail|play|category\/[a-zA-Z0-9_-]+))?$/;
+const ROUTES = /^\/tv(?:\/(?:search|movie|series|anime|variety|private(?:\/(?:quark|alist))?|me|detail|play|category\/[a-zA-Z0-9_-]+))?$/;
 const LAST_ROUTE = '4utv_webos_last_route_v1';
 let trail: string[] = [];
 let lastBack = 0;
@@ -33,7 +33,7 @@ export function rememberTVRoute(href: string) {
   const previous = trail[trail.length - 1];
   if (previous !== route) {
     if (route === HOME) trail = [HOME];
-    else if (previous?.split('?')[0] === route.split('?')[0] && !route.startsWith('/tv/private/quark')) trail[trail.length - 1] = route;
+    else if (previous?.split('?')[0] === route.split('?')[0] && !route.startsWith('/tv/private/')) trail[trail.length - 1] = route;
     else if (trail[trail.length - 2] === route) trail.pop();
     else trail.push(route);
     if (trail.length > 30) trail = trail.slice(-30);

@@ -1,4 +1,4 @@
-import { resolveLocalAlistPlayback } from '@/lib/local-alist.client';
+import { getLocalAlistPlayback, resolveLocalAlistPlayback } from '@/lib/local-alist.client';
 import {
   getTVSearchYear,
   inferTVSearchType,
@@ -136,6 +136,7 @@ export async function fetchTVSourceDetail(params: {
   line?: string | null;
 }): Promise<SearchResult> {
   const { source, id, title, fileName, line } = params;
+  if(source==='local-alist') return {id,title:title||'本地视频',poster:'',year:'',source,source_name:'本地 AList',episodes:['local-alist:'+encodeURIComponent(id)],episodes_titles:['原画'],proxyMode:false,vod_total:1};
   if(source==='quark-personal') return {id,title:title||'夸克视频',poster:'',year:'',source,source_name:'夸克私人影库',episodes:['/api/netdisk/quark/personal?action=play&id='+encodeURIComponent(id)],episodes_titles:['原画优先'],proxyMode:false,vod_total:1};
   const qs = new URLSearchParams({ source, id, title: title || '' });
   if (fileName) qs.set('fileName', fileName);
@@ -168,7 +169,7 @@ export async function fetchTVDetail(params: {
       fileName,
       line,
     });
-    if(source==='quark-personal') return {detail,sources:[detail]};
+    if(source==='quark-personal'||source==='local-alist') return {detail,sources:[detail]};
     let sources: SearchResult[] = [detail];
     const searchTitle = searchQuery || title || detail.title;
     if (searchTitle) {
@@ -228,6 +229,7 @@ export async function resolveTVEpisodePlayback(
   source?: string,
   proxyMode?: boolean
 ): Promise<TVEpisodePlayback> {
+  if(rawUrl.startsWith('local-alist:')){const data=await getLocalAlistPlayback(decodeURIComponent(rawUrl.slice('local-alist:'.length)));return {url:data.url,sourceType:data.mediaType==='hls'?'m3u8':'native'};}
   let url = rawUrl;
   let mediaType: string | undefined;
   let live = false;
@@ -255,6 +257,7 @@ export async function resolveTVEpisodePlayback(
   } else if (lazyPrefixes.some((prefix) => url.startsWith(prefix))) {
     const separator = url.includes('?') ? '&' : '?';
     const local = await resolveLocalAlistPlayback(url);
+    if(url.startsWith('/api/openlist/play')&&!local)throw new Error('远程 OpenList 已停用，请使用本地 AList');
     const res = local ? null : await fetch(`${url}${separator}format=json`, { cache: 'no-store' });
     const data = local ?? await res!.json();
     if ((res && !res.ok) || typeof data?.url !== 'string' || !data.url.trim()) {
@@ -262,7 +265,7 @@ export async function resolveTVEpisodePlayback(
     }
     url = data.url;
     mediaType = data.mediaType;
-    if (source === 'quark-personal' && Array.isArray(data.alternatives)) {
+    if (source === 'quark-personal' && 'alternatives' in data && Array.isArray(data.alternatives)) {
       alternatives = data.alternatives.filter((item: any) => typeof item?.url === 'string' && /^https:\/\//i.test(item.url)).map((item: any) => ({url:item.url,sourceType:item.mediaType === 'hls' ? 'm3u8' : 'native'}));
     }
   }

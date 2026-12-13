@@ -290,12 +290,11 @@ export default async function RootLayout({
       process.env.NEXT_PUBLIC_ENABLE_OFFLINE_DOWNLOAD === 'true',
     VOICE_CHAT_STRATEGY:
       process.env.NEXT_PUBLIC_VOICE_CHAT_STRATEGY || 'webrtc-fallback',
-    OPENLIST_ENABLED: openListEnabled && userFeatureAccess.private_library,
-    EMBY_ENABLED: embyEnabled && userFeatureAccess.emby,
+    OPENLIST_ENABLED: false,
+    EMBY_ENABLED: false,
     XIAOYA_ENABLED: false,
     PRIVATE_LIBRARY_ENABLED:
-      (openListEnabled && userFeatureAccess.private_library) ||
-      (embyEnabled && userFeatureAccess.emby),
+      userFeatureAccess.private_library,
     LOGIN_BACKGROUND_IMAGE: loginBackgroundImage,
     REGISTER_BACKGROUND_IMAGE: registerBackgroundImage,
     HOME_BACKGROUND_IMAGE: homeBackgroundImage,

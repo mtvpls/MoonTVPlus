@@ -553,6 +553,9 @@ export async function getConfig(): Promise<AdminConfig> {
 }
 
 export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
+  // Retire remote private libraries without destroying existing saved configuration.
+  if(adminConfig.OpenListConfig){adminConfig.OpenListConfig.Enabled=false;adminConfig.OpenListConfig.ScanInterval=0;}
+  if(adminConfig.EmbyConfig){adminConfig.EmbyConfig.Enabled=false;for(const source of adminConfig.EmbyConfig.Sources||[])source.enabled=false;}
   // 确保必要的属性存在和初始化
   if (!adminConfig.SiteConfig) {
     adminConfig.SiteConfig = {
