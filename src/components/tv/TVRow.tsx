@@ -28,10 +28,10 @@ export default function TVRow({
     busy.current = false;
     setExtra([]);
     setNextPage(section.nextPage);
-    setVisibleCount(12);
+    setVisibleCount(n => Math.max(12, Math.min(n, section.items.length)));
     setLoadingMore(false);
     return () => { generation.current++; };
-  }, [section.category, section.updatedAt, section.nextPage]);
+  }, [section.category, section.updatedAt, section.nextPage, section.items.length]);
   const items = [...section.items, ...extra].filter((item, index, list) => list.findIndex(x => x.id === item.id) === index);
   const showMore = async () => {
     if (visibleCount < items.length) {
@@ -85,12 +85,15 @@ export default function TVRow({
         data-tv-focus-row='horizontal'
         className='-mx-2 flex gap-4 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
       >
-        {items.slice(0, section.category ? visibleCount : items.length).map((item) => (
+        {items.slice(0, section.category ? visibleCount : items.length).map((item, index) => (
           <TVCard
             key={`${section.title}-${item.id}`}
             item={item}
             onMenu={onItemMenu}
-            onPreview={onPreview}
+            onPreview={(selected) => {
+              onPreview?.(selected);
+              if (section.category && index >= Math.min(visibleCount, items.length) - 3) void showMore();
+            }}
           />
         ))}
         {section.category && (visibleCount < items.length || nextPage) && (
