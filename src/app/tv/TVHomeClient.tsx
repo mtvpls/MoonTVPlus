@@ -175,7 +175,11 @@ export default function TVHomeClient() {
       const [records, favorites, recommendations] = await Promise.all([
         getAllPlayRecords().catch(() => ({})),
         getAllFavorites().catch(() => ({})),
-        loadCinemaSections(due),
+        loadCinemaSections(due, rows => {
+          if (!alive) return;
+          setSections(current => [...current.filter(row => !row.category), ...HOME_CINEMA_KEYS.flatMap(key => { const row = rows.find(s => s.category === key) || prior.find(s => s.category === key); return row ? [row] : []; })]);
+          setLoading(false);
+        }),
       ]);
       if (!alive) return;
 
@@ -288,7 +292,7 @@ export default function TVHomeClient() {
 
   return (
     <TVLayout>
-      {catalogueUnavailable && <p role='status' className='mt-4 text-sm text-neutral-400'>TMDB 暂时不可用，请检查后台 TMDB API 配置；如有缓存则继续显示。</p>}
+      {catalogueUnavailable && <p role='status' className='mt-4 text-sm text-neutral-400'>影视推荐暂时不可用，请稍后重试。</p>}
       {loading ? (
         <div
           role='status'

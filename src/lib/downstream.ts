@@ -140,12 +140,6 @@ async function searchWithCache(
   }
 }
 
-export async function searchFirstPageFromApi(apiSite: ApiSite, query: string): Promise<SearchResult[]> {
-  const url = apiSite.api + API_CONFIG.search.path + encodeURIComponent(query);
-  const result = await searchWithCache(apiSite, query, 1, url, 4500);
-  return result.results;
-}
-
 export async function searchFromApi(
   apiSite: ApiSite,
   query: string

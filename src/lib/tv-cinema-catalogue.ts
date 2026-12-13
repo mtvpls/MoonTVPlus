@@ -1,6 +1,24 @@
 export type CinemaKind = 'movie' | 'tv' | 'all';
-type Catalogue = { title: string; kind: CinemaKind; path: string; params?: Record<string, string>; ttl?: number };
+type Catalogue = { title: string; kind: CinemaKind; path: string; params?: Record<string, string>; ttl?: number; douban?: { category: string; type: string } };
 export const CINEMA_CATALOGUE = {
+  dbHot: { title: '豆瓣热门电影', kind: 'movie', path: '', douban: { category: '热门', type: '全部' } },
+  dbNew: { title: '豆瓣最新电影', kind: 'movie', path: '', douban: { category: '最新', type: '全部' } },
+  dbTop: { title: '豆瓣高分电影', kind: 'movie', path: '', douban: { category: '豆瓣高分', type: '全部' } },
+  dbRare: { title: '豆瓣冷门佳片', kind: 'movie', path: '', douban: { category: '冷门佳片', type: '全部' } },
+  dbChinese: { title: '华语电影', kind: 'movie', path: '', douban: { category: '热门', type: '华语' } },
+  dbWestern: { title: '欧美电影', kind: 'movie', path: '', douban: { category: '热门', type: '欧美' } },
+  dbKorean: { title: '韩国电影', kind: 'movie', path: '', douban: { category: '热门', type: '韩国' } },
+  dbJapanese: { title: '日本电影', kind: 'movie', path: '', douban: { category: '热门', type: '日本' } },
+  dbSeries: { title: '豆瓣热门剧集', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv' } },
+  dbChinaTV: { title: '国产剧集', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv_domestic' } },
+  dbWesternTV: { title: '欧美剧集', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv_american' } },
+  dbJapanTV: { title: '日本剧集', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv_japanese' } },
+  dbKoreaTV: { title: '韩国剧集', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv_korean' } },
+  dbAnime: { title: '豆瓣热门动漫', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv_animation' } },
+  dbDocumentary: { title: '豆瓣纪录片', kind: 'tv', path: '', douban: { category: 'tv', type: 'tv_documentary' } },
+  dbShow: { title: '豆瓣热门综艺', kind: 'tv', path: '', douban: { category: 'show', type: 'show' } },
+  dbCNShow: { title: '国内综艺', kind: 'tv', path: '', douban: { category: 'show', type: 'show_domestic' } },
+  dbForeignShow: { title: '国外综艺', kind: 'tv', path: '', douban: { category: 'show', type: 'show_foreign' } },
   today: { title: '今日全球热门', kind: 'all', path: '/trending/all/day', ttl: 1800 },
   movies: { title: '本周热门电影', kind: 'movie', path: '/trending/movie/week' },
   newMovies: { title: '最新上映电影', kind: 'movie', path: '/movie/now_playing', ttl: 7200 },
@@ -25,7 +43,7 @@ export const CINEMA_CATALOGUE = {
   talk: { title: '脱口秀', kind: 'tv', path: '/discover/tv', params: { with_genres: '10767', sort_by: 'popularity.desc' } },
 } satisfies Record<string, Catalogue>;
 export type CinemaKey = keyof typeof CINEMA_CATALOGUE;
-export const HOME_CINEMA_KEYS: CinemaKey[] = ['today','movies','newMovies','series','airing','china','western','korea','newAnime','classic','variety'];
+export const HOME_CINEMA_KEYS: CinemaKey[] = ['dbHot','dbSeries','dbNew','dbTop','dbAnime','dbShow','today','newMovies','airing'];
 export function cinemaCatalogue(key: string): Catalogue | undefined {
   return Object.prototype.hasOwnProperty.call(CINEMA_CATALOGUE, key) ? CINEMA_CATALOGUE[key as CinemaKey] : undefined;
 }
