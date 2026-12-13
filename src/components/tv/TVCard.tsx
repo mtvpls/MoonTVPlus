@@ -18,10 +18,12 @@ export default function TVCard({
   item,
   onMenu,
   onPreview,
+  focusId,
 }: {
   item: TVItem;
   onMenu?: TVCardMenuHandler;
   onPreview?: (item: TVItem) => void;
+  focusId?: string;
 }) {
   const router = useRouter();
   const poster = item.poster ? processImageUrl(item.poster) : '';
@@ -58,6 +60,8 @@ export default function TVCard({
       aria-label={item.isInvalid ? `${item.title}，已失效` : item.title}
       disabled={item.isInvalid}
       data-tv-record-key={onMenu ? item.id : undefined}
+      data-tv-focus-id={focusId}
+      data-tv-card-id={item.id}
       aria-haspopup={onMenu ? 'dialog' : undefined}
       onFocus={() => onPreview?.(item)}
       onClick={() => {
@@ -77,7 +81,7 @@ export default function TVCard({
       className={`tv-focusable cinema-card group w-44 shrink-0 rounded-2xl p-2 text-left outline-none lg:w-52 2xl:w-56 ${
         item.isInvalid
           ? 'cursor-not-allowed'
-          : 'cursor-pointer hover:bg-[#232325] focus:bg-[#232325]'
+          : 'cursor-pointer focus:bg-[#232325]'
       }`}
     >
       <div className='relative aspect-[2/3] overflow-hidden rounded-lg bg-[#232325]'>
@@ -126,10 +130,10 @@ export default function TVCard({
           </div>
         )}
       </div>
-      <h3 className='mt-3 line-clamp-1 text-xl font-medium leading-7 text-[#ededed]'>
+      <h3 className='mt-2 line-clamp-1 text-lg font-medium leading-6 text-[#ededed]'>
         {item.title}
       </h3>
-      <div className='mt-1 flex min-h-6 items-center justify-between gap-2 text-base text-[#a1a1a6] lg:text-lg'>
+      <div className='mt-1 flex min-h-6 items-center justify-between gap-2 text-sm text-[#a1a1a6] lg:text-base'>
         <p className='truncate'>{metadata}</p>
         {rating && (
           <span
