@@ -51,3 +51,35 @@ describe('AdGuard 1.1 repeated foreign-directory groups', () => {
     ]) expect(stripAdSegments(playlist)).toBe(playlist);
   });
 });
+
+
+describe('AdGuard 1.2 PPVOD injected groups', () => {
+  const head = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n#EXT-X-MEDIA-SEQUENCE:0\n';
+  const end = '#EXT-X-ENDLIST\n';
+  const disc = '#EXT-X-DISCONTINUITY\n';
+  const marker = '# ppvod-ad-injected v1\n';
+  const movie = (prefix: string) => Array.from({ length: 40 }, (_, i) =>
+    '#EXTINF:4.000000,\n' + prefix + i + '.ts\n'
+  ).join('');
+  const ad = marker + disc + [4, 4, 4, 4, 4, 4, 1.76].map((s, i) =>
+    '#EXTINF:' + s + ',\n/20261003/84_9109598f/2000k/hls/ad' + i + '.ts\n'
+  ).join('');
+  const sample = head + movie('a') + ad + disc + movie('b') + ad + disc + movie('c') + end;
+  const expected = head + movie('a') + disc + movie('b') + disc + movie('c') + end;
+  const absolute = (playlist: string) => playlist.replace(/^(?!#)(\S+\.ts)$/gm, (_, uri) =>
+    'https://example.test' + (uri.startsWith('/') ? uri : '/20261203/main/2000k/hls/' + uri)
+  );
+  test('removes marked repeated groups for relative and absolute movie URLs', () => {
+    expect(stripAdSegments(sample)).toBe(expected);
+    expect(stripAdSegments(absolute(sample))).toBe(absolute(expected));
+    expect(stripAdSegments(expected)).toBe(expected);
+  });
+  test('preserves isolated, unmarked-relative, malformed, or live playlists', () => {
+    for (const playlist of [
+      head + movie('a') + ad + disc + movie('b') + end,
+      sample.split(marker).join(''),
+      sample.replace(marker, marker + '# unknown\n'),
+      sample.replace(end, ''),
+    ]) expect(stripAdSegments(playlist)).toBe(playlist);
+  });
+});
