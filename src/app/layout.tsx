@@ -183,6 +183,8 @@ export default async function RootLayout({
     bangumiApiBaseUrl =
       config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv';
     bangumiImageBaseUrl = config.SiteConfig.BangumiImageBaseUrl || '';
+    loginRequireTurnstile = config.SiteConfig.LoginRequireTurnstile || false;
+    turnstileSiteKey = config.SiteConfig.TurnstileSiteKey || '';
     // 自定义去广告代码版本号
     customAdFilterVersion = config.SiteConfig?.CustomAdFilterVersion || 0;
     // 漫画功能配置

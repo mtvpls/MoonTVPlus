@@ -151,7 +151,7 @@ const buttonStyles = {
     'px-3 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-400 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-md transition-colors',
 };
 
-const RETIRED_PERMISSIONS = new Set(['xiaoya','ai_ask','live','web_live','music','books']);
+const RETIRED_PERMISSIONS = new Set(['xiaoya','ai_ask','live','web_live','music','books','netdisk_search','magnet_search','magnet_save_private_library','netdisk_transfer','netdisk_temp_play','emby']);
 const ACTIVE_FEATURE_PERMISSION_OPTIONS = FEATURE_PERMISSION_OPTIONS.filter(option => !RETIRED_PERMISSIONS.has(option.key));
 const DEFAULT_GROUP_PERMISSIONS = ALL_FEATURE_PERMISSION_KEYS.filter(key => !RETIRED_PERMISSIONS.has(key));
 

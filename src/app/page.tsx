@@ -11,10 +11,6 @@ import {
 import Link from 'next/link';
 import { Suspense, useEffect, useState } from 'react';
 
-import {
-  BangumiCalendarData,
-  GetBangumiCalendarData,
-} from '@/lib/bangumi.client';
 import { getDoubanCategories } from '@/lib/douban.client';
 import { getTMDBImageUrl, TMDBItem } from '@/lib/tmdb.client';
 import { DoubanItem } from '@/lib/types';
@@ -45,16 +41,12 @@ function HomeClient() {
   const [hotVarietyShows, setHotVarietyShows] = useState<DoubanItem[]>([]);
   const [hotDuanju, setHotDuanju] = useState<any[]>([]);
   const [upcomingContent, setUpcomingContent] = useState<TMDBItem[]>([]);
-  const [bangumiCalendarData, setBangumiCalendarData] = useState<
-    BangumiCalendarData[]
-  >([]);
   const [loading, setLoading] = useState(true);
   const { announcement, announcementDisplayMode } = useSite();
   // 首页模块配置状态
   const [homeModules, setHomeModules] = useState<HomeModule[]>([
     { id: 'hotMovies', name: '热门电影', enabled: true, order: 0 },
     { id: 'hotDuanju', name: '热播短剧', enabled: true, order: 1 },
-    { id: 'bangumiCalendar', name: '新番放送', enabled: true, order: 2 },
     { id: 'hotTvShows', name: '热门剧集', enabled: true, order: 3 },
     { id: 'hotVarietyShows', name: '热门综艺', enabled: true, order: 4 },
     { id: 'upcomingContent', name: '即将上映', enabled: true, order: 5 },
@@ -248,7 +240,7 @@ function HomeClient() {
     const savedHomeModules = localStorage.getItem('homeModules');
     if (savedHomeModules) {
       try {
-        setHomeModules(JSON.parse(savedHomeModules));
+        setHomeModules(JSON.parse(savedHomeModules).filter((module:HomeModule)=>module.id!=='bangumiCalendar'));
       } catch (error) {
         console.error('解析首页模块配置失败:', error);
       }
@@ -367,14 +359,12 @@ function HomeClient() {
     const moviesCache = getCache('homepage_movies');
     const tvShowsCache = getCache('homepage_tvshows');
     const varietyCache = getCache('homepage_variety');
-    const bangumiCache = getCache('homepage_bangumi');
     const duanjuCache = getCache('homepage_duanju');
     const upcomingCache = getCache('homepage_upcoming');
 
     if (moviesCache?.data) setHotMovies(moviesCache.data);
     if (tvShowsCache?.data) setHotTvShows(tvShowsCache.data);
     if (varietyCache?.data) setHotVarietyShows(varietyCache.data);
-    if (bangumiCache?.data) setBangumiCalendarData(bangumiCache.data);
     if (duanjuCache?.data) setHotDuanju(duanjuCache.data);
     if (upcomingCache?.data) setUpcomingContent(upcomingCache.data);
 
@@ -382,7 +372,6 @@ function HomeClient() {
       moviesCache ||
       tvShowsCache ||
       varietyCache ||
-      bangumiCache ||
       duanjuCache ||
       upcomingCache;
     if (hasCache) setLoading(false);
@@ -394,8 +383,6 @@ function HomeClient() {
       tvShowsCache.expired ||
       !varietyCache ||
       varietyCache.expired ||
-      !bangumiCache ||
-      bangumiCache.expired ||
       !duanjuCache ||
       duanjuCache.expired ||
       !upcomingCache ||
@@ -408,7 +395,6 @@ function HomeClient() {
             moviesData,
             tvShowsData,
             varietyShowsData,
-            bangumiCalendarData,
           ] = await Promise.all([
             getDoubanCategories({
               kind: 'movie',
@@ -434,10 +420,6 @@ function HomeClient() {
               console.error('获取热门综艺数据失败:', error);
               return null;
             }),
-            GetBangumiCalendarData().catch((error) => {
-              console.error('获取新番放送数据失败:', error);
-              return [];
-            }),
           ]);
 
           if (moviesData?.code === 200) {
@@ -457,10 +439,6 @@ function HomeClient() {
             if (varietyShowsData.list && varietyShowsData.list.length > 0) {
               setCache('homepage_variety', varietyShowsData.list);
             }
-          }
-          setBangumiCalendarData(bangumiCalendarData);
-          if (bangumiCalendarData && bangumiCalendarData.length > 0) {
-            setCache('homepage_bangumi', bangumiCalendarData);
           }
 
           try {
@@ -622,79 +600,6 @@ function HomeClient() {
                       />
                     </div>
                   ))}
-            </ScrollableRow>
-          </section>
-        );
-
-      case 'bangumiCalendar':
-        return (
-          <section key='bangumiCalendar' className='mb-8'>
-            <div className='mb-4 flex items-center justify-between'>
-              <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                新番放送
-              </h2>
-              <Link
-                href='/douban?type=anime'
-                className='flex items-center text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
-              >
-                查看更多
-                <ChevronRight className='w-4 h-4 ml-1' />
-              </Link>
-            </div>
-            <ScrollableRow>
-              {loading
-                ? Array.from({ length: 8 }).map((_, index) => (
-                    <div
-                      key={index}
-                      className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'
-                    >
-                      <div className='relative aspect-[2/3] w-full overflow-hidden rounded-lg bg-gray-200 animate-pulse dark:bg-gray-800'>
-                        <div className='absolute inset-0 bg-gray-300 dark:bg-gray-700'></div>
-                      </div>
-                      <div className='mt-2 h-4 bg-gray-200 rounded animate-pulse dark:bg-gray-800'></div>
-                    </div>
-                  ))
-                : (() => {
-                    const today = new Date();
-                    const weekdays = [
-                      'Sun',
-                      'Mon',
-                      'Tue',
-                      'Wed',
-                      'Thu',
-                      'Fri',
-                      'Sat',
-                    ];
-                    const currentWeekday = weekdays[today.getDay()];
-                    const todayAnimes =
-                      bangumiCalendarData
-                        .find((item) => item.weekday.en === currentWeekday)
-                        ?.items.filter((anime) => anime.images) || [];
-
-                    return todayAnimes.map((anime, index) => (
-                      <div
-                        key={`${anime.id}-${index}`}
-                        className='min-w-[96px] w-24 sm:min-w-[180px] sm:w-44'
-                      >
-                        <VideoCard
-                          from='douban'
-                          title={anime.name_cn || anime.name}
-                          poster={
-                            anime.images?.large ||
-                            anime.images?.common ||
-                            anime.images?.medium ||
-                            anime.images?.small ||
-                            anime.images?.grid ||
-                            ''
-                          }
-                          douban_id={anime.id}
-                          rate={anime.rating?.score?.toFixed(1) || ''}
-                          year={anime.air_date?.split('-')?.[0] || ''}
-                          isBangumi={true}
-                        />
-                      </div>
-                    ));
-                  })()}
             </ScrollableRow>
           </section>
         );

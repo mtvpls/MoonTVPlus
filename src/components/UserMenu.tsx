@@ -45,10 +45,8 @@ import {
   LOCAL_SETTINGS_SYNC_LAST_PULL_KEY,
   type LocalSettingsPayload,
 } from '@/lib/local-settings-sync';
-import { clearBangumiImageFallbackCache } from '@/lib/utils';
 import { CURRENT_VERSION } from '@/lib/version';
 import { UpdateStatus } from '@/lib/version_check';
-import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import { DeviceManagementPanel } from './DeviceManagementPanel';
 import { DownloadManagementPanel } from './DownloadManagementPanel';
@@ -167,17 +165,6 @@ export const UserMenu: React.FC = () => {
   );
   const [doubanDataSourceBackup, setDoubanDataSourceBackup] =
     useState('direct');
-  const [animeDataSource, setAnimeDataSource] = useState('direct');
-  const [animeDataSourceBackup, setAnimeDataSourceBackup] =
-    useState('server-proxy');
-  const [animeCustomBaseUrl, setAnimeCustomBaseUrl] = useState('');
-  const [animeImageBaseUrl, setAnimeImageBaseUrl] = useState('');
-  const {
-    preview: bangumiProxyScriptPreview,
-    handleToggle: handleBangumiProxyScriptToggle,
-    copyScript: copyBangumiProxyScript,
-    copyLabel: bangumiProxyScriptCopyLabel,
-  } = useBangumiProxyScript();
   const [doubanImageProxyType, setDoubanImageProxyType] = useState(
     'cmliussss-cdn-tencent'
   );
@@ -189,9 +176,6 @@ export const UserMenu: React.FC = () => {
     useState('');
   const [isDoubanDropdownOpen, setIsDoubanDropdownOpen] = useState(false);
   const [isDoubanBackupDropdownOpen, setIsDoubanBackupDropdownOpen] =
-    useState(false);
-  const [isAnimeDropdownOpen, setIsAnimeDropdownOpen] = useState(false);
-  const [isAnimeBackupDropdownOpen, setIsAnimeBackupDropdownOpen] =
     useState(false);
   const [isDoubanImageProxyDropdownOpen, setIsDoubanImageProxyDropdownOpen] =
     useState(false);
@@ -245,16 +229,6 @@ export const UserMenu: React.FC = () => {
   // 折叠面板状态
   const [isDoubanSectionOpen, setIsDoubanSectionOpen] = useState(false);
 
-  const defaultAnimeCustomBaseUrl =
-    typeof window !== 'undefined'
-      ? ((window as any).RUNTIME_CONFIG?.BANGUMI_CUSTOM_BASE_URL as string) ||
-        ''
-      : '';
-  const defaultAnimeImageBaseUrl =
-    typeof window !== 'undefined'
-      ? ((window as any).RUNTIME_CONFIG
-          ?.BANGUMI_CUSTOM_IMAGE_BASE_URL as string) || ''
-      : '';
 
   // TMDB 图片设置（默认取站点配置的 TMDB 图片默认地址，用户可本地覆盖）
   const [tmdbImageBaseUrl, setTmdbImageBaseUrl] = useState(
@@ -290,7 +264,6 @@ export const UserMenu: React.FC = () => {
   const defaultHomeModules: HomeModule[] = [
     { id: 'hotMovies', name: '热门电影', enabled: true, order: 0 },
     { id: 'hotDuanju', name: '热播短剧', enabled: true, order: 1 },
-    { id: 'bangumiCalendar', name: '新番放送', enabled: true, order: 2 },
     { id: 'hotTvShows', name: '热门剧集', enabled: true, order: 3 },
     { id: 'hotVarietyShows', name: '热门综艺', enabled: true, order: 4 },
     { id: 'upcomingContent', name: '即将上映', enabled: true, order: 5 },
@@ -324,13 +297,6 @@ export const UserMenu: React.FC = () => {
     },
     { value: 'cmliussss-cdn-ali', label: '豆瓣 CDN By CMLiussss（阿里云）' },
     { value: 'custom', label: '自定义代理' },
-  ];
-
-  const animeDataSourceOptions = [
-    { value: 'direct', label: '直连（浏览器直连 Bangumi）' },
-    { value: 'server-proxy', label: '服务器代理（由服务器访问 Bangumi）' },
-    { value: 'sakura', label: '镜像站（bgm.lat）' },
-    { value: 'custom-baseurl', label: '自定义 Base URL' },
   ];
 
   // 豆瓣图片代理选项
@@ -542,22 +508,6 @@ export const UserMenu: React.FC = () => {
       );
       setDoubanProxyUrlBackup(savedDoubanProxyUrlBackup || '');
 
-      const savedAnimeDataSource = localStorage.getItem('animeDataSource');
-      const defaultAnimeDataSource =
-        (window as any).RUNTIME_CONFIG?.BANGUMI_DATA_SOURCE || 'direct';
-      setAnimeDataSource(savedAnimeDataSource || defaultAnimeDataSource);
-
-      const savedAnimeDataSourceBackup = localStorage.getItem(
-        'animeDataSourceBackup'
-      );
-      setAnimeDataSourceBackup(savedAnimeDataSourceBackup || 'server-proxy');
-
-      const savedAnimeCustomBaseUrl =
-        localStorage.getItem('animeCustomBaseUrl');
-      setAnimeCustomBaseUrl(savedAnimeCustomBaseUrl || '');
-
-      const savedAnimeImageBaseUrl = localStorage.getItem('animeImageBaseUrl');
-      setAnimeImageBaseUrl(savedAnimeImageBaseUrl || '');
 
       const savedDoubanImageProxyType = localStorage.getItem(
         'doubanImageProxyType'
@@ -737,7 +687,7 @@ export const UserMenu: React.FC = () => {
       const savedHomeModules = localStorage.getItem('homeModules');
       if (savedHomeModules !== null) {
         try {
-          setHomeModules(JSON.parse(savedHomeModules));
+          setHomeModules(JSON.parse(savedHomeModules).filter((module:{id:string})=>module.id!=='bangumiCalendar'));
         } catch (error) {
           console.error('解析首页模块配置失败:', error);
         }
@@ -947,39 +897,6 @@ export const UserMenu: React.FC = () => {
     }
   }, [isDoubanBackupDropdownOpen]);
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (isAnimeDropdownOpen) {
-        const target = event.target as Element;
-        if (!target.closest('[data-dropdown="anime-datasource"]')) {
-          setIsAnimeDropdownOpen(false);
-        }
-      }
-    };
-
-    if (isAnimeDropdownOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () =>
-        document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [isAnimeDropdownOpen]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (isAnimeBackupDropdownOpen) {
-        const target = event.target as Element;
-        if (!target.closest('[data-dropdown="anime-datasource-backup"]')) {
-          setIsAnimeBackupDropdownOpen(false);
-        }
-      }
-    };
-
-    if (isAnimeBackupDropdownOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () =>
-        document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [isAnimeBackupDropdownOpen]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1478,46 +1395,6 @@ export const UserMenu: React.FC = () => {
     }
   };
 
-  const handleAnimeDataSourceChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeDataSource(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeDataSource', value);
-    }
-  };
-
-  const handleAnimeDataSourceBackupChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeDataSourceBackup(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeDataSourceBackup', value);
-    }
-  };
-
-  const handleAnimeCustomBaseUrlChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeCustomBaseUrl(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeCustomBaseUrl', value);
-    }
-  };
-
-  const handleAnimeImageBaseUrlChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeImageBaseUrl(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeImageBaseUrl', value);
-    }
-  };
-
-  const handleCopyBangumiProxyScript = async () => {
-    try {
-      await copyBangumiProxyScript();
-    } catch (error) {
-      console.error('复制 Bangumi Workers 脚本失败:', error);
-    }
-  };
-
   const handleDoubanImageProxyTypeChange = (value: string) => {
     setDoubanImageProxyType(value);
     if (typeof window !== 'undefined') {
@@ -1760,10 +1637,6 @@ export const UserMenu: React.FC = () => {
       (window as any).RUNTIME_CONFIG?.DOUBAN_IMAGE_PROXY || '';
     const defaultFluidSearch =
       (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
-    const defaultAnimeDataSource =
-      (window as any).RUNTIME_CONFIG?.BANGUMI_DATA_SOURCE || 'direct';
-    const defaultAnimeBaseUrl = '';
-    const defaultAnimeImageBaseUrl = '';
 
     setDefaultAggregateSearch(true);
     setSaveLivePlayRecords(false);
@@ -1778,10 +1651,6 @@ export const UserMenu: React.FC = () => {
     setDoubanDataSource(defaultDoubanProxyType);
     setDoubanDataSourceBackup('direct');
     setDoubanProxyUrlBackup('');
-    setAnimeDataSource(defaultAnimeDataSource);
-    setAnimeDataSourceBackup('server-proxy');
-    setAnimeCustomBaseUrl(defaultAnimeBaseUrl);
-    setAnimeImageBaseUrl(defaultAnimeImageBaseUrl);
     setDoubanImageProxyType(defaultDoubanImageProxyType);
     setDoubanImageProxyUrl(defaultDoubanImageProxyUrl);
     setDoubanImageProxyTypeBackup('server');
@@ -1819,10 +1688,6 @@ export const UserMenu: React.FC = () => {
       localStorage.setItem('doubanDataSource', defaultDoubanProxyType);
       localStorage.setItem('doubanDataSourceBackup', 'direct');
       localStorage.setItem('doubanProxyUrlBackup', '');
-      localStorage.setItem('animeDataSource', defaultAnimeDataSource);
-      localStorage.setItem('animeDataSourceBackup', 'server-proxy');
-      localStorage.setItem('animeCustomBaseUrl', defaultAnimeBaseUrl);
-      localStorage.setItem('animeImageBaseUrl', defaultAnimeImageBaseUrl);
       localStorage.setItem('doubanImageProxyType', defaultDoubanImageProxyType);
       localStorage.setItem('doubanImageProxyUrl', defaultDoubanImageProxyUrl);
       localStorage.setItem('doubanImageProxyTypeBackup', 'server');
@@ -1976,20 +1841,6 @@ export const UserMenu: React.FC = () => {
       case 'doubanProxyUrlBackup':
         setDoubanProxyUrlBackup('');
         break;
-      case 'animeDataSource':
-        setAnimeDataSource(
-          (window as any).RUNTIME_CONFIG?.BANGUMI_DATA_SOURCE || 'direct'
-        );
-        break;
-      case 'animeDataSourceBackup':
-        setAnimeDataSourceBackup('server-proxy');
-        break;
-      case 'animeCustomBaseUrl':
-        setAnimeCustomBaseUrl('');
-        break;
-      case 'animeImageBaseUrl':
-        setAnimeImageBaseUrl('');
-        break;
       case 'doubanImageProxyType':
         setDoubanImageProxyType(
           (window as any).RUNTIME_CONFIG?.DOUBAN_IMAGE_PROXY_TYPE ||
@@ -2139,18 +1990,6 @@ export const UserMenu: React.FC = () => {
           break;
         case 'doubanProxyUrlBackup':
           setDoubanProxyUrlBackup(value);
-          break;
-        case 'animeDataSource':
-          setAnimeDataSource(value);
-          break;
-        case 'animeDataSourceBackup':
-          setAnimeDataSourceBackup(value);
-          break;
-        case 'animeCustomBaseUrl':
-          setAnimeCustomBaseUrl(value);
-          break;
-        case 'animeImageBaseUrl':
-          setAnimeImageBaseUrl(value);
           break;
         case 'doubanImageProxyType':
           setDoubanImageProxyType(value);
@@ -3243,233 +3082,6 @@ export const UserMenu: React.FC = () => {
                     />
                   </div>
 
-                  {/* 分割线 */}
-                  <div className='border-t border-gray-200 dark:border-gray-700'></div>
-
-                  {/* 动漫数据源设置 */}
-                  <div className='space-y-4'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        动漫数据源
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        用于 Bangumi
-                        新番放送和番剧详情；默认主源直连，备用源服务器代理。
-                      </p>
-                    </div>
-
-                    <div className='grid gap-3 md:grid-cols-2'>
-                      <div className='space-y-2'>
-                        <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                          主数据源
-                        </label>
-                        <div
-                          className='relative'
-                          data-dropdown='anime-datasource'
-                        >
-                          <button
-                            type='button'
-                            onClick={() =>
-                              setIsAnimeDropdownOpen(!isAnimeDropdownOpen)
-                            }
-                            className='w-full px-3 py-2.5 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 shadow-sm hover:border-gray-400 dark:hover:border-gray-500 text-left'
-                          >
-                            {
-                              animeDataSourceOptions.find(
-                                (option) => option.value === animeDataSource
-                              )?.label
-                            }
-                          </button>
-                          <div className='absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none'>
-                            <ChevronDown
-                              className={`w-4 h-4 text-gray-400 dark:text-gray-500 transition-transform duration-200 ${
-                                isAnimeDropdownOpen ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </div>
-                          {isAnimeDropdownOpen && (
-                            <div className='absolute z-50 w-full mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg shadow-lg max-h-60 overflow-auto'>
-                              {animeDataSourceOptions.map((option) => (
-                                <button
-                                  key={option.value}
-                                  type='button'
-                                  onClick={() => {
-                                    handleAnimeDataSourceChange(option.value);
-                                    setIsAnimeDropdownOpen(false);
-                                  }}
-                                  className={`w-full px-3 py-2.5 text-left text-sm transition-colors duration-150 flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                                    animeDataSource === option.value
-                                      ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400'
-                                      : 'text-gray-900 dark:text-gray-100'
-                                  }`}
-                                >
-                                  <span className='truncate'>
-                                    {option.label}
-                                  </span>
-                                  {animeDataSource === option.value && (
-                                    <Check className='w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0 ml-2' />
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className='space-y-2'>
-                        <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                          备用数据源
-                        </label>
-                        <div
-                          className='relative'
-                          data-dropdown='anime-datasource-backup'
-                        >
-                          <button
-                            type='button'
-                            onClick={() =>
-                              setIsAnimeBackupDropdownOpen(
-                                !isAnimeBackupDropdownOpen
-                              )
-                            }
-                            className='w-full px-3 py-2.5 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 shadow-sm hover:border-gray-400 dark:hover:border-gray-500 text-left'
-                          >
-                            {
-                              animeDataSourceOptions.find(
-                                (option) =>
-                                  option.value === animeDataSourceBackup
-                              )?.label
-                            }
-                          </button>
-                          <div className='absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none'>
-                            <ChevronDown
-                              className={`w-4 h-4 text-gray-400 dark:text-gray-500 transition-transform duration-200 ${
-                                isAnimeBackupDropdownOpen ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </div>
-                          {isAnimeBackupDropdownOpen && (
-                            <div className='absolute z-50 w-full mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg shadow-lg max-h-60 overflow-auto'>
-                              {animeDataSourceOptions.map((option) => (
-                                <button
-                                  key={option.value}
-                                  type='button'
-                                  onClick={() => {
-                                    handleAnimeDataSourceBackupChange(
-                                      option.value
-                                    );
-                                    setIsAnimeBackupDropdownOpen(false);
-                                  }}
-                                  className={`w-full px-3 py-2.5 text-left text-sm transition-colors duration-150 flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                                    animeDataSourceBackup === option.value
-                                      ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400'
-                                      : 'text-gray-900 dark:text-gray-100'
-                                  }`}
-                                >
-                                  <span className='truncate'>
-                                    {option.label}
-                                  </span>
-                                  {animeDataSourceBackup === option.value && (
-                                    <Check className='w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0 ml-2' />
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {(animeDataSource === 'custom-baseurl' ||
-                      animeDataSourceBackup === 'custom-baseurl') && (
-                      <div className='space-y-2'>
-                        <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                          动漫自定义 Base URL
-                        </label>
-                        <input
-                          type='text'
-                          className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                          placeholder={
-                            defaultAnimeCustomBaseUrl ||
-                            '例如: https://api.bgm.tv 或 https://bangumi-proxy.example.com'
-                          }
-                          value={animeCustomBaseUrl}
-                          onChange={(e) =>
-                            handleAnimeCustomBaseUrlChange(e.target.value)
-                          }
-                        />
-                        {!animeCustomBaseUrl.trim() && (
-                          <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-                            {defaultAnimeCustomBaseUrl
-                              ? `未填写时使用站点默认地址：${defaultAnimeCustomBaseUrl}`
-                              : '未填写时自定义 Base URL 会自动按 Bangumi 官方直连处理。'}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    <div className='space-y-2'>
-                      <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                        动漫图片 Base URL
-                      </label>
-                      <input
-                        type='text'
-                        className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                        placeholder={
-                          defaultAnimeImageBaseUrl ||
-                          '例如: https://proxy.example.com'
-                        }
-                        value={animeImageBaseUrl}
-                        onChange={(e) =>
-                          handleAnimeImageBaseUrlChange(e.target.value)
-                        }
-                      />
-                      {!animeImageBaseUrl.trim() && (
-                        <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-                          {defaultAnimeImageBaseUrl
-                            ? `未填写时使用站点默认图片地址：${defaultAnimeImageBaseUrl}`
-                            : '未填写时使用原始图片地址。'}
-                        </p>
-                      )}
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        用于替换 Bangumi
-                        图片域名。只需填写基础部分，不需要填写完整图片路径。
-                      </p>
-                    </div>
-
-                    <details
-                      onToggle={handleBangumiProxyScriptToggle}
-                      className='group rounded-lg border border-green-200 bg-green-50/60 p-3 dark:border-green-900/50 dark:bg-green-900/10'
-                    >
-                      <summary className='flex cursor-pointer list-none items-center justify-between gap-2'>
-                        <div className='min-w-0'>
-                          <label className='text-xs font-medium text-gray-700 dark:text-gray-300'>
-                            Bangumi Cloudflare Workers 代理脚本
-                          </label>
-                          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                            复制后粘贴到 Cloudflare Workers，部署地址可填入上方
-                            Base URL。
-                          </p>
-                        </div>
-                        <div className='flex shrink-0 items-center gap-2'>
-                          <button
-                            type='button'
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              handleCopyBangumiProxyScript();
-                            }}
-                            className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-green-700'
-                          >
-                            <Copy className='h-3.5 w-3.5' />
-                            {bangumiProxyScriptCopyLabel}
-                          </button>
-                          <ChevronDown className='h-4 w-4 text-green-600 transition-transform group-open:rotate-180 dark:text-green-400' />
-                        </div>
-                      </summary>
-                      <pre className='mt-3 max-h-40 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-300'>
-                        <code>{bangumiProxyScriptPreview}</code>
-                      </pre>
-                    </details>
-                  </div>
                 </div>
               )}
             </div>
