@@ -31,7 +31,8 @@ export async function GET(request: NextRequest) {
     if (!task) {
       task = (async () => {
         const { SiteConfig: site } = await getConfig();
-        if (!site.TMDBApiKey) throw new Error('TMDB API Key 未配置');
+        const apiKey = site.TMDBApiKey;
+        if (!apiKey) throw new Error('TMDB API Key 未配置');
         const params = { ...category.params };
         if (key === 'newAnime') {
           const recent = new Date();
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest) {
           params['first_air_date.gte'] = recent.toISOString().slice(0, 10);
           params['first_air_date.lte'] = new Date().toISOString().slice(0, 10);
         }
-        const fetchPage = (n: number) => getTVCinemaPage(site.TMDBApiKey, category.path, params, n, site.TMDBProxy, site.TMDBReverseProxy);
+        const fetchPage = (n: number) => getTVCinemaPage(apiKey, category.path, params, n, site.TMDBProxy, site.TMDBReverseProxy);
         const first = await fetchPage(page);
         const second = page < first.total_pages ? await fetchPage(page + 1) : null;
         const seen = new Set<string>();
