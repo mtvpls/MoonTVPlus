@@ -294,9 +294,23 @@ function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elem
   if (index < 0) return false;
   const entry = elements.find(el => shelf.contains(el) && el.dataset.tvCategoryEntry === 'true');
   if (entry) {
+    const cards = shelfCards(shelf, elements);
+    if (active === entry && direction === 'down') {
+      const target = findByFocusId(cards, shelfMemory.get(window.location.pathname + ':' + shelf.dataset.tvShelf)) || cards[0];
+      if (target) focusElement(target, true);
+      return true;
+    }
+    if (active !== entry && direction === 'up') {
+      focusElement(entry, true);
+      return true;
+    }
     const next = shelves[index + (direction === 'down' ? 1 : -1)];
     if (next) {
-      const target = elements.find(el => next.contains(el) && el.dataset.tvCategoryEntry === 'true') || shelfCards(next, elements)[0];
+      const nextCards = shelfCards(next, elements);
+      const nextEntry = elements.find(el => next.contains(el) && el.dataset.tvCategoryEntry === 'true');
+      const target = direction === 'up'
+        ? findByFocusId(nextCards, shelfMemory.get(window.location.pathname + ':' + next.dataset.tvShelf)) || nextCards[0] || nextEntry
+        : nextEntry || nextCards[0];
       if (target) focusElement(target, true);
     } else if (direction === 'up') {
       const hero = elements.find(el => el.dataset.tvFocusId === 'cinema-featured');

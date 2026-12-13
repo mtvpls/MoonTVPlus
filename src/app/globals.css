@@ -1358,7 +1358,7 @@ html.fourutv-ten-foot .cinema-nav-item:focus,
 html.fourutv-ten-foot .cinema-nav-item.tv-focused { background: transparent; box-shadow: none; outline: none !important; color: white; }
 html.fourutv-ten-foot .cinema-nav-item:focus .cinema-nav-label { transform: scale(1.15); }
 
-/* TV focus frames remain transparent. */
-html.fourutv-ten-foot .cinema-nav-item[aria-current='page'] { outline: 2px solid rgba(255,255,255,.55) !important; outline-offset: -3px; }
-html.fourutv-ten-foot .cinema-nav-item:focus, html.fourutv-ten-foot .cinema-nav-item.tv-focused { outline: 3px solid white !important; outline-offset: -3px; background: transparent; }
+/* Transparent rail with filled active and focused navigation tiles. */
+html.fourutv-ten-foot .cinema-nav-item[aria-current='page'] { background: #283b4b; outline: 2px solid rgba(255,255,255,.55) !important; outline-offset: -3px; }
+html.fourutv-ten-foot .cinema-nav-item:focus, html.fourutv-ten-foot .cinema-nav-item.tv-focused { outline: 3px solid white !important; outline-offset: -3px; background: #405d75; }
 html.fourutv-ten-foot .cinema-category-entry:focus { outline: 3px solid white !important; outline-offset: 2px; background: transparent; }
