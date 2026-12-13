@@ -358,7 +358,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 }) => {
   const router = useRouter();
   const { resolvedTheme } = useTheme();
-  const useLightTextOnBackdrop = prefersLightTextOnBackdrop && resolvedTheme === 'dark';
+  const [themeMounted, setThemeMounted] = useState(false);
+  useEffect(() => setThemeMounted(true), []);
+  const useLightTextOnBackdrop = themeMounted && prefersLightTextOnBackdrop && resolvedTheme === 'dark';
   const mutedTextClass = useLightTextOnBackdrop
     ? 'text-white/80'
     : 'text-gray-600 dark:text-gray-300';
