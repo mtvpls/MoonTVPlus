@@ -167,10 +167,10 @@ export default function TVHomeClient() {
     async function load() {
       if (refreshing) return;
       refreshing = true;
-      const prior = memoryRows.filter(row => typeof row.updatedAt === 'number' && Date.now() - row.updatedAt < 30 * 60000);
+      const prior = memoryRows.filter(row => typeof row.updatedAt === 'number' && Date.now() - row.updatedAt < 24 * 3600000);
       const due = HOME_CINEMA_KEYS.filter(key => {
         const row = prior.find(s => s.category === key);
-        return !row || Date.now() - (row.updatedAt || 0) >= Math.min(cinemaCatalogue(key)?.ttl || 3600, 900) * 1000;
+        return !row || Date.now() - (row.updatedAt || 0) >= Math.max(cinemaCatalogue(key)?.ttl || 3600, 1800) * 1000;
       });
       const [records, favorites, recommendations] = await Promise.all([
         getAllPlayRecords().catch(() => ({})),
@@ -179,7 +179,7 @@ export default function TVHomeClient() {
           if (!alive) return;
           setSections(current => [...current.filter(row => !row.category), ...HOME_CINEMA_KEYS.flatMap(key => { const row = rows.find(s => s.category === key) || prior.find(s => s.category === key); return row ? [row] : []; })]);
           setLoading(false);
-        }),
+        }, () => alive),
       ]);
       if (!alive) return;
 
@@ -213,11 +213,11 @@ export default function TVHomeClient() {
       refreshing = false;
     }
     const refresh = () => {
-      if (!document.hidden && Date.now() - lastRefresh.current >= 5 * 60000) void load();
+      if (!document.hidden && Date.now() - lastRefresh.current >= 30 * 60000) void load();
     };
     void load();
     window.addEventListener('4utv:foreground', refresh);
-    const interval = window.setInterval(refresh, 5 * 60000);
+    const interval = window.setInterval(refresh, 30 * 60000);
     return () => {
       alive = false;
       window.removeEventListener('4utv:foreground', refresh);

@@ -3,7 +3,7 @@
 import { ChevronRight, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { loadCinemaPage } from '@/lib/tv-cinema.client';
 
 import TVCard, { TVCardMenuHandler } from './TVCard';
@@ -45,7 +45,7 @@ export default function TVRow({
     setLoadingMore(false);
     return () => { generation.current++; };
   }, [rowKey, section.updatedAt, section.nextPage, section.items.length]);
-  const items = [...section.items, ...extra].filter((item, index, list) => list.findIndex(x => x.id === item.id) === index);
+  const items = useMemo(() => { const seen = new Set<string>(); return [...section.items, ...extra].filter(item => { if (seen.has(item.id)) return false; seen.add(item.id); return true; }); }, [section.items, extra]);
   useEffect(() => {
     revealedRows.set(rowKey, Math.min(visibleCount, section.items.length));
     if (revealedRows.size > 200) { const first = revealedRows.keys().next().value; if (first !== undefined) revealedRows.delete(first); }
@@ -90,7 +90,7 @@ export default function TVRow({
         <div>
           <h2 className='text-xl font-semibold leading-7 text-[#ededed] lg:text-2xl'>
             {section.category || section.href ? (
-              <Link href={section.category ? '/tv/category/' + encodeURIComponent(section.category) : section.href!}
+              <Link prefetch={false} href={section.category ? '/tv/category/' + encodeURIComponent(section.category) : section.href!}
                 data-tv-shelf-action='true' data-tv-category-entry='true'
                 data-tv-focus-id={'category:' + (section.category || section.title)}
                 className='tv-focusable cinema-category-entry inline-flex items-center gap-4 rounded-lg px-3 py-2 text-white'>
@@ -117,7 +117,7 @@ export default function TVRow({
             onMenu={onItemMenu}
             onPreview={(selected) => {
               onPreview?.(selected);
-              if (section.category && index >= Math.min(visibleCount, items.length) - 3) void showMore();
+              if (section.category && visibleCount < items.length && index >= visibleCount - 3) void showMore();
             }}
           />
         ))}

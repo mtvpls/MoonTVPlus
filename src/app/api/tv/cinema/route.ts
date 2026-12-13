@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
-import { getTVCinemaPage, getTMDBImageUrl, getGenreNames } from '@/lib/tmdb.client';
+import { getTVCinemaPage, getTMDBImageUrl } from '@/lib/tmdb.client';
 import { cinemaCatalogue } from '@/lib/tv-cinema-catalogue';
 import type { TVItem } from '@/components/tv/types';
 
@@ -17,13 +17,13 @@ export async function GET(request: NextRequest) {
   const key = request.nextUrl.searchParams.get('category') || '';
   const category = cinemaCatalogue(key);
   const page = Number(request.nextUrl.searchParams.get('page') || '1');
-  if (!category || !Number.isInteger(page) || page < 1 || page > 49 || page % 2 !== 1) {
+  if (!category || !Number.isInteger(page) || page < 1 || page > 50 || category.douban) {
     return NextResponse.json({ error: '无效的推荐分类或页码' }, { status: 400 });
   }
   const cacheKey = key + ':' + page;
   const hit = cache.get(cacheKey);
   const reply = (value: Payload) => NextResponse.json(value, {
-    headers: { 'Cache-Control': 'private, max-age=60' },
+    headers: { 'Cache-Control': 'private, max-age=300' },
   });
   if (hit && hit.expires > Date.now()) return reply(hit.value);
   try {
@@ -42,10 +42,9 @@ export async function GET(request: NextRequest) {
         }
         const fetchPage = (n: number) => getTVCinemaPage(apiKey, category.path, params, n, site.TMDBProxy, site.TMDBReverseProxy);
         const first = await fetchPage(page);
-        const second = page < first.total_pages ? await fetchPage(page + 1) : null;
         const seen = new Set<string>();
         const items: TVItem[] = [];
-        for (const item of [...first.results, ...(second?.results || [])]) {
+        for (const item of first.results) {
           const kind = category.kind === 'all' ? item.media_type : category.kind;
           if ((kind !== 'movie' && kind !== 'tv') || item.adult || !item.id || !item.poster_path) continue;
           const title = kind === 'movie' ? item.title : item.name;
@@ -58,15 +57,12 @@ export async function GET(request: NextRequest) {
           items.push({
             id, title, type: kind, year,
             poster: getTMDBImageUrl(item.poster_path, 'w342'),
-            backdrop: getTMDBImageUrl(item.backdrop_path || null, 'w1280'),
-            overview: typeof item.overview === 'string' ? item.overview : '',
-            genres: getGenreNames(Array.isArray(item.genre_ids) ? item.genre_ids : [], 3),
             rate: Number(item.vote_average) > 0 ? Number(item.vote_average).toFixed(1) : undefined,
             href: '/tv/detail?title=' + encodeURIComponent(title) + '&stype=' + kind + (year ? '&year=' + encodeURIComponent(year) : ''),
           });
         }
         const value: Payload = {
-          items, nextPage: page + 2 <= Math.min(first.total_pages, 49) ? page + 2 : null,
+          items, nextPage: page + 1 <= Math.min(first.total_pages, 50) ? page + 1 : null,
           updatedAt: Date.now(),
         };
         if (cache.size >= 120) {

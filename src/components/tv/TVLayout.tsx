@@ -73,13 +73,14 @@ export default function TVLayout({
                   <Link
                     key={item.href}
                     href={item.href}
+                    prefetch={false}
                     onFocus={(event) => {
                       cancelNav();
                       if (active || !document.documentElement.classList.contains('fourutv-ten-foot')) return;
                       const target = event.currentTarget;
                       navTimer.current = window.setTimeout(() => {
                         if (document.activeElement === target) router.replace(item.href, { scroll: false });
-                      }, 250);
+                      }, 350);
                     }}
                     onBlur={cancelNav}
                     onClick={cancelNav}

@@ -107,7 +107,8 @@ export default function TVRemoteReceiver() {
         transports: ['websocket', 'polling'],
         reconnection: true,
         reconnectionDelay: 1000,
-        reconnectionDelayMax: 5000,
+        reconnectionDelayMax: 30000,
+        reconnectionAttempts: 8,
       });
     }
 
@@ -131,7 +132,12 @@ export default function TVRemoteReceiver() {
       );
     };
 
+    let lastState = '';
     const updateState = () => {
+      if (!socket.connected || document.hidden) return;
+      const state = window.location.pathname + '|' + document.title;
+      if (state === lastState) return;
+      lastState = state;
       socket.emit('tv-remote:tv-state', {
         deviceId: getDeviceId(),
         currentPath: window.location.pathname,
@@ -139,7 +145,9 @@ export default function TVRemoteReceiver() {
       });
     };
 
-    socket.on('connect', register);
+    const onConnect = () => { lastState = ''; register(); };
+    socket.on('connect', onConnect);
+    if (socket.connected) onConnect();
     socket.on('tv-remote:key', (command: TVRemoteKeyCommand) => {
       fireTVRemoteKey(command);
     });
@@ -147,7 +155,7 @@ export default function TVRemoteReceiver() {
       applyTVRemoteText(command);
     });
 
-    const interval = window.setInterval(updateState, 10000);
+    const interval = window.setInterval(updateState, 15000);
     const onVisibilityChange = () => {
       if (!document.hidden) updateState();
     };
@@ -162,7 +170,7 @@ export default function TVRemoteReceiver() {
       window.removeEventListener('hashchange', syncLocalRemoteUrl);
       window.removeEventListener('moontv:local-remote-key', onLocalRemoteKey);
       window.removeEventListener('moontv:local-remote-text', onLocalRemoteText);
-      socket.off('connect', register);
+      socket.off('connect', onConnect);
       socket.off('tv-remote:key');
       socket.off('tv-remote:text');
       receiverState.refCount = Math.max(0, receiverState.refCount - 1);

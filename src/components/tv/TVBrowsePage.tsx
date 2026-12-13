@@ -15,7 +15,7 @@ export default function TVBrowsePage({ title, sections }: { title: string; secti
     let alive = true;
     setLoading(true);
     setRows([]);
-    void loadCinemaSections(key.split(',') as CinemaKey[], result => { if (alive) { setRows(result); setLoading(false); } }).then(result => {
+    void loadCinemaSections(key.split(',') as CinemaKey[], result => { if (alive) { setRows(result); setLoading(false); } }, () => alive).then(result => {
       if (alive) { setRows(result); setLoading(false); }
     });
     return () => { alive = false; };
