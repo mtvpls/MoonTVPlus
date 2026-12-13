@@ -588,8 +588,16 @@ function TVPlayClient() {
     const timer = window.setInterval(() => {
       saveProgress();
     }, 20000);
+    const onHidden = () => {
+      if (document.hidden) saveProgress();
+    };
+    const onPageHide = () => saveProgress();
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
       saveProgress();
     };
   }, [detail, episodeIndex, title, startTime, loading]);
