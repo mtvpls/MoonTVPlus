@@ -39,6 +39,11 @@ export default function TVLayout({
   fullBleed?: boolean;
 }) {
   const pathname = usePathname();
+  useEffect(() => {
+    if (!showNav) return;
+    document.documentElement.classList.add('cinema-tv');
+    return () => document.documentElement.classList.remove('cinema-tv');
+  }, [showNav]);
 
   useEffect(() => {
     if (!showNav || pathname !== '/tv') return;
@@ -54,7 +59,7 @@ export default function TVLayout({
   }, [pathname, showNav]);
 
   return (
-    <main className='min-h-screen overflow-x-hidden bg-[#08090c] text-[#ededed]'>
+    <main className={`min-h-screen bg-[#08090c] text-[#ededed] ${showNav ? 'cinema-layout' : 'overflow-x-hidden'}`}>
       {showNav && (
         <header data-tv-side-nav='true'
           className='cinema-nav fixed inset-y-0 left-0 z-40 flex w-[88px] flex-col overflow-y-auto bg-[#090b0e] px-2 py-6'>
