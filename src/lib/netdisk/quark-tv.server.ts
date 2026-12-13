@@ -232,11 +232,14 @@ export async function diagnoseQuarkTVLinks(id:string){
     if(!/(^|\.)quark\.cn$/i.test(host)||url.port&&url.port!=='443')return {label,host,result:'非夸克域名，跳过服务端检测'};
     const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),6000);
     try{
-      const response=await fetch(candidate.url,{method:'GET',headers:{Range:'bytes=0-0'},redirect:'manual',signal:controller.signal,cache:'no-store'});
+      const response=await fetch(candidate.url,{method:'GET',headers:{Range:'bytes=0-1'},redirect:'manual',signal:controller.signal,cache:'no-store'});
       const mime=(response.headers.get('content-type')||'未知').split(';')[0].replace(/[^a-zA-Z0-9+./_-]/g,'').slice(0,80)||'未知';
       const status=response.status;
+      const range=response.headers.get('content-range')||'';
+      const length=response.headers.get('content-length')||'';
+      const validRange=/^bytes 0-1\/\d+$/.test(range)&&length==='2';
       try{await response.body?.cancel();}catch{}
-      return {label,host,result:'HTTP '+status+' · '+mime+(status===206?' · Range 正常':status===403?' · CDN 拒绝访问':status>=300&&status<400?' · 重定向（未跟随）':'')};
+      return {label,host,result:'HTTP '+status+' · '+mime+(status===206?(validRange?' · 双字节 Range 响应头正常':' · Range 响应头异常或不完整'):status===403?' · CDN 拒绝访问':status>=300&&status<400?' · 重定向（未跟随）':'')};
     }catch{return {label,host,result:controller.signal.aborted?'请求超时':'网络连接失败'};}
     finally{clearTimeout(timer);}
   }));

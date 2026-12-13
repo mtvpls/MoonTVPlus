@@ -275,6 +275,7 @@ function TVPlayClient() {
   const [playbackError, setPlaybackError] = useState(false);
   const [directDiagnostic,setDirectDiagnostic]=useState('');
   const [diagnosing,setDiagnosing]=useState(false);
+  const [nativeTest,setNativeTest]=useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [, setIsBuffering] = useState(false);
   const { favorited, toggleFavorite: updateFavorite } = useTVFavorite(
@@ -439,6 +440,7 @@ function TVPlayClient() {
       setError('');
       setPlaybackError(false);
       setDirectDiagnostic('');
+      setNativeTest(false);
       timeRef.current = { current: startTime, duration: 0 };
       setTime(timeRef.current);
       if (!detail.episodes?.[episodeIndex]) {
@@ -1201,8 +1203,10 @@ function TVPlayClient() {
               {error ||
                 '可以重试当前地址，或打开选集与线路面板切换播放源或线路。'}
             </p>
+            {nativeTest&&detail.source==='quark-personal'&&<QuarkNativeTest key={detail.id} id={detail.id}/>}
             {directDiagnostic&&<pre className='mt-4 whitespace-pre-wrap break-all text-left text-base text-neutral-300'>{directDiagnostic}</pre>}
             <div className='mt-8 flex flex-wrap justify-center gap-4'>
+              {process.env.NODE_ENV==='development'&&detail.source==='quark-personal'&&<button type='button' className='tv-focusable rounded-lg bg-[#303033] px-5 py-3 text-xl' onClick={()=>setNativeTest(v=>!v)}>{nativeTest?'关闭原生测试':'原生播放器测试'}</button>}
               {process.env.NODE_ENV==='development'&&detail.source==='quark-personal'&&<button type='button' disabled={diagnosing} className='tv-focusable rounded-lg bg-[#303033] px-5 py-3 text-xl' onClick={async()=>{setDiagnosing(true);setDirectDiagnostic('正在检测直链…');try{const res=await fetch('/api/netdisk/quark/personal?action=diagnose&id='+encodeURIComponent(detail.id),{cache:'no-store'});const data=await res.json();if(!res.ok)throw Error(data.error||'检测失败');setDirectDiagnostic(data.lines.map((line:{label:string;host:string;result:string})=>line.label+' · '+line.host+' · '+line.result).join('\n')||'没有可检测线路');}catch(e){setDirectDiagnostic(e instanceof Error?e.message:'检测失败');}finally{setDiagnosing(false);}}}>{diagnosing?'检测中…':'检测直链'}</button>}
               <button
                 autoFocus
@@ -1564,4 +1568,38 @@ export default function TVPlayPage() {
       <TVPlayClient />
     </Suspense>
   );
+}
+
+
+// Development-only diagnostic. The browser requests the authorized media URL
+// itself, without SamTV's player effects, autoplay, proxies or ad filters.
+function QuarkNativeTest({id}:{id:string}){
+  type Line={url:string;label:string;mediaType?:string};
+  const [lines,setLines]=useState<Line[]>([]);
+  const [index,setIndex]=useState(0);
+  const [message,setMessage]=useState('正在获取新直链…');
+  const [busy,setBusy]=useState(true);
+  useEffect(()=>{
+    let active=true;
+    const controller=new AbortController();
+    fetch('/api/netdisk/quark/personal?action=play&id='+encodeURIComponent(id),{cache:'no-store',signal:controller.signal})
+      .then(async res=>{const data=await res.json();if(!res.ok)throw Error(data.error||'获取地址失败');
+        const items:unknown[]=[data,...(Array.isArray(data.alternatives)?data.alternatives:[])];
+        const safe=items.filter((x):x is Line=>!!x&&typeof x==='object'&&'url' in x&&typeof x.url==='string'&&/^https:\/\//i.test(x.url)&&'label' in x&&typeof x.label==='string');
+        if(!safe.length)throw Error('未返回 HTTPS 播放线路');
+        if(active){setLines(safe);const preferred=safe.findIndex(x=>x.label!=='TV 原画');setIndex(preferred<0?0:preferred);setMessage('请点击视频控件播放，或切换线路。');}
+      }).catch(e=>{if(active)setMessage(e instanceof Error?e.message:'获取地址失败');}).finally(()=>{if(active)setBusy(false);});
+    return()=>{active=false;controller.abort();};
+  },[id]);
+  const line=lines[index];
+  return <section className='mt-4 rounded-lg border border-white/20 p-3 text-left space-y-3'>
+    <p className='text-lg font-medium'>浏览器原生直连测试 · 不经过 SamTV 播放器</p>
+    {lines.length>0&&<div className='flex flex-wrap gap-2'>{lines.map((item,i)=><button type='button' key={i} className={'tv-focusable rounded px-3 py-2 '+(index===i?'bg-blue-700':'bg-white/10')} onClick={()=>{setIndex(i);setMessage('请点击视频控件播放');}}>{item.label}</button>)}</div>}
+    {line&&<video key={index} src={line.url} controls playsInline preload='metadata' className='w-full max-h-52 bg-black'
+      onLoadedMetadata={e=>{const el=e.currentTarget;setMessage('已读取媒体元数据 · '+el.videoWidth+'×'+el.videoHeight+' · '+(Number.isFinite(el.duration)?Math.round(el.duration)+' 秒':'时长未知'));}}
+      onCanPlay={()=>setMessage('原生播放器已可播放，请点击播放键')}
+      onPlaying={()=>setMessage('原生播放器播放成功')}
+      onError={e=>setMessage('原生视频失败 · MEDIA_ERR '+(e.currentTarget.error?.code||'未知'))}/>}
+    <p role='status' className='text-base text-neutral-300'>{busy?'正在获取地址…':message}</p>
+  </section>;
 }
