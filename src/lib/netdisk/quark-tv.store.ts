@@ -10,7 +10,23 @@ export type TVState = {
   allowHttpBroker?: boolean; lastBrokerProtocol?: 'https' | 'http';
 };
 export type Snapshot = { rev:number; state:TVState };
-function database():D1Database|null {
+function localDevelopment(){
+  return process.env.NODE_ENV==='development'&&process.env.SAMTV_LOCAL_DEV==='1'&&process.env.NEXT_PUBLIC_STORAGE_TYPE==='d1'&&process.env.BUILD_TARGET!=='cloudflare'&&process.env.CF_PAGES!=='1';
+}
+let localAdapter:Pick<D1Database,'prepare'>|undefined;
+function localDatabase():Pick<D1Database,'prepare'>{
+  if(localAdapter)return localAdapter;
+  const path=process.env.SQLITE_DB_PATH;
+  if(!path)throw Error('TV_STORAGE_UNAVAILABLE');
+  const Database=require('better-sqlite3');
+  const {SQLiteAdapter}=require('@/lib/d1-adapter');
+  const db=new Database(path,{fileMustExist:true});
+  db.pragma('busy_timeout = 5000');
+  const adapter:Pick<D1Database,'prepare'>=new SQLiteAdapter(db);
+  localAdapter=adapter;return adapter;
+}
+function database():Pick<D1Database,'prepare'>|null {
+  if(localDevelopment())return localDatabase();
   try {return (getCloudflareContext().env as unknown as {DB?:D1Database}).DB || null;}
   catch{return null;}
 }
@@ -39,7 +55,7 @@ function redisClient():Redis|null{
   return new Redis({url,token,signal:()=>AbortSignal.timeout(8000)});
 }
 export function hasTVStorage(){return Boolean(database()||redisClient());}
-export function tvStorageKind(){return database()?'D1':redisClient()?'Upstash Redis':'unavailable';}
+export function tvStorageKind(){return localDevelopment()?'SQLite (local)':database()?'D1':redisClient()?'Upstash Redis':'unavailable';}
 
 async function readState():Promise<Snapshot|null>{
   const db=database();
