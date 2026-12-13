@@ -11,7 +11,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  ShieldOff,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -436,11 +435,7 @@ function TVPlayClient() {
     duration: number;
     delta: number;
   } | null>(null);
-  const [adFilterEnabled, setAdFilterEnabled] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    const saved = localStorage.getItem('enable_blockad');
-    return saved === null ? true : saved === 'true';
-  });
+  const adFilterEnabled = true;
   const [danmakuEnabled, setDanmakuEnabled] = useState(() => {
     if (typeof window === 'undefined') return true;
     const saved = loadDanmakuDisplayState();
@@ -1530,7 +1525,8 @@ function TVPlayClient() {
           onTime={onTime}
           command={toggleCommand}
           startTime={startTime}
-          onError={() => {
+          onError={(message) => {
+            setError(message || '');
             setPlaybackError(true);
             setShowEpisodes(false);
             setShowDanmakuSettings(false);
@@ -1804,21 +1800,6 @@ function TVPlayClient() {
                 className='h-[18px] w-[18px]'
               />
               弹幕设置
-            </button>
-            <button
-              aria-pressed={adFilterEnabled}
-              onClick={() => setAdFilterEnabled((v) => !v)}
-              data-tv-player-control
-              className={`tv-focusable flex cursor-pointer items-center gap-2 rounded-lg px-4 py-3 text-xl font-medium outline-none ${
-                adFilterEnabled ? 'bg-[#303033]' : 'bg-[#232325]'
-              }`}
-            >
-              <ShieldOff
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
-              去广告
             </button>
             <button
               onClick={cyclePlaybackRate}
