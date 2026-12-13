@@ -3675,7 +3675,12 @@ const QuarkTVStatusPanel = () => {
       if(name==='confirm'){if(data.pending){setMessage('尚未收到扫码确认，请在手机上确认后重试。');return;}setQR('');setMessage('授权已完成，TV 模式已启用。');}
       if(name==='disconnect'||name==='disable')setQR('');
       await refresh();
-    }catch(e){setMessage(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}
+    }catch(e){
+      setMessage(e instanceof Error?e.message:'操作失败');
+      // Refresh status after a failed authorization so a completed storage
+      // write is visible even if QR generation fails.
+      if(name==='start'||name==='confirm')try{await refresh();}catch{}
+    }finally{setBusy(false);}
   };
   const button='rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50';
   return <section className='rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-3'>

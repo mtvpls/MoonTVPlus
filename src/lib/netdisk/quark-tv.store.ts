@@ -40,7 +40,7 @@ function redisClient():Redis|null{
 export function hasTVStorage(){return Boolean(database()||redisClient());}
 export function tvStorageKind(){return database()?'D1':redisClient()?'Upstash Redis':'unavailable';}
 
-export async function readTVState():Promise<Snapshot|null>{
+async function readState():Promise<Snapshot|null>{
   const db=database();
   if(!db){
     const redis=redisClient();if(!redis)return null;
@@ -56,7 +56,7 @@ export async function readTVState():Promise<Snapshot|null>{
   if(!row)return null;
   return {rev:row.revision,state:decrypt(row.payload)};
 }
-export async function writeTVState(previous:Snapshot|null,state:TVState):Promise<Snapshot>{
+async function writeState(previous:Snapshot|null,state:TVState):Promise<Snapshot>{
   const db=database();
   const payload=encrypt(state);
   const rev=(previous?.rev||0)+1;
@@ -73,4 +73,15 @@ export async function writeTVState(previous:Snapshot|null,state:TVState):Promise
     :await db.prepare('INSERT OR IGNORE INTO quark_tv_auth (id,revision,payload) VALUES (1,?,?)').bind(rev,payload).run();
   if(!result.success || Number(result.meta?.changes)!==1)throw Error('TV_STATE_CHANGED');
   return {rev,state};
+}
+
+function safeStorageError(error:unknown,fallback:string){
+  const code=error instanceof Error?error.message:'';
+  return Error(['TV_STORAGE_KEY_MISSING','TV_STORAGE_INVALID','TV_STORAGE_UNAVAILABLE','TV_STATE_CHANGED'].includes(code)?code:fallback);
+}
+export async function readTVState():Promise<Snapshot|null>{
+  try{return await readState();}catch(error){throw safeStorageError(error,'TV_STORAGE_READ_FAILED');}
+}
+export async function writeTVState(previous:Snapshot|null,state:TVState):Promise<Snapshot>{
+  try{return await writeState(previous,state);}catch(error){throw safeStorageError(error,'TV_STORAGE_WRITE_FAILED');}
 }

@@ -33,6 +33,22 @@ export async function POST(request:NextRequest){
   }catch(e){
     const code=e instanceof Error?e.message:'';
     const messages:Record<string,string>={TV_INVALID_INPUT:'请填写有效的客户端授权参数',TV_MODE_NOT_CONFIGURED:'请先配置独立客户端授权参数',TV_QR_EXPIRED:'二维码已过期，请重新生成',TV_AUTH_REJECTED:'授权被拒绝，请检查客户端权限或重新扫码',TV_BUSY:'授权处理中，请稍后再试',TV_STATE_CHANGED:'授权状态已改变，请刷新页面',TV_QR_UNAVAILABLE:'服务未返回有效二维码，请确认客户端支持扫码授权',TV_STORAGE_UNAVAILABLE:'未检测到 D1 或 Upstash Redis 存储'};
-    return reply({error:messages[code]||'授权服务暂不可用，请检查 HTTPS 接口及存储配置'},400);
+    const storage:Record<string,string>={
+      TV_STORAGE_READ_FAILED:'授权存储读取失败，请检查 Redis/D1 连接及加密密钥',
+      TV_STORAGE_WRITE_FAILED:'授权存储写入失败，请检查 Redis/D1 写权限及加密运行环境',
+      TV_STORAGE_KEY_MISSING:'缺少服务端加密密钥',
+      TV_STORAGE_INVALID:'已保存的授权记录格式无效',
+      TV_TOKEN_REJECTED:'HTTPS 令牌交换未返回有效授权，请确认服务支持当前客户端'
+    };
+    const match=/^TV_(QR|TOKEN|CONFIRM|API)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
+    const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克账户接口'};
+    let detail='';
+    if(match){
+      const reason=match[2];
+      const explanation=reason==='NETWORK'?'连接失败（可能为 DNS、TLS、网络或重定向）':reason==='TIMEOUT'?'请求超时':reason==='INVALID_RESPONSE'?'响应不是有效的 JSON':reason.startsWith('HTTP_')?'HTTP '+reason.slice(5):'服务返回代码 '+reason.slice(9);
+      detail=stages[match[1]]+'：'+explanation;
+    }
+    const known=messages[code]||storage[code]||detail;
+    return reply({error:known||'授权操作失败（未分类错误）',diagnostic:known?code:'TV_UNKNOWN'},400);
   }
 }

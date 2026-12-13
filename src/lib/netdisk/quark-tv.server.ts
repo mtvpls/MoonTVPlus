@@ -44,14 +44,20 @@ export async function configureTV(clientId:unknown,signKey:unknown){
   if(unchanged&&oldState)return;
   await writeTVState(old,{enabled:false,clientId:clientId.trim(),signKey:signKey.trim(),deviceId:oldState?.deviceId||randomUUID().replace(/-/g,'')});
 }
+// Diagnostic codes contain only a stage and numeric HTTP status; never include
+// request URLs, headers, response bodies, account tokens or upstream error text.
 async function json(url:string,init:RequestInit){
+  const stage=url===BROKER?'TOKEN':url.startsWith(API+'/oauth/authorize?')?'QR':url.startsWith(API+'/oauth/code?')?'CONFIRM':'API';
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
   try{
-    const res=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'error'});
-    if(res.status===401||res.status===403)throw Error('TV_AUTH_REJECTED');
-    if(!res.ok)throw Error('TV_API_FAILED');
-    const body:unknown=await res.json();
-    if(!body||typeof body!=='object')throw Error('TV_API_FAILED');
+    let res:Response;
+    try{res=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'error'});}
+    catch{throw Error('TV_'+stage+(controller.signal.aborted?'_TIMEOUT':'_NETWORK'));}
+    if(stage==='API'&&(res.status===401||res.status===403))throw Error('TV_AUTH_REJECTED');
+    if(!res.ok)throw Error('TV_'+stage+'_HTTP_'+res.status);
+    let body:unknown;
+    try{body=await res.json();}catch{throw Error('TV_'+stage+'_INVALID_RESPONSE');}
+    if(!body||typeof body!=='object')throw Error('TV_'+stage+'_INVALID_RESPONSE');
     return body;
   }finally{clearTimeout(timer);}
 }
@@ -62,8 +68,12 @@ async function signedRequest(state:TVState,path:string,query:Record<string,strin
   const qs=new URLSearchParams({...query,req_id:requestId(state,tm),access_token:state.accessToken||'',...deviceQuery(state)});
   const data=await json(API+path+'?'+qs.toString(),{headers:{Accept:'application/json','x-pan-tm':tm,'x-pan-token':sign,'x-pan-client-id':state.clientId,...(isCompatibilityProfile(state)?{'User-Agent':'Mozilla/5.0 (Linux; U; Android 13; zh-cn; M2004J7AC Build/UKQ1.231108.001) AppleWebKit/533.1 (KHTML, like Gecko) Mobile Safari/533.1'}:{})}}) as TVResponse;
   if(!pending){
-    if(data.errno===10001||data.errno===11001)throw Error('TV_AUTH_REJECTED');
-    if((data.errno!==undefined&&data.errno!==0)||(data.status!==undefined&&data.status>=400))throw Error('TV_API_FAILED');
+    if(path!=='/oauth/authorize'&&(data.errno===10001||data.errno===11001))throw Error('TV_AUTH_REJECTED');
+    if((data.errno!==undefined&&data.errno!==0)||(data.status!==undefined&&data.status>=400)){
+      const stage=path==='/oauth/authorize'?'QR':'API';
+      const code=typeof data.errno==='number'&&Number.isSafeInteger(data.errno)&&data.errno!==0?data.errno:typeof data.status==='number'&&Number.isSafeInteger(data.status)?data.status:0;
+      throw Error('TV_'+stage+'_RESPONSE_'+code);
+    }
   }
   return data;
 }
@@ -72,9 +82,9 @@ async function exchange(state:TVState,value:string,refresh:boolean){
   const body={req_id:requestId(state,String(Date.now())),...deviceQuery(state),...(!isCompatibilityProfile(state)?{client_id:state.clientId}:{}),...(refresh?{refresh_token:value}:{code:value})};
   const result=await json(BROKER,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}) as {code?:number;data?:{access_token?:string;refresh_token?:string;expires_in?:number}};
   const data=result.data;
-  if(result.code!==200||!data||!validInput(data.access_token,8192))throw Error('TV_AUTH_REJECTED');
+  if(result.code!==200||!data||!validInput(data.access_token,8192))throw Error('TV_TOKEN_REJECTED');
   const refreshToken=validInput(data.refresh_token,8192)?data.refresh_token:refresh?state.refreshToken:undefined;
-  if(!refreshToken)throw Error('TV_AUTH_REJECTED');
+  if(!refreshToken)throw Error('TV_TOKEN_REJECTED');
   const seconds=Number(data.expires_in);
   return {...state,accessToken:data.access_token,refreshToken,expiresAt:Number.isFinite(seconds)&&seconds>0?Date.now()+seconds*1000:undefined,queryToken:undefined,pendingUntil:undefined,refreshLockUntil:undefined};
 }
