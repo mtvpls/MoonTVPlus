@@ -9,7 +9,7 @@ import { hasFavoriteTitleChanged } from '@/lib/favorite-title';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
 import { MangaChapter, MangaShelfItem } from '@/lib/manga.types';
 import { startOpenListRefresh } from '@/lib/openlist-refresh';
-import { getSuwayomiConfig, loginWithSimpleAuth, SuwayomiClient } from '@/lib/suwayomi.client';
+import { SuwayomiClient } from '@/lib/suwayomi.client';
 import { SearchResult } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -168,6 +168,7 @@ async function refreshRecordAndFavorites() {
 
     // 检查是否应该跳过该源
     const shouldSkipSource = (source: string): boolean => {
+      if (source === 'xiaoya' || source.startsWith('live') || source.startsWith('tvbox:')) return true;
       if (includeSpecialSources) {
         return false; // 如果开启了包含特殊源，则不跳过任何源
       }

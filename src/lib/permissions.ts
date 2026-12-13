@@ -10,6 +10,7 @@ import {
 } from '@/lib/feature-permissions';
 
 export type FeatureAccessMap = Record<FeaturePermissionKey, boolean>;
+const retiredPermissions = new Set<FeaturePermissionKey>(['xiaoya','ai_ask','live','web_live','music','books']);
 
 export function createEmptyFeatureAccessMap(): FeatureAccessMap {
   return ALL_FEATURE_PERMISSION_KEYS.reduce((acc, key) => {
@@ -20,7 +21,7 @@ export function createEmptyFeatureAccessMap(): FeatureAccessMap {
 
 function createFullFeatureAccessMap(): FeatureAccessMap {
   return ALL_FEATURE_PERMISSION_KEYS.reduce((acc, key) => {
-    acc[key] = true;
+    acc[key] = !retiredPermissions.has(key);
     return acc;
   }, {} as FeatureAccessMap);
 }
@@ -62,7 +63,7 @@ async function getUserFeatureAccessMap(username: string): Promise<FeatureAccessM
   });
 
   return ALL_FEATURE_PERMISSION_KEYS.reduce((acc, key) => {
-    acc[key] = allowedPermissions.has(key);
+    acc[key] = !retiredPermissions.has(key) && allowedPermissions.has(key);
     return acc;
   }, {} as FeatureAccessMap);
 }

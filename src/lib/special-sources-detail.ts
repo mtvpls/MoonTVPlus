@@ -319,77 +319,9 @@ export async function getOpenListDetail(
   };
 }
 
-/**
- * 获取 Xiaoya 源的视频详情
- */
-export async function getXiaoyaDetail(id: string): Promise<SearchResult> {
-  const config = await getConfig();
-  const xiaoyaConfig = config.XiaoyaConfig;
-
-  if (
-    !xiaoyaConfig ||
-    !xiaoyaConfig.Enabled ||
-    !xiaoyaConfig.ServerURL
-  ) {
-    throw new Error('小雅未配置或未启用');
-  }
-
-  const { XiaoyaClient } = await import('@/lib/xiaoya.client');
-  const { getXiaoyaMetadata, getXiaoyaEpisodes } = await import(
-    '@/lib/xiaoya-metadata'
-  );
-  const { base58Decode, base58Encode } = await import('@/lib/utils');
-
-  const client = new XiaoyaClient(
-    xiaoyaConfig.ServerURL,
-    xiaoyaConfig.Username,
-    xiaoyaConfig.Password,
-    xiaoyaConfig.Token
-  );
-
-  // 对id进行base58解码得到目录路径
-  let decodedDirPath: string;
-  try {
-    decodedDirPath = base58Decode(id);
-  } catch (decodeError) {
-    throw new Error('无效的视频ID');
-  }
-
-  // 验证解码后的路径
-  if (!decodedDirPath || decodedDirPath.trim() === '') {
-    throw new Error('解码后的路径为空');
-  }
-
-  // 获取元数据
-  const metadata = await getXiaoyaMetadata(
-    client,
-    decodedDirPath,
-    config.SiteConfig.TMDBApiKey,
-    config.SiteConfig.TMDBProxy,
-    config.SiteConfig.TMDBReverseProxy
-  );
-
-  // 获取集数列表
-  const episodes = await getXiaoyaEpisodes(client, decodedDirPath);
-
-  return {
-    source: 'xiaoya',
-    source_name: '小雅',
-    id: id, // 保持编码后的目录id
-    title: metadata.title,
-    poster: metadata.poster || '',
-    year: metadata.year || '',
-    douban_id: 0,
-    desc: metadata.plot || '',
-    episodes: episodes.map(
-      (ep) =>
-        `/api/xiaoya/play?path=${encodeURIComponent(base58Encode(ep.path))}`
-    ),
-    episodes_titles: episodes.map((ep) => ep.title!),
-    subtitles: [],
-    proxyMode: false,
-    metadataSource: metadata.source,
-  };
+// Compatibility guard for historical playback records. No remote request.
+export async function getXiaoyaDetail(_id: string): Promise<SearchResult> {
+  throw new Error('小雅功能已移除');
 }
 
 /**
