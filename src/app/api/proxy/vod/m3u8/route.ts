@@ -2,6 +2,7 @@
 
 import { NextResponse } from "next/server";
 
+import { stripAdSegments } from "@/lib/hls-ad-filter";
 import { getConfig } from "@/lib/config";
 import { getBaseUrl, resolveUrl } from "@/lib/live";
 import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
@@ -13,6 +14,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const url = searchParams.get('url');
   const source = searchParams.get('source'); // 视频源key
+  const adBlockEnabled = searchParams.get('adblock') === 'true';
 
   if (!url) {
     return NextResponse.json({ error: 'Missing url' }, { status: 400 });
@@ -72,7 +74,7 @@ export async function GET(request: Request) {
       const baseUrl = getBaseUrl(finalUrl);
 
       // 重写 M3U8 内容
-      const modifiedContent = rewriteM3U8Content(m3u8Content, baseUrl, request, source);
+      const modifiedContent = rewriteM3U8Content(adBlockEnabled ? stripAdSegments(m3u8Content) : m3u8Content, baseUrl, request, source);
 
       const headers = buildProxyM3u8Headers(contentType || undefined);
       return new Response(modifiedContent, { headers });
@@ -152,7 +154,8 @@ function rewriteM3U8Content(content: string, baseUrl: string, req: Request, sour
         const nextLine = lines[i].trim();
         if (nextLine && !nextLine.startsWith('#')) {
           const resolvedUrl = resolveUrl(baseUrl, nextLine);
-          const proxyUrl = `${proxyBase}/m3u8?url=${encodeURIComponent(resolvedUrl)}&source=${source}`;
+          const adBlockParam = new URL(req.url).searchParams.get('adblock') === 'true' ? '&adblock=true' : '';
+          const proxyUrl = `${proxyBase}/m3u8?url=${encodeURIComponent(resolvedUrl)}&source=${source}${adBlockParam}`;
           rewrittenLines.push(proxyUrl);
         } else {
           rewrittenLines.push(nextLine);
