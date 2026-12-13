@@ -8,7 +8,7 @@ import {
   MonitorPlay,
   Search,
   Tv,
-  User,
+  Settings,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -24,7 +24,7 @@ const navItems = [
   { label: '综艺', href: '/tv/variety', icon: MonitorPlay },
   { label: '夸克', href: '/tv/private/quark', icon: Cloud },
   { label: '搜索', href: '/tv/search', icon: Search },
-  { label: '我的', href: '/tv/me', icon: User },
+  { label: '设置', href: '/tv/me', icon: Settings },
 ];
 
 export default function TVLayout({
@@ -69,6 +69,7 @@ export default function TVLayout({
                     : pathname === item.href ||
                       pathname.startsWith(`${item.href}/`);
                 const Icon = item.icon;
+                const isSettings = item.href === '/tv/me';
                 return (
                   <Link
                     key={item.href}
@@ -76,7 +77,7 @@ export default function TVLayout({
                     prefetch={false}
                     onFocus={(event) => {
                       cancelNav();
-                      if (active || !document.documentElement.classList.contains('fourutv-ten-foot')) return;
+                      if (active || isSettings || !document.documentElement.classList.contains('fourutv-ten-foot')) return;
                       const target = event.currentTarget;
                       navTimer.current = window.setTimeout(() => {
                         if (document.activeElement === target) router.replace(item.href, { scroll: false });
@@ -88,7 +89,7 @@ export default function TVLayout({
                     aria-label={item.label}
                     data-tv-focus-id={'nav:' + item.href}
                     data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
-                    className={`tv-focusable cinema-nav-item relative flex min-h-0 flex-1 cursor-pointer flex-row items-center justify-start gap-3 rounded-xl px-3 py-1 font-semibold outline-none ${
+                    className={`tv-focusable cinema-nav-item ${isSettings ? 'cinema-nav-settings' : ''} relative flex min-h-0 flex-1 cursor-pointer flex-row items-center justify-start gap-3 rounded-xl px-3 py-1 font-semibold outline-none ${
                       active
                         ? 'text-white'
                         : 'text-[#a1a1a6]'

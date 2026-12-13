@@ -184,10 +184,10 @@ async function request(path:'/file'|'/user',query:Record<string,string>){
 }
 export async function listQuarkTVFolder(id:string,page:number,sort:'name'|'newest'|'oldest'='name') {
   const size=60;
-  const data=await request('/file',{method:'list',parent_fid:id,order_by:sort==='name'?'1':'3',desc:sort==='newest'?'1':'0',category:'',source:'',ex_source:'',list_all:'0',page_size:String(size),page_index:String(page-1)}) as {files?:Array<{fid?:string;filename?:string;isdir?:number;size?:number;updated_at?:number}>;total_count?:number}|undefined;
+  const data=await request('/file',{method:'list',parent_fid:id,order_by:sort==='name'?'1':'3',desc:sort==='newest'?'1':'0',category:'',source:'',ex_source:'',list_all:'0',page_size:String(size),page_index:String(page-1)}) as {files?:Array<{fid?:string;filename?:string;isdir?:number;size?:number;created_at?:number|string;updated_at?:number}>;total_count?:number}|undefined;
   if(!data || !Array.isArray(data.files))throw new Error('TV_API_FAILED');
   const files=data.files;
-  const entries=files.map(f=>({id:String(f.fid||''),name:String(f.filename||''),folder:Number(f.isdir)===1,size:Number(f.size||0),updatedAt:Number(f.updated_at||0)})).filter(f=>f.id);
+  const entries=files.map(f=>({id:String(f.fid||''),name:String(f.filename||''),folder:Number(f.isdir)===1,size:Number(f.size||0),createdAt:Number(f.created_at||0),updatedAt:Number(f.updated_at||0)})).filter(f=>f.id);
   const items=entries.filter(f=>f.folder||VIDEO.test(f.name));
   const subtitles=entries.filter(f=>!f.folder&&/\.(srt|vtt)$/i.test(f.name)&&f.size>0&&f.size<=1048576);
   const total=Number(data.total_count);
@@ -253,7 +253,7 @@ export async function readQuarkTVSubtitle(folder:string,id:string){
   let page:number|null=1;
   let entry:{id:string;name:string;size:number}|undefined;
   for(let i=0;i<5&&page;i++){
-    const result=await listQuarkTVFolder(folder,page);
+    const result: Awaited<ReturnType<typeof listQuarkTVFolder>> = await listQuarkTVFolder(folder,page);
     entry=result.subtitles.find(x=>x.id===id);
     if(entry)break;
     page=result.nextPage;

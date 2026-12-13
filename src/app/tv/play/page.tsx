@@ -1,5 +1,7 @@
 'use client';
 
+import { loadTVQuarkAutoNext, saveTVQuarkAutoNext } from '@/lib/tv-preferences';
+
 import { fetchTVDetailMetadata } from '@/lib/tv-detail-metadata';
 import { isTVBackKey, navigateTVBack } from '@/lib/tv-navigation';
 
@@ -288,6 +290,7 @@ function TVPlayClient() {
   const [qualityLines,setQualityLines]=useState<string[]>([]);
   const [folderMedia,setFolderMedia]=useState<{files:QuarkEntry[];subtitles:QuarkEntry[];limited:boolean}|null>(null);
   const [autoNext,setAutoNext]=useState(true);
+  useEffect(() => { setAutoNext(loadTVQuarkAutoNext()); }, []);
   const [subtitleUrl,setSubtitleUrl]=useState<string>();
   const [subtitleMessage,setSubtitleMessage]=useState('');
   const [nativeTracks,setNativeTracks]=useState<Array<{index:number;label:string}>>([]);
@@ -1371,7 +1374,7 @@ function TVPlayClient() {
             {detail.source==='quark-personal'&&<button type='button' data-tv-player-control data-tv-player-dialog-trigger='quality' onClick={event=>openPlayerDialog('quality',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>画质{playback?.label?' · '+qualityName(playback.label):''}</button>}
             <button type='button' data-tv-player-control data-tv-player-dialog-trigger='subtitles' onClick={event=>openPlayerDialog('subtitles',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>字幕</button>
             <button type='button' data-tv-player-control data-tv-player-dialog-trigger='audio' onClick={event=>openPlayerDialog('audio',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>声轨</button>
-            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control aria-pressed={autoNext} onClick={()=>setAutoNext(v=>!v)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>连播 · {autoNext?'开':'关'}</button>}
+            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control aria-pressed={autoNext} onClick={()=>{const next=!autoNext;setAutoNext(next);saveTVQuarkAutoNext(next);}} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>连播 · {autoNext?'开':'关'}</button>}
             <button
               aria-pressed={favorited}
               onClick={toggleFavorite}

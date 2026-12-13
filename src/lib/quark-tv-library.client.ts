@@ -1,7 +1,22 @@
 // Metadata only, never cache signed playback URLs or credentials.
 export type QuarkSort='name'|'newest'|'oldest';
-export type QuarkEntry={id:string;name:string;folder:boolean;size:number;updatedAt?:number};
+export type QuarkEntry={id:string;name:string;folder:boolean;size:number;createdAt?:number;updatedAt?:number};
 export type QuarkFolderPage={items:QuarkEntry[];subtitles?:QuarkEntry[];nextPage:number|null;mode:string};
+
+// Quark uses Unix timestamps; also accept seconds for older responses.
+function formatQuarkTime(value?:number):string|null{
+  if(typeof value!=='number'||!Number.isFinite(value)||value<=0)return null;
+  const date=new Date(value<1e12?value*1000:value);
+  if(!Number.isFinite(date.getTime()))return null;
+  const pad=(n:number)=>String(n).padStart(2,'0');
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+export function quarkEntryTimeLabel(entry:QuarkEntry):string{
+  const added=formatQuarkTime(entry.createdAt);
+  if(added)return '添加于 '+added;
+  const updated=formatQuarkTime(entry.updatedAt);
+  return updated?'更新于 '+updated:'添加时间未知';
+}
 const cache=new Map<string,{until:number;data:QuarkFolderPage}>();
 export async function readQuarkFolder(id:string,page=1,sort:QuarkSort='name'):Promise<QuarkFolderPage>{
   const key=id+':'+sort+':'+page;
@@ -17,7 +32,7 @@ export async function quarkFolderMedia(id:string){
   const files:QuarkEntry[]=[],subtitles:QuarkEntry[]=[];
   let page:number|null=1;
   for(let i=0;i<5&&page;i++){
-    const data=await readQuarkFolder(id,page);
+    const data: QuarkFolderPage = await readQuarkFolder(id,page);
     files.push(...data.items.filter(x=>!x.folder));
     subtitles.push(...(data.subtitles||[]));page=data.nextPage;
   }

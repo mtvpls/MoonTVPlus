@@ -7,10 +7,6 @@ import { BackButton } from './BackButton';
 import MobileBottomNav from './MobileBottomNav';
 import MobileHeader from './MobileHeader';
 import Sidebar from './Sidebar';
-import { ThemeToggle } from './ThemeToggle';
-import { UpdateNotification } from './UpdateNotification';
-import { UserMenu } from './UserMenu';
-import { VersionCheckProvider } from './VersionCheckProvider';
 
 interface PageLayoutProps {
   children: React.ReactNode;
@@ -61,7 +57,6 @@ const PageLayout = ({ children, activePath = '/', hideNavigation = false }: Page
   }, [shouldShowSharedBackground]);
 
   return (
-    <VersionCheckProvider>
       <div className='relative w-full min-h-screen overflow-hidden'>
         {shouldShowSharedBackground && backgroundImage && (
           <>
@@ -96,15 +91,6 @@ const PageLayout = ({ children, activePath = '/', hideNavigation = false }: Page
               </div>
             )}
 
-            {/* 桌面端顶部按钮 */}
-            {!hideNavigation && (
-              <div className='absolute top-2 right-4 z-20 hidden md:flex items-center gap-2'>
-                <ThemeToggle />
-                <UserMenu />
-                <UpdateNotification />
-              </div>
-            )}
-
             {/* 主内容 */}
             <main
               className='flex-1 md:min-h-0 mb-14 md:mb-0 md:mt-0 mt-[calc(3rem+var(--safe-top))]'
@@ -124,7 +110,6 @@ const PageLayout = ({ children, activePath = '/', hideNavigation = false }: Page
           </div>
         )}
       </div>
-    </VersionCheckProvider>
   );
 };
 

@@ -17,6 +17,7 @@ import {
 import { SPECIAL_SOURCE_PATH } from '@/lib/special-source.client';
 
 import { useSite } from './SiteProvider';
+import { UserMenu } from './UserMenu';
 
 interface SidebarContextType {
   isCollapsed: boolean;
@@ -324,6 +325,9 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
                   );
                 })}
               </div>
+            </div>
+            <div className='samtv-sidebar-settings'>
+              <UserMenu placement='sidebar' collapsed={isCollapsed} />
             </div>
           </div>
         </aside>

@@ -1375,3 +1375,66 @@ html.fourutv-ten-foot .cinema-category-entry:focus { outline: 3px solid white !i
   outline: 2px solid rgba(255,255,255,0.95) !important;
   outline-offset: 2px;
 }
+
+/* 4UTV settings: one destination, restrained glass, large focus targets. */
+.samtv-sidebar-settings { flex-shrink: 0; padding: 12px 8px max(16px, env(safe-area-inset-bottom)); border-top: 1px solid rgba(255,255,255,.08); }
+.samtv-settings-trigger { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border-radius: 12px; color: #d3dae2; font-weight: 600; transition: background-color .15s, color .15s; }
+.samtv-settings-trigger svg { width: 21px; height: 21px; flex-shrink: 0; }
+.samtv-settings-trigger:hover, .samtv-settings-trigger[aria-expanded='true'] { background: rgba(255,255,255,.12); color: #fff; }
+.samtv-settings-trigger-rail { width: 100%; padding: 12px 16px; font-size: 15px; }
+.samtv-settings-trigger.is-collapsed { justify-content: center; padding-inline: 0; }
+.samtv-settings-trigger-compact { font-size: 13px; }
+.samtv-settings-dialog { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%,-50%); width: min(940px,calc(100vw - 32px)); height: min(740px,calc(100vh - 48px)); z-index: 1001; color: #f3f5f8; background: #171b22; background: rgba(20,25,32,.96); border: 1px solid rgba(255,255,255,.12); border-radius: 24px; box-shadow: 0 30px 100px rgba(0,0,0,.6); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px); overflow: hidden; }
+.samtv-settings-inner { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.samtv-settings-header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 28px 20px; border-bottom: 1px solid rgba(255,255,255,.09); }
+.samtv-settings-title { font-size: 30px; font-weight: 700; line-height: 1.2; margin-right: 10px; }
+.samtv-settings-header button:not(.samtv-settings-close) { min-height: 34px; padding: 6px 12px; border-radius: 8px; font-size: 13px; }
+.samtv-settings-close { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; padding: 10px; border-radius: 50%; background: rgba(255,255,255,.07); color: #e4e9ef; }
+.samtv-settings-close:hover { background: rgba(255,255,255,.16); }
+.samtv-settings-layout { min-height: 0; flex: 1; display: grid; grid-template-columns: 220px minmax(0,1fr); }
+.samtv-settings-categories { min-height: 0; overflow-y: auto; padding: 18px 12px; background: rgba(0,0,0,.13); border-right: 1px solid rgba(255,255,255,.07); }
+.samtv-settings-category { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 54px; margin-bottom: 5px; padding: 12px 16px; border-radius: 12px; text-align: left; color: #aeb8c6; font-size: 16px; font-weight: 600; }
+.samtv-settings-category svg { width: 22px; height: 22px; flex-shrink: 0; }
+.samtv-settings-category:hover { background: rgba(255,255,255,.07); color: #fff; }
+.samtv-settings-category[aria-pressed='true'] { color: #fff; background: #344452; box-shadow: inset 3px 0 #83d6df; }
+.samtv-settings-content { min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 28px; }
+.samtv-settings-section[hidden] { display: none; }
+.samtv-settings-section-title { margin-bottom: 18px; font-size: 24px; font-weight: 650; color: #f1f5f9; }
+.samtv-settings-section > div { padding: 18px; border-radius: 16px; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.07); }
+.samtv-settings-section h4 { font-size: 15px; }
+.samtv-settings-section p { line-height: 1.55; }
+.samtv-settings-account { display: flex; align-items: center; gap: 18px; padding: 22px; background: linear-gradient(120deg,#293b4a,#222a35); border: 1px solid rgba(255,255,255,.09); border-radius: 18px; }
+.samtv-settings-avatar { width: 68px; height: 68px; border-radius: 20px; background: #536f87; color: #fff; display: grid; place-items: center; font-size: 30px; font-weight: 650; flex-shrink: 0; }
+.samtv-settings-actions { border: 1px solid rgba(255,255,255,.08); border-radius: 16px; overflow: hidden; }
+.samtv-settings-action { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 58px; padding: 14px 18px; background: rgba(255,255,255,.04); text-align: left; color: #e2e8f0; font-size: 16px; font-weight: 500; }
+.samtv-settings-actions .samtv-settings-action + .samtv-settings-action { border-top: 1px solid rgba(255,255,255,.07); }
+.samtv-settings-action:hover { background: rgba(255,255,255,.11); }
+.samtv-settings-action > svg { width: 21px; height: 21px; flex-shrink: 0; color: #a6bacb; }
+.samtv-settings-action > svg:last-child { margin-left: auto; width: 17px; height: 17px; }
+.samtv-settings-logout { color: #fda4af; border-radius: 12px; }
+.samtv-settings-logout > svg { color: inherit; }
+.samtv-settings-trigger:focus-visible, .samtv-settings-dialog :is(button,input,select,a,textarea):focus-visible { outline: 2px solid #a6e8f3; outline-offset: -2px; }
+.samtv-settings-dialog label:focus-within { outline: 2px solid #a6e8f3; outline-offset: 3px; border-radius: 8px; }
+@media (max-width: 767px) {
+  .samtv-settings-dialog { width: calc(100vw - 16px); height: calc(100vh - 24px); height: calc(100dvh - 24px); border-radius: 18px; }
+  .samtv-settings-header { padding: 16px; }
+  .samtv-settings-title { font-size: 23px; margin-right: 0; }
+  .samtv-settings-layout { display: flex; flex-direction: column; }
+  .samtv-settings-categories { flex: 0 0 auto; display: flex; overflow: auto; padding: 9px; gap: 6px; border-right: 0; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .samtv-settings-category { width: auto; white-space: nowrap; flex-shrink: 0; min-height: 44px; margin: 0; padding: 8px 12px; font-size: 14px; }
+  .samtv-settings-category svg { width: 18px; height: 18px; }
+  .samtv-settings-category[aria-pressed='true'] { box-shadow: none; }
+  .samtv-settings-content { flex: 1; padding: 18px 14px; }
+  .samtv-settings-section > div { padding: 12px; }
+  .samtv-settings-trigger-compact { padding: 8px; }
+  .samtv-settings-trigger-compact span { display: none; }
+}
+/* Dedicated TV settings destination stays at the bottom of the rail. */
+.cinema-nav .cinema-nav-settings { flex: 0 0 auto; margin-top: 10px; min-height: 52px; border-top: 1px solid rgba(255,255,255,.10); }
+html.fourutv-ten-foot .cinema-nav-items { min-height: 0; }
+html.fourutv-ten-foot .cinema-nav .cinema-nav-settings { min-height: clamp(48px,7vh,76px); }
+.samtv-tv-settings { max-width: 1150px; margin: 0 auto; }
+.samtv-tv-settings-card { padding: clamp(18px,2.4vw,36px); border-radius: 20px; border: 1px solid rgba(255,255,255,.08); background: #191c23; }
+.samtv-tv-settings-title { font-size: clamp(29px,3vw,54px); font-weight: 700; margin-bottom: 24px; }
+.samtv-tv-settings-row { display: flex; align-items: center; gap: 16px; min-height: 68px; border: 1px solid rgba(255,255,255,.09); background: #262c36; color: #f4f6f8; border-radius: 14px; padding: 14px 20px; text-align: left; font-size: clamp(18px,1.5vw,26px); }
+.samtv-tv-settings-row:focus, .samtv-tv-settings-row.tv-focused { background: #405d75; outline: 3px solid white !important; outline-offset: 2px; }

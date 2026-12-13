@@ -1,6 +1,6 @@
 'use client';
 
-import { Loader2, LogOut, Wifi } from 'lucide-react';
+import { Check, Gauge, Loader2, LogOut, Wifi } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
   useEffect,
@@ -10,6 +10,7 @@ import {
 
 import { clearAuthCookie, getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import TVLayout from '@/components/tv/TVLayout';
+import { loadTVQuarkAutoNext, saveTVQuarkAutoNext } from '@/lib/tv-preferences';
 
 const LOCAL_REMOTE_URL_KEY = 'moontv_local_remote_url';
 
@@ -59,16 +60,18 @@ function formatDateTime(value?: number) {
   }
 }
 
-export default function TVMePage() {
+export default function TVSettingsPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [authInfo, setAuthInfo] = useState<AuthInfo | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState('');
   const [localRemoteUrl, setLocalRemoteUrl] = useState('');
+  const [autoNext, setAutoNext] = useState(true);
   useEffect(() => {
     const auth = getAuthInfoFromBrowserCookie();
     setAuthInfo(auth);
+    setAutoNext(loadTVQuarkAutoNext());
     setReady(true);
   }, []);
 
@@ -148,14 +151,14 @@ export default function TVMePage() {
 
   return (
     <TVLayout>
-      <section className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
+      <div className='samtv-tv-settings space-y-6'>
+      <h1 className='samtv-tv-settings-title'>设置</h1>
+      <section className='samtv-tv-settings-card'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          <h1 className='text-4xl font-medium leading-tight lg:text-5xl'>
-            我的账号
-          </h1>
+          <h2 className='text-2xl font-semibold lg:text-3xl'>账户</h2>
           <span className='text-lg text-[#a1a1a6]'>已登录</span>
         </div>
-        <div className='mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]'>
+        <div className='mt-6'>
           <div className='min-w-0'>
             <div className='flex items-center gap-4'>
               <div
@@ -164,9 +167,7 @@ export default function TVMePage() {
               >
                 {avatarText}
               </div>
-              <h2 className='min-w-0 break-all text-3xl font-medium leading-tight lg:text-4xl'>
-                {username}
-              </h2>
+              <p className='min-w-0 break-all text-3xl font-medium leading-tight lg:text-4xl'>{username}</p>
             </div>
             <dl className='mt-6 flex flex-wrap gap-x-12 gap-y-4'>
               <div>
@@ -181,41 +182,25 @@ export default function TVMePage() {
               </div>
             </dl>
           </div>
-          <aside className='flex flex-col justify-end gap-4 border-t border-white/[0.08] pt-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0'>
-            <p className='text-lg leading-7 text-[#a1a1a6]'>
-              登出后会清除当前电视的登录状态，并返回扫码登录页
-            </p>
-            {error && (
-              <p role='alert' className='text-lg text-rose-200'>
-                {error}
-              </p>
-            )}
-            <button
-              type='button'
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className='tv-focusable flex min-h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#232325] px-5 py-3 text-xl font-medium outline-none hover:bg-[#303033] disabled:cursor-not-allowed disabled:opacity-60'
-            >
-              {loggingOut ? (
-                <Loader2
-                  className='h-[18px] w-[18px] animate-spin motion-reduce:animate-none'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-              ) : (
-                <LogOut
-                  className='h-[18px] w-[18px]'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-              )}
-              {loggingOut ? '正在登出' : '登出'}
-            </button>
-          </aside>
+
         </div>
       </section>
 
-      <section className='mt-6 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
+      <section className='samtv-tv-settings-card'>
+        <h2 className='mb-5 text-2xl font-semibold lg:text-3xl'>播放设置</h2>
+        <button type='button' className='tv-focusable samtv-tv-settings-row w-full' aria-pressed={autoNext}
+          data-tv-focus-id='settings:quark-auto-next' onClick={() => {
+            const next = !autoNext;
+            setAutoNext(next);
+            saveTVQuarkAutoNext(next);
+          }}>
+          <Gauge className='h-7 w-7 shrink-0' aria-hidden='true' />
+          <span className='flex-1'>夸克视频自动连播</span>
+          <span className='flex items-center gap-2 text-[#d3e4ed]'>{autoNext && <Check className='h-6 w-6' />}{autoNext ? '开启' : '关闭'}</span>
+        </button>
+      </section>
+
+      <section className='samtv-tv-settings-card'>
         <div className='flex flex-col gap-6 md:flex-row md:items-center md:justify-between'>
           <div className='min-w-0 flex-1'>
             <h2 className='text-2xl font-medium lg:text-3xl'>手机扫码遥控</h2>
@@ -265,7 +250,35 @@ export default function TVMePage() {
           )}
         </div>
       </section>
-
+      <section aria-label='退出登录' className='samtv-tv-settings-card space-y-4'>
+            {error && (
+              <p role='alert' className='text-lg text-rose-200'>
+                {error}
+              </p>
+            )}
+            <button
+              type='button'
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className='tv-focusable samtv-tv-settings-row w-full justify-center disabled:opacity-60' data-tv-focus-id='settings:logout'
+            >
+              {loggingOut ? (
+                <Loader2
+                  className='h-[18px] w-[18px] animate-spin motion-reduce:animate-none'
+                  strokeWidth={1.5}
+                  aria-hidden='true'
+                />
+              ) : (
+                <LogOut
+                  className='h-[18px] w-[18px]'
+                  strokeWidth={1.5}
+                  aria-hidden='true'
+                />
+              )}
+              {loggingOut ? '正在退出' : '退出登录'}
+            </button>
+      </section>
+      </div>
     </TVLayout>
   );
 }
