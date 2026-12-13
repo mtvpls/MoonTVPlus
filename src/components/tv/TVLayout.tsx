@@ -90,7 +90,7 @@ export default function TVLayout({
                       strokeWidth={1.5}
                       aria-hidden='true'
                     />
-                    <span>{item.label}</span>
+                    <span className='cinema-nav-label'>{item.label}</span>
                   </Link>
                 );
               })}
@@ -99,7 +99,7 @@ export default function TVLayout({
         </header>
       )}
       <div
-        className={`relative z-10 ${showNav ? 'ml-[88px]' : ''} ${
+        className={`relative z-10 ${showNav ? 'cinema-content' : ''} ${
           fullBleed
             ? ''
             : `mx-auto max-w-[1800px] px-6 pb-16 lg:px-12 ${
