@@ -2,11 +2,15 @@
 
 import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { loadCinemaPage } from '@/lib/tv-cinema.client';
 
 import TVCard, { TVCardMenuHandler } from './TVCard';
 import { TVSection } from './types';
+
+// Only remember how many base cards were revealed, not unbounded image data.
+const revealedRows = new Map<string, number>();
 
 export default function TVRow({
   section,
@@ -17,6 +21,10 @@ export default function TVRow({
   onItemMenu?: TVCardMenuHandler;
   onPreview?: (item: import('./types').TVItem) => void;
 }) {
+  const pathname = usePathname();
+  const rowKey = pathname + ':' + (section.category || section.title);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const pendingMoreFocus = useRef<number | null>(null);
   const [extra, setExtra] = useState<import('./types').TVItem[]>([]);
   const [nextPage, setNextPage] = useState(section.nextPage);
   const [visibleCount, setVisibleCount] = useState(12);
@@ -28,11 +36,26 @@ export default function TVRow({
     busy.current = false;
     setExtra([]);
     setNextPage(section.nextPage);
-    setVisibleCount(n => Math.max(12, Math.min(n, section.items.length)));
+    setVisibleCount(n => Math.max(12, Math.min(Math.max(n, revealedRows.get(rowKey) || 12), section.items.length)));
     setLoadingMore(false);
     return () => { generation.current++; };
-  }, [section.category, section.updatedAt, section.nextPage, section.items.length]);
+  }, [rowKey, section.updatedAt, section.nextPage, section.items.length]);
   const items = [...section.items, ...extra].filter((item, index, list) => list.findIndex(x => x.id === item.id) === index);
+  useEffect(() => {
+    revealedRows.set(rowKey, Math.min(visibleCount, section.items.length));
+    if (revealedRows.size > 200) { const first = revealedRows.keys().next().value; if (first !== undefined) revealedRows.delete(first); }
+  }, [rowKey, visibleCount, section.items.length]);
+  useEffect(() => {
+    const index = pendingMoreFocus.current;
+    if (index === null || loadingMore) return;
+    pendingMoreFocus.current = null;
+    const active = document.activeElement;
+    const track = trackRef.current;
+    if (!track || (active !== document.body && !active?.matches('[data-tv-more]'))) return;
+    const cards = Array.from(track.querySelectorAll<HTMLButtonElement>('[data-tv-card-id]:not(:disabled)'));
+    const target = cards[index] || (!track.querySelector('[data-tv-more]') ? cards[cards.length - 1] : undefined);
+    if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' }); }
+  }, [visibleCount, items.length, loadingMore]);
   const showMore = async () => {
     if (visibleCount < items.length) {
       setVisibleCount(n => Math.min(n + 12, items.length));
@@ -82,6 +105,7 @@ export default function TVRow({
         )}
       </div>
       <div
+        ref={trackRef}
         data-tv-focus-row='horizontal'
         className='cinema-shelf-track -mx-2 flex gap-3 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
       >
@@ -98,7 +122,7 @@ export default function TVRow({
           />
         ))}
         {section.category && (visibleCount < items.length || nextPage) && (
-          <button type='button' aria-label='加载更多影片' onClick={() => void showMore()} data-tv-more='true' className='tv-focusable min-h-44 w-36 shrink-0 self-center rounded-xl bg-white/10 p-4 text-xl text-white'>
+          <button type='button' aria-label='加载更多影片' onClick={() => { pendingMoreFocus.current = Math.min(visibleCount, items.length); void showMore(); }} data-tv-more='true' className='tv-focusable min-h-44 w-36 shrink-0 self-center rounded-xl bg-white/10 p-4 text-xl text-white'>
             {loadingMore ? '加载中…' : '更多影片 →'}
           </button>
         )}
