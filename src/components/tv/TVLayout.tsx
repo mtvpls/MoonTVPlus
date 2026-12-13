@@ -45,30 +45,18 @@ export default function TVLayout({
     return () => document.documentElement.classList.remove('cinema-tv');
   }, [showNav]);
 
-  useEffect(() => {
-    if (!showNav || pathname !== '/tv') return;
-
-    window.requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body) return;
-
-      document
-        .querySelector<HTMLElement>('[data-tv-home-nav="true"]')
-        ?.focus({ preventScroll: true });
-    });
-  }, [pathname, showNav]);
 
   return (
     <main className={`min-h-screen bg-[#08090c] text-[#ededed] ${showNav ? 'cinema-layout' : 'overflow-x-hidden'}`}>
       {showNav && (
         <header data-tv-side-nav='true'
-          className='cinema-nav fixed inset-y-0 left-0 z-40 flex w-[88px] flex-col overflow-y-auto bg-[#090b0e] px-2 py-6'>
+          className='cinema-nav fixed inset-y-0 left-0 z-40 flex flex-col overflow-y-auto bg-[#090b0e] px-2 py-4'>
           <nav
             aria-label='电视导航'
             className='flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
           >
-            <div className='mb-7 text-center text-2xl font-black tracking-tighter text-cyan-300' aria-label='4UTV'>4U<span className='text-sm'>TV</span></div>
-            <div className='flex flex-col gap-3'>
+            <div className='cinema-nav-brand mb-4 text-center text-2xl font-black tracking-tighter text-cyan-300' aria-label='4UTV'>4U<span className='text-sm'>TV</span></div>
+            <div className='cinema-nav-items flex flex-col gap-2'>
               {navItems.map((item) => {
                 const active =
                   item.href === '/tv'
@@ -82,12 +70,12 @@ export default function TVLayout({
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
                     aria-label={item.label}
-                    title={item.label}
+                    data-tv-focus-id={'nav:' + item.href}
                     data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
                     className={`tv-focusable cinema-nav-item relative flex min-h-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium outline-none ${
                       active
                         ? 'bg-[#232325] text-[#ededed] after:absolute after:left-0 after:inset-y-2 after:w-0.5 after:rounded-sm after:bg-cyan-300'
-                        : 'text-[#a1a1a6] hover:bg-[#232325] hover:text-[#ededed]'
+                        : 'text-[#a1a1a6]'
                     }`}
                   >
                     <Icon
@@ -104,10 +92,11 @@ export default function TVLayout({
         </header>
       )}
       <div
+        data-tv-content={showNav ? 'true' : undefined}
         className={`relative z-10 ${showNav ? 'cinema-content' : ''} ${
           fullBleed
             ? ''
-            : `mx-auto max-w-[1800px] px-6 pb-16 lg:px-12 ${
+            : `mx-auto max-w-[1800px] px-5 pb-12 lg:px-8 ${
                 showNav ? 'pt-6' : 'pt-12'
               }`
         }`}
