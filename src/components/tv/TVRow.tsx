@@ -96,12 +96,14 @@ export default function TVRow({
           )}
         </div>
         {onCleanHistory && <button type='button' data-tv-shelf-action='true' data-tv-focus-id='shelf-clean-history' aria-disabled={clearingHistory} aria-label='一键清理最近20条播放记录' onClick={event => { if (!clearingHistory) onCleanHistory(event.currentTarget); }} className='tv-focusable flex shrink-0 items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-lg text-white'><Trash2 className='h-5 w-5' aria-hidden='true' />{clearingHistory ? '正在清理…' : '清理记录'}</button>}
-        {section.href && (
+        {(section.category || section.href) && (
           <Link
-            href={section.href}
+            href={section.category ? '/tv/category/' + encodeURIComponent(section.category) : section.href!}
+            data-tv-shelf-action='true'
+            data-tv-focus-id={'category:' + (section.category || section.title)}
             className='tv-focusable flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-lg text-[#a1a1a6] outline-none hover:bg-[#232325] hover:text-[#ededed]'
           >
-            查看更多{' '}
+            查看全部{' '}
             <ChevronRight
               className='h-[18px] w-[18px]'
               strokeWidth={1.5}
@@ -115,6 +117,7 @@ export default function TVRow({
         data-tv-focus-row='horizontal'
         className='cinema-shelf-track -mx-2 flex gap-3 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
       >
+        {section.category && <Link href={'/tv/category/' + encodeURIComponent(section.category)} data-tv-focus-id={'category-first:' + section.category} className='tv-focusable flex w-36 shrink-0 flex-col items-center justify-center gap-3 rounded-xl border border-white/20 text-xl text-white'><ChevronRight className='h-10 w-10' />查看全部</Link>}
         {items.slice(0, section.category ? visibleCount : items.length).map((item, index) => (
           <TVCard
             key={`${section.title}-${item.id}`}

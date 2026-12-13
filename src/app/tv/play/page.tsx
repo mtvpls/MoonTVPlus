@@ -1,5 +1,6 @@
 'use client';
 
+import { fetchTVDetailMetadata } from '@/lib/tv-detail-metadata';
 import { isTVBackKey, navigateTVBack } from '@/lib/tv-navigation';
 
 import {
@@ -332,6 +333,15 @@ function TVPlayClient() {
   const stype = searchParams.get('stype');
   const searchQuery = searchParams.get('q');
   const playbackParams = searchParams.toString();
+  const [backdrop, setBackdrop] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    setBackdrop(undefined);
+    if (title) void fetchTVDetailMetadata(title).then(value => {
+      if (alive) setBackdrop(value?.backdrop || undefined);
+    });
+    return () => { alive = false; };
+  }, [title]);
   const bridgeLines = getTVBoxBridgeLines(detail || {});
   const activeBridgeLine = getActiveTVBoxBridgeLine(detail || {});
 
@@ -1143,7 +1153,7 @@ function TVPlayClient() {
           url={videoUrl}
           sourceType={playback?.sourceType}
           live={playback?.live}
-          poster={detail.poster}
+          poster={backdrop}
           title={detail.title}
           onTime={onTime}
           command={toggleCommand}
@@ -1160,7 +1170,7 @@ function TVPlayClient() {
           playbackRate={playbackRate}
         />
       ) : (
-        <div className='flex h-full w-full items-center justify-center text-xl text-[#ededed]'>
+        <div className='relative flex h-full w-full items-center justify-center text-xl text-[#ededed]' style={backdrop ? { backgroundImage: 'linear-gradient(#0008,#0008),url(' + JSON.stringify(backdrop) + ')', backgroundSize: 'cover', backgroundPosition: 'center' } : undefined}>
           <Loader2
             strokeWidth={1.5}
             aria-hidden='true'

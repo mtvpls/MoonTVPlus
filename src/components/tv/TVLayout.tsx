@@ -11,8 +11,8 @@ import {
   User,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { ReactNode, useEffect } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { ReactNode, useEffect, useRef } from 'react';
 
 import TVVirtualRemote from './TVVirtualRemote';
 
@@ -37,6 +37,13 @@ export default function TVLayout({
   fullBleed?: boolean;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const navTimer = useRef<number | null>(null);
+  const cancelNav = () => {
+    if (navTimer.current !== null) window.clearTimeout(navTimer.current);
+    navTimer.current = null;
+  };
+  useEffect(() => () => { if (navTimer.current !== null) window.clearTimeout(navTimer.current); }, []);
   useEffect(() => {
     if (!showNav) return;
     document.documentElement.classList.add('cinema-tv');
@@ -66,6 +73,16 @@ export default function TVLayout({
                   <Link
                     key={item.href}
                     href={item.href}
+                    onFocus={(event) => {
+                      cancelNav();
+                      if (active || !document.documentElement.classList.contains('fourutv-ten-foot')) return;
+                      const target = event.currentTarget;
+                      navTimer.current = window.setTimeout(() => {
+                        if (document.activeElement === target) router.replace(item.href, { scroll: false });
+                      }, 250);
+                    }}
+                    onBlur={cancelNav}
+                    onClick={cancelNav}
                     aria-current={active ? 'page' : undefined}
                     aria-label={item.label}
                     data-tv-focus-id={'nav:' + item.href}

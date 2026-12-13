@@ -2,7 +2,6 @@
 
 import { Pause } from 'lucide-react';
 import { getTVMediaAction } from '@/lib/tv-remote-core';
-import BrandLoader from '@/components/BrandLoader';
 import { getCompatibleNativeHlsUrl, getTVHlsJsPlaybackUrl } from '@/lib/native-hls-compat';
 import { useEffect, useRef, useState } from 'react';
 
@@ -172,17 +171,17 @@ export default function TVNativeVideo({
     };
 
     const scheduleBuffering = () => {
-      if (videoEl.paused || videoEl.ended || bufferingTimerRef.current) return;
+      if (userPauseRef.current || videoEl.ended || bufferingTimerRef.current) return;
       bufferingTimerRef.current = window.setTimeout(() => {
         bufferingTimerRef.current = null;
         if (
-          !videoEl.paused &&
+          !userPauseRef.current &&
           !videoEl.ended &&
-          videoEl.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
+          (videoEl.paused || videoEl.seeking || videoEl.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
         ) {
           setBufferingState(true);
         }
-      }, 700);
+      }, 300);
     };
 
     // Native HLS cannot use a JavaScript HLS loader. Filter the remote
@@ -408,7 +407,8 @@ export default function TVNativeVideo({
     };
     const onPause = () => {
       setPausedByUser(userPauseRef.current && !videoEl.ended);
-      clearBuffering();
+      if (userPauseRef.current || videoEl.ended) clearBuffering();
+      else scheduleBuffering();
       onPlayingChangeRef.current?.(false);
     };
     const onBuffering = () => scheduleBuffering();
@@ -419,7 +419,7 @@ export default function TVNativeVideo({
       handleFailure('视频加载失败 (' + engine + ', MEDIA_ERR ' + code + ')');
     };
     const onTimeUpdate = () => {
-      clearBuffering();
+      if (!videoEl.paused && !videoEl.seeking && videoEl.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) clearBuffering();
       onTimeRef.current?.(videoEl.currentTime || 0, videoEl.duration || 0);
     };
 
@@ -512,7 +512,6 @@ export default function TVNativeVideo({
     <div className={`relative h-full w-full bg-black ${className}`}>
       <video
         ref={videoRef}
-        poster={poster}
         className='h-full w-full bg-black object-contain'
         controls={false}
         playsInline
@@ -520,11 +519,12 @@ export default function TVNativeVideo({
         onClick={toggle}
         aria-label={title || 'TV 视频播放器'}
       />
-      {!pausedByUser && (loading || buffering) && (
+      {loading && poster && <div aria-hidden='true' className='pointer-events-none absolute inset-0 bg-black'><img src={poster} alt='' className='h-full w-full object-cover' /></div>}
+      {!pausedByUser && !error && (loading || buffering) && (
         <div
           className='pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-white'
         >
-          <BrandLoader message={buffering ? '缓冲中' : '正在载入'} onDark />
+          <div role='status' className='flex flex-col items-center gap-5 rounded-2xl bg-black/70 px-10 py-8'><span className='h-16 w-16 animate-spin rounded-full border-4 border-white/25 border-t-white' aria-hidden='true' /><span className='text-3xl font-semibold'>{buffering ? '正在缓冲…' : '正在载入…'}</span></div>
         </div>
       )}
       {error && (

@@ -1350,3 +1350,10 @@ html.fourutv-ten-foot .tv-pause-symbol { width: clamp(88px, 12vh, 144px); height
 html.fourutv-ten-foot [data-tv-player-control] button > svg,
 html.fourutv-ten-foot button[data-tv-player-control] > svg,
 html.fourutv-ten-foot [data-tv-live-control] button > svg { min-width: 24px; min-height: 24px; }
+
+/* Transparent ten-foot navigation; no filled focus tiles. */
+html.fourutv-ten-foot .cinema-nav { background: transparent; box-shadow: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.fourutv-ten-foot .cinema-nav-item[aria-current='page'],
+html.fourutv-ten-foot .cinema-nav-item:focus,
+html.fourutv-ten-foot .cinema-nav-item.tv-focused { background: transparent; box-shadow: none; outline: none !important; color: white; }
+html.fourutv-ten-foot .cinema-nav-item:focus .cinema-nav-label { transform: scale(1.15); }
