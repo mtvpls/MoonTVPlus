@@ -5,6 +5,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getConfig } from '@/lib/config';
 import { CURRENT_VERSION } from '@/lib/version';
 
+const displayBrandName = (name?: string) => !name || /^(SamTV|MoonTVPlus)$/i.test(name.trim()) ? '4UTV' : name;
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic'; // 禁用缓存
 
@@ -33,7 +35,7 @@ export async function GET(request: NextRequest) {
   // 如果使用 localStorage，返回默认配置
   if (storageType === 'localstorage') {
     return NextResponse.json({
-      SiteName: process.env.NEXT_PUBLIC_SITE_NAME || 'MoonTVPlus',
+      SiteName: displayBrandName(process.env.NEXT_PUBLIC_SITE_NAME),
       StorageType: 'localstorage',
       Version: CURRENT_VERSION,
       TVModeEnabled: process.env.ENABLE_TV_MODE !== 'false',
@@ -48,7 +50,7 @@ export async function GET(request: NextRequest) {
   // 非 localStorage 模式，从数据库读取配置
   const config = await getConfig();
   const result = {
-    SiteName: config.SiteConfig.SiteName,
+    SiteName: displayBrandName(config.SiteConfig.SiteName),
     StorageType: storageType,
     Version: CURRENT_VERSION,
     TVModeEnabled: process.env.ENABLE_TV_MODE !== 'false',
