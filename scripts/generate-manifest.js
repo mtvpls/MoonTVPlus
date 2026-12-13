@@ -54,9 +54,9 @@ async function generate() {
     fs.mkdirSync(publicDir, { recursive: true });
   }
 
-  // Generate PWA icons from the versioned vector logo using the existing sharp dependency.
+  // Generate consistent site and PWA icons from the artwork, using existing sharp dependency.
   const sharp = require('sharp');
-  const logo = path.join(publicDir, 'icons', '4utv.svg');
+  const logo = Buffer.from(fs.readFileSync(path.join(__dirname, 'assets', '4utv-logo.webp.b64'), 'utf8').trim(), 'base64');
   await Promise.all([192, 256, 384, 512].map(size => sharp(logo).resize(size, size).png().toFile(path.join(publicDir, 'icons', `4utv-${size}.png`))));
 
   // 写入 manifest.json
