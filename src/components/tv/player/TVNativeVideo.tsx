@@ -45,6 +45,7 @@ export default function TVNativeVideo({
   onPlayingChange,
   onBufferingChange,
   adFilterEnabled = false,
+  adFilterSource = '',
   playbackRate = 1,
   startTime = 0,
   command,
@@ -60,6 +61,7 @@ export default function TVNativeVideo({
   onPlayingChange?: (playing: boolean) => void;
   onBufferingChange?: (buffering: boolean) => void;
   adFilterEnabled?: boolean;
+  adFilterSource?: string;
   playbackRate?: number;
   startTime?: number;
   command?: number;
@@ -169,6 +171,20 @@ export default function TVNativeVideo({
       }, 700);
     };
 
+    // Native HLS cannot use a JavaScript HLS loader. Filter the remote
+    // VOD manifest on the existing server endpoint, without proxying media.
+    // Preserve private library, bridge, live and existing full-proxy paths.
+    function nativePlaybackUrl() {
+      if (!adFilterEnabled || live || !adFilterSource ||
+          /^(?:openlist|xiaoya|emby|netdisk|script:|tvbox)/i.test(adFilterSource) ||
+          getSourceType(url, sourceType) !== 'm3u8' ||
+          !/^https?:\/\//i.test(url)) return url;
+      const params = new URLSearchParams({ url, source: adFilterSource });
+      const token = process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN;
+      if (token) params.set('token', token);
+      return `/api/proxy-m3u8?${params.toString()}`;
+    }
+
     async function attach() {
       cleanup();
       const type = getSourceType(url, sourceType);
@@ -185,7 +201,7 @@ export default function TVNativeVideo({
             const CustomLoader = adFilterEnabled
               ? createAdFilteringHlsLoader(
                   Hls,
-                  () => '',
+                  () => adFilterSource,
                   () => customAdFilterCodeRef.current
                 )
               : undefined;
@@ -200,7 +216,7 @@ export default function TVNativeVideo({
             hls.attachMedia(videoEl);
             videoEl.hls = hls;
           } else {
-            videoEl.src = url;
+            videoEl.src = nativePlaybackUrl();
           }
         } else if (type === 'flv') {
           const flvModule = await import('flv.js');
@@ -215,7 +231,7 @@ export default function TVNativeVideo({
             videoEl.src = url;
           }
         } else {
-          videoEl.src = url;
+          videoEl.src = nativePlaybackUrl();
         }
 
         videoEl.setAttribute('playsinline', 'true');
@@ -315,7 +331,7 @@ export default function TVNativeVideo({
       clearBuffering();
       cleanup();
     };
-  }, [url, live, startTime, adFilterEnabled, playbackRate, sourceType]);
+  }, [url, live, startTime, adFilterEnabled, adFilterSource, playbackRate, sourceType]);
 
   useEffect(() => {
     const video = videoRef.current;
