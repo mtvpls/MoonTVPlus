@@ -1296,6 +1296,7 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   if (adminConfig.OPDSConfig) adminConfig.OPDSConfig.Enabled = false;
   if (adminConfig.XiaoyaConfig) adminConfig.XiaoyaConfig.Enabled = false;
   if (adminConfig.AIConfig) adminConfig.AIConfig.Enabled = false;
+  if (adminConfig.AnimeSubscriptionConfig) adminConfig.AnimeSubscriptionConfig.Enabled = false;
   if (adminConfig.EmailConfig) adminConfig.EmailConfig.enabled = false;
   if (adminConfig.TelegramConfig) adminConfig.TelegramConfig.enabled = false;
   return adminConfig;

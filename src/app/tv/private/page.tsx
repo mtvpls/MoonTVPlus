@@ -1,17 +1,16 @@
 'use client';
 
-import { ArrowLeft, Folder, Loader2, PlayCircle, Server } from 'lucide-react';
+import { Loader2, Server } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
-import { base58Encode } from '@/lib/utils';
 
 import TVCard from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
 import { TVItem } from '@/components/tv/types';
 
-type SourceType = 'openlist' | 'emby' | 'xiaoya';
+type SourceType = 'openlist' | 'emby';
 type Video = {
   id: string;
   title: string;
@@ -23,13 +22,11 @@ type Video = {
 type PrivateRuntimeConfig = {
   OPENLIST_ENABLED?: boolean;
   EMBY_ENABLED?: boolean;
-  XIAOYA_ENABLED?: boolean;
 };
 
 type EmbySource = { key: string; name: string };
-type XiaoyaItem = { name: string; path: string };
 
-const sourceLabel = { openlist: 'OpenList', emby: 'Emby', xiaoya: '小雅' };
+const sourceLabel = { openlist: 'OpenList', emby: 'Emby' };
 
 export default function TVPrivatePage() {
   const router = useRouter();
@@ -46,7 +43,6 @@ export default function TVPrivatePage() {
       [
         runtimeConfig.OPENLIST_ENABLED ? 'openlist' : null,
         runtimeConfig.EMBY_ENABLED ? 'emby' : null,
-        runtimeConfig.XIAOYA_ENABLED ? 'xiaoya' : null,
       ].filter(Boolean) as SourceType[],
     [runtimeConfig]
   );
@@ -57,9 +53,6 @@ export default function TVPrivatePage() {
   const [embyKey, setEmbyKey] = useState('');
   const [embySources, setEmbySources] = useState<EmbySource[]>([]);
   const [videos, setVideos] = useState<TVItem[]>([]);
-  const [folders, setFolders] = useState<XiaoyaItem[]>([]);
-  const [files, setFiles] = useState<XiaoyaItem[]>([]);
-  const [xiaoyaPath, setXiaoyaPath] = useState('/');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [embyLoading, setEmbyLoading] = useState(false);
@@ -115,8 +108,6 @@ export default function TVPrivatePage() {
       if (!authed || !enabledSources.includes(source)) return;
       setError('');
       setVideos([]);
-      setFolders([]);
-      setFiles([]);
       if (source === 'emby' && !embyKey) {
         setLoading(false);
         return;
@@ -126,8 +117,6 @@ export default function TVPrivatePage() {
         const endpoint =
           source === 'openlist'
             ? '/api/openlist/list?page=1&pageSize=40'
-            : source === 'xiaoya'
-            ? `/api/xiaoya/browse?path=${encodeURIComponent(xiaoyaPath)}`
             : `/api/emby/list?page=1&pageSize=40&embyKey=${encodeURIComponent(
                 embyKey
               )}&sortBy=DateCreated&sortOrder=Descending`;
@@ -136,10 +125,6 @@ export default function TVPrivatePage() {
         const data = await res.json();
         if (signal.aborted) return;
         if (data.error) throw new Error(data.error);
-        if (source === 'xiaoya') {
-          setFolders(data.folders || []);
-          setFiles(data.files || []);
-        } else {
           const list: Video[] = data.list || [];
           setVideos(
             list.map((item) => ({
@@ -160,7 +145,6 @@ export default function TVPrivatePage() {
               )}`,
             }))
           );
-        }
       } catch (err) {
         if (signal.aborted) return;
         setError(err instanceof Error ? err.message : '获取私人影库失败');
@@ -168,7 +152,7 @@ export default function TVPrivatePage() {
         if (!signal.aborted) setLoading(false);
       }
     },
-    [authed, enabledSources, source, embyKey, embySources.length, xiaoyaPath]
+    [authed, enabledSources, source, embyKey, embySources.length]
   );
 
   useEffect(() => {
@@ -299,7 +283,7 @@ export default function TVPrivatePage() {
         </p>
       )}
 
-      {!busy && !error && enabledSources.length > 0 && source !== 'xiaoya' && (
+      {!busy && !error && enabledSources.length > 0 && (
         <section className='mt-8'>
           <div className='mb-4 flex flex-wrap items-baseline justify-between gap-3'>
             <h2 className='text-2xl font-medium lg:text-3xl'>
@@ -328,115 +312,6 @@ export default function TVPrivatePage() {
         </section>
       )}
 
-      {!busy &&
-        !error &&
-        enabledSources.includes('xiaoya') &&
-        source === 'xiaoya' && (
-          <section className='mt-8 space-y-6'>
-            <div className='flex flex-col items-start gap-4 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 sm:flex-row sm:items-center sm:justify-between'>
-              <div className='min-w-0'>
-                <p className='text-lg text-[#a1a1a6]'>当前位置</p>
-                <p className='mt-1 break-all text-xl'>{xiaoyaPath}</p>
-              </div>
-              {xiaoyaPath !== '/' && (
-                <button
-                  type='button'
-                  onClick={() =>
-                    setXiaoyaPath(
-                      '/' +
-                        xiaoyaPath
-                          .split('/')
-                          .filter(Boolean)
-                          .slice(0, -1)
-                          .join('/')
-                    )
-                  }
-                  className='tv-focusable flex min-h-14 shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl outline-none hover:bg-[#303033]'
-                >
-                  <ArrowLeft
-                    className='h-[18px] w-[18px]'
-                    strokeWidth={1.5}
-                    aria-hidden='true'
-                  />
-                  返回上级
-                </button>
-              )}
-            </div>
-            {folders.length > 0 && (
-              <div>
-                <h2 className='mb-4 text-2xl font-medium lg:text-3xl'>
-                  文件夹
-                </h2>
-                <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-3'>
-                  {folders.map((folder) => (
-                    <button
-                      key={folder.path}
-                      type='button'
-                      onClick={() => setXiaoyaPath(folder.path)}
-                      className='tv-focusable flex min-h-24 min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 text-left text-xl outline-none hover:bg-[#232325]'
-                    >
-                      <Folder
-                        className='h-[18px] w-[18px] shrink-0 text-[#a1a1a6]'
-                        strokeWidth={1.5}
-                        aria-hidden='true'
-                      />
-                      <span className='min-w-0 break-all'>{folder.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {files.length > 0 && (
-              <div>
-                <h2 className='mb-4 text-2xl font-medium lg:text-3xl'>
-                  视频文件
-                </h2>
-                <div className='grid gap-4'>
-                  {files.map((file) => {
-                    const pathParts = xiaoyaPath.split('/').filter(Boolean);
-                    const folderName = pathParts[pathParts.length - 1] || '';
-                    const title =
-                      folderName
-                        .replace(/\s*\(\d{4}\)\s*\{tmdb-\d+\}$/i, '')
-                        .trim() || file.name;
-                    const encodedDirPath = base58Encode(xiaoyaPath);
-                    return (
-                      <button
-                        key={file.path}
-                        type='button'
-                        onClick={() =>
-                          router.push(
-                            `/tv/play?source=xiaoya&id=${encodeURIComponent(
-                              encodedDirPath
-                            )}&fileName=${encodeURIComponent(
-                              file.name
-                            )}&title=${encodeURIComponent(title)}`
-                          )
-                        }
-                        className='tv-focusable flex min-h-20 min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 text-left text-xl outline-none hover:bg-[#232325]'
-                      >
-                        <PlayCircle
-                          className='h-[18px] w-[18px] shrink-0 text-[#a1a1a6]'
-                          strokeWidth={1.5}
-                          aria-hidden='true'
-                        />
-                        <span className='min-w-0 break-all'>{file.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            {folders.length === 0 && files.length === 0 && (
-              <p
-                role='status'
-                className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 text-xl text-[#a1a1a6]'
-              >
-                当前目录暂无文件
-              </p>
-            )}
-          </section>
-        )}
     </TVLayout>
   );
 }

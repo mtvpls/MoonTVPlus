@@ -52,7 +52,6 @@ import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import { DeviceManagementPanel } from './DeviceManagementPanel';
 import { DownloadManagementPanel } from './DownloadManagementPanel';
-import { EmailSettingsPanel } from './EmailSettingsPanel';
 import { FavoritesPanel } from './FavoritesPanel';
 import { NotificationPanel } from './NotificationPanel';
 import { OfflineDownloadPanel } from './OfflineDownloadPanel';
@@ -80,7 +79,6 @@ export const UserMenu: React.FC = () => {
     useState(false);
   const [isNotificationPanelOpen, setIsNotificationPanelOpen] = useState(false);
   const [isFavoritesPanelOpen, setIsFavoritesPanelOpen] = useState(false);
-  const [isEmailSettingsOpen, setIsEmailSettingsOpen] = useState(false);
   const [isDeviceManagementOpen, setIsDeviceManagementOpen] = useState(false);
   const [isEcoAppsOpen, setIsEcoAppsOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
@@ -112,7 +110,6 @@ export const UserMenu: React.FC = () => {
       isChangePasswordOpen ||
       isSubscribeOpen ||
       isOfflineDownloadPanelOpen ||
-      isEmailSettingsOpen ||
       isDeviceManagementOpen ||
       isEcoAppsOpen ||
       isReportOpen ||
@@ -143,7 +140,6 @@ export const UserMenu: React.FC = () => {
     isChangePasswordOpen,
     isSubscribeOpen,
     isOfflineDownloadPanelOpen,
-    isEmailSettingsOpen,
     isDeviceManagementOpen,
     isEcoAppsOpen,
     isReportOpen,
@@ -227,26 +223,6 @@ export const UserMenu: React.FC = () => {
     'browser'
   );
   const [filesystemSavePath, setFilesystemSavePath] = useState<string>('');
-
-  // 通知设置
-  const [userEmail, setUserEmail] = useState('');
-  const [emailNotifications, setEmailNotifications] = useState(false);
-  const [pushNotifications, setPushNotifications] = useState(false);
-  const [pushNotificationsConfigured, setPushNotificationsConfigured] = useState(false);
-  const [pushNotificationsSupported, setPushNotificationsSupported] = useState(false);
-  const [pushNotificationsBusy, setPushNotificationsBusy] = useState(false);
-  const [emailSettingsLoading, setEmailSettingsLoading] = useState(false);
-  const [emailSettingsSaving, setEmailSettingsSaving] = useState(false);
-  const [emailSettingsMessage, setEmailSettingsMessage] = useState('');
-  const [emailSettingsMessageType, setEmailSettingsMessageType] = useState<
-    'success' | 'error' | null
-  >(null);
-  const [telegramEnabled, setTelegramEnabled] = useState(false);
-  const [telegramBound, setTelegramBound] = useState(false);
-  const [telegramUsername, setTelegramUsername] = useState('');
-  const [telegramBindCode, setTelegramBindCode] = useState('');
-  const [telegramDeepLink, setTelegramDeepLink] = useState('');
-  const [telegramBindingBusy, setTelegramBindingBusy] = useState(false);
 
   // 设备管理状态
   const [devices, setDevices] = useState<any[]>([]);
@@ -838,283 +814,6 @@ export const UserMenu: React.FC = () => {
       }
     }
   }, []);
-
-  // 加载通知设置
-  const loadEmailSettings = async () => {
-    setEmailSettingsLoading(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const response = await fetch('/api/user/email-settings');
-      if (response.ok) {
-        const data = await response.json();
-        setUserEmail(data.email || '');
-        setEmailNotifications(data.emailNotifications || false);
-      }
-
-      const pushResponse = await fetch('/api/notifications/push');
-      if (pushResponse.ok) {
-        const pushData = await pushResponse.json();
-        setPushNotificationsConfigured(Boolean(pushData.configured && pushData.publicKey));
-        setPushNotificationsSupported(
-          Boolean(
-            pushData.configured &&
-            pushData.publicKey &&
-            pushData.hasDeviceToken &&
-            typeof window !== 'undefined' &&
-            'Notification' in window &&
-            'serviceWorker' in navigator &&
-            'PushManager' in window
-          )
-        );
-        setPushNotifications(Boolean(pushData.pushNotifications));
-      }
-
-      const telegramResponse = await fetch('/api/telegram/bind');
-      if (telegramResponse.ok) {
-        const telegramData = await telegramResponse.json();
-        setTelegramEnabled(Boolean(telegramData.enabled));
-        setTelegramBound(Boolean(telegramData.binding));
-        setTelegramUsername(telegramData.binding?.telegramUsername || '');
-      }
-    } catch (error) {
-      console.error('加载通知设置失败:', error);
-    } finally {
-      setEmailSettingsLoading(false);
-    }
-  };
-
-  const handleCreateTelegramBindCode = async () => {
-    setTelegramBindingBusy(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const response = await fetch('/api/telegram/bind', { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || '生成 Telegram 绑定码失败');
-      }
-      setTelegramBindCode(data.code || '');
-      setTelegramDeepLink(data.deepLink || '');
-      setEmailSettingsMessage('Telegram 绑定码已生成，请在 10 分钟内完成绑定');
-      setEmailSettingsMessageType('success');
-    } catch (error) {
-      setEmailSettingsMessage(error instanceof Error ? error.message : '生成 Telegram 绑定码失败');
-      setEmailSettingsMessageType('error');
-    } finally {
-      setTelegramBindingBusy(false);
-    }
-  };
-
-  const urlBase64ToUint8Array = (base64String: string) => {
-    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-    const base64 = (base64String + padding)
-      .replace(/-/g, '+')
-      .replace(/_/g, '/');
-    const rawData = window.atob(base64);
-    const outputArray = new Uint8Array(rawData.length);
-    for (let i = 0; i < rawData.length; i++) {
-      outputArray[i] = rawData.charCodeAt(i);
-    }
-    return outputArray;
-  };
-
-  const arrayBufferToBase64Url = (buffer: ArrayBuffer | null) => {
-    if (!buffer) return '';
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return window
-      .btoa(binary)
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/g, '');
-  };
-
-  const isSubscriptionUsingPublicKey = (
-    subscription: PushSubscription,
-    publicKey: string
-  ) => {
-    const subscriptionKey = arrayBufferToBase64Url(
-      subscription.options?.applicationServerKey || null
-    );
-    return subscriptionKey === publicKey;
-  };
-
-  const waitForServiceWorkerActivation = async (
-    registration: ServiceWorkerRegistration
-  ) => {
-    let pendingWorker = registration.installing || registration.waiting;
-
-    if (!pendingWorker) {
-      await registration.update();
-      pendingWorker = registration.installing || registration.waiting;
-    }
-
-    // 没有新的 installing/waiting worker 时，说明当前 active registration 可直接使用。
-    if (!pendingWorker) {
-      if (registration.active) return registration;
-      throw new Error('Service Worker 注册失败，请刷新页面后重试');
-    }
-
-    const activatingWorker = pendingWorker;
-    if (activatingWorker.state === 'activated') return registration;
-
-    await new Promise<void>((resolve, reject) => {
-      const handleStateChange = () => {
-        if (activatingWorker.state === 'activated') {
-          activatingWorker.removeEventListener('statechange', handleStateChange);
-          resolve();
-        } else if (activatingWorker.state === 'redundant') {
-          activatingWorker.removeEventListener('statechange', handleStateChange);
-          reject(new Error('Service Worker 激活失败，请刷新页面后重试'));
-        }
-      };
-
-      activatingWorker.addEventListener('statechange', handleStateChange);
-      handleStateChange();
-    });
-
-    return registration;
-  };
-
-  const getReadyServiceWorkerRegistration = async () => {
-    if (!('serviceWorker' in navigator)) {
-      throw new Error('当前浏览器不支持 Service Worker');
-    }
-
-    // 开启系统通知时明确使用带 push 事件处理器的 Service Worker。
-    // 如果浏览器里已有旧 /sw.js 注册，重新注册同一 scope 的 /push-sw.js 会更新该注册；
-    // push-sw.js 内部会 skipWaiting + clients.claim，激活后再订阅，确保 Push 到达能展示通知。
-    const registration = await navigator.serviceWorker.register('/push-sw.js', {
-      scope: '/',
-      updateViaCache: 'none',
-    });
-
-    return waitForServiceWorkerActivation(registration);
-  };
-
-  const handlePushNotificationsChange = async (enabled: boolean) => {
-    if (!enabled) {
-      setPushNotificationsBusy(true);
-      try {
-        const registration =
-          'serviceWorker' in navigator
-            ? await navigator.serviceWorker.getRegistration()
-            : undefined;
-        const subscription = await registration?.pushManager.getSubscription();
-        const endpoint = subscription?.endpoint;
-        await subscription?.unsubscribe();
-        await fetch('/api/notifications/push', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endpoint }),
-        });
-        setPushNotifications(false);
-      } catch (error) {
-        console.error('关闭浏览器通知失败:', error);
-        setEmailSettingsMessage('关闭浏览器通知失败，请重试');
-        setEmailSettingsMessageType('error');
-      } finally {
-        setPushNotificationsBusy(false);
-      }
-      return;
-    }
-
-    setPushNotificationsBusy(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const statusResponse = await fetch('/api/notifications/push');
-      const status = statusResponse.ok ? await statusResponse.json() : null;
-      if (!status?.configured || !status?.publicKey) {
-        throw new Error('管理员尚未配置 Web Push VAPID 密钥');
-      }
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        throw new Error('浏览器通知权限未授权');
-      }
-
-      const registration = await getReadyServiceWorkerRegistration();
-
-      let subscription = await registration.pushManager.getSubscription();
-      if (subscription && !isSubscriptionUsingPublicKey(subscription, status.publicKey)) {
-        await subscription.unsubscribe();
-        subscription = null;
-      }
-
-      if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(status.publicKey),
-        });
-      }
-
-      const response = await fetch('/api/notifications/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          enabled: true,
-          subscription: subscription.toJSON(),
-        }),
-      });
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || '保存浏览器通知订阅失败');
-      }
-
-      setPushNotifications(true);
-      setEmailSettingsMessage('浏览器系统通知已开启');
-      setEmailSettingsMessageType('success');
-    } catch (error) {
-      console.error('开启浏览器通知失败:', error);
-      setPushNotifications(false);
-      setEmailSettingsMessage(error instanceof Error ? error.message : '开启浏览器通知失败');
-      setEmailSettingsMessageType('error');
-    } finally {
-      setPushNotificationsBusy(false);
-    }
-  };
-
-  // 保存通知设置
-  const handleSaveEmailSettings = async () => {
-    setEmailSettingsSaving(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const response = await fetch('/api/user/email-settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: userEmail,
-          emailNotifications,
-        }),
-      });
-
-      if (response.ok) {
-        setEmailSettingsMessage('保存成功！');
-        setEmailSettingsMessageType('success');
-        setTimeout(() => {
-          setEmailSettingsMessage('');
-          setEmailSettingsMessageType(null);
-        }, 3000);
-      } else {
-        const data = await response.json();
-        setEmailSettingsMessage(data.error || '保存失败');
-        setEmailSettingsMessageType('error');
-      }
-    } catch (error) {
-      console.error('保存通知设置失败:', error);
-      setEmailSettingsMessage('保存失败，请重试');
-      setEmailSettingsMessageType('error');
-    } finally {
-      setEmailSettingsSaving(false);
-    }
-  };
 
   // 加载设备列表
   const loadDevices = async () => {
@@ -3015,7 +2714,7 @@ export const UserMenu: React.FC = () => {
           <div className='flex items-center justify-between mb-6'>
             <div className='flex items-center gap-3'>
               <h3 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                本地设置
+                播放与界面设置
               </h3>
               <button
                 onClick={handleResetSettings}
@@ -3089,7 +2788,7 @@ export const UserMenu: React.FC = () => {
                 <div className='flex items-center gap-2'>
                   <Globe className='w-5 h-5 text-gray-600 dark:text-gray-400' />
                   <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    数据源设置
+                    数据与网络（高级）
                   </h3>
                 </div>
                 {isDoubanSectionOpen ? (
@@ -5598,11 +5297,6 @@ export const UserMenu: React.FC = () => {
         roleBadgeClassName={roleBadgeClassName}
         showDeviceManagement={storageType !== 'localstorage'}
         showChangePassword={showChangePassword}
-        onOpenEmailSettings={() => {
-          setIsProfileCenterOpen(false);
-          setIsEmailSettingsOpen(true);
-          loadEmailSettings();
-        }}
         onOpenDeviceManagement={() => {
           setIsProfileCenterOpen(false);
           setIsDeviceManagementOpen(true);
@@ -5648,11 +5342,6 @@ export const UserMenu: React.FC = () => {
         createPortal(
           <NotificationPanel
             isOpen={isNotificationPanelOpen}
-            onOpenNotificationSettings={() => {
-              setIsNotificationPanelOpen(false);
-              setIsEmailSettingsOpen(true);
-              void loadEmailSettings();
-            }}
             onClose={() => {
               setIsNotificationPanelOpen(false);
               // 不需要在这里刷新，NotificationPanel 内部会触发事件
@@ -5682,33 +5371,6 @@ export const UserMenu: React.FC = () => {
           />,
           document.body
         )}
-
-      <EmailSettingsPanel
-        isOpen={isEmailSettingsOpen}
-        mounted={mounted}
-        onClose={() => setIsEmailSettingsOpen(false)}
-        userEmail={userEmail}
-        onUserEmailChange={setUserEmail}
-        emailNotifications={emailNotifications}
-        onEmailNotificationsChange={setEmailNotifications}
-        pushNotifications={pushNotifications}
-        onPushNotificationsChange={handlePushNotificationsChange}
-        pushNotificationsSupported={pushNotificationsSupported}
-        pushNotificationsConfigured={pushNotificationsConfigured}
-        pushNotificationsBusy={pushNotificationsBusy}
-        telegramEnabled={telegramEnabled}
-        telegramBound={telegramBound}
-        telegramUsername={telegramUsername}
-        telegramBindCode={telegramBindCode}
-        telegramDeepLink={telegramDeepLink}
-        telegramBindingBusy={telegramBindingBusy}
-        onCreateTelegramBindCode={handleCreateTelegramBindCode}
-        emailSettingsLoading={emailSettingsLoading}
-        emailSettingsSaving={emailSettingsSaving}
-        onSave={handleSaveEmailSettings}
-        statusMessage={emailSettingsMessage}
-        statusType={emailSettingsMessageType}
-      />
 
       <DeviceManagementPanel
         isOpen={isDeviceManagementOpen}

@@ -72,6 +72,7 @@ function recordToItem([key, record]: [string, PlayRecord]): TVItem {
 
 function recordsToItems(records: Record<string, PlayRecord>): TVItem[] {
   return Object.entries(records)
+    .filter(([id, record]) => record.origin !== 'live' && !/^(?:live_|xiaoya\+|tvbox:)/.test(id))
     .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
     .slice(0, 20)
     .map(recordToItem);
@@ -211,6 +212,7 @@ export default function TVHomeClient() {
 
       const playItems = recordsToItems(latestRecords || records);
       const favoriteItems = Object.entries(favorites)
+        .filter(([id, favorite]) => favorite.origin !== 'live' && !/^(?:live_|xiaoya\+|tvbox:)/.test(id))
         .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
         .slice(0, 30)
         .map(favoriteToItem);
