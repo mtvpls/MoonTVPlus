@@ -189,7 +189,7 @@ export async function finishTVAuthorization(){
       if(!next.refreshToken||next.lastBrokerProtocol!=='https'||
         !['TV_AUTH_REJECTED','TV_USER_HTTP_400_JSON_CODE_32009','TV_USER_RESPONSE_32009'].includes(message))throw error;
       // Keep recovery on HTTPS; never downgrade account credentials.
-      let refreshed:TVState;
+      let refreshed:Awaited<ReturnType<typeof exchange>>;
       try{refreshed=await exchange({...next,allowHttpBroker:false},next.refreshToken,true);}
       catch(error){throw recoveryFailure('TOKEN',error);}
       next={...refreshed,allowHttpBroker:next.allowHttpBroker};
