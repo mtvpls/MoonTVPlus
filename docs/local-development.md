@@ -17,3 +17,6 @@ pnpm typecheck
 ```
 
 The network probe uses DNS and unsigned HTTPS HEAD requests, no account tokens. Any HTTP response shows transport worked; it does not prove authorization or POST compatibility. Compare Mac results to Worker diagnostics. Local Next.js dev has hot reload; for Cloudflare-specific compatibility use a separate local Worker build/preview with isolated bindings, never a remote database. Run `pnpm build:cloudflare` only with a suitable isolated build configuration, before a release. Local Node and Cloudflare egress are different.
+
+## Local login troubleshooting
+Stop the local server with Ctrl+C, restart `pnpm dev:local` to clear the in-memory login ban, and run `pnpm check:local-login` in another terminal. It tests the generated password without printing it or the returned session token. On macOS use `pbcopy < .data/local-dev/owner-password` and paste in a fresh private browser window at http://127.0.0.1:3000/admin. Do not delete the password file or database: the password also protects saved local authorization records. No production authentication limits are changed.

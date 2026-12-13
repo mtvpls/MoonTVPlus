@@ -896,7 +896,7 @@ prepareApp().then(async () => {
       console.error(err);
       process.exit(1);
     })
-    .listen(port, () => {
+    .listen(port, process.env.SAMTV_LOCAL_DEV === '1' ? '127.0.0.1' : hostname, () => {
       console.log(`> Ready on http://${hostname}:${port}`);
       if (io) {
         console.log(`> Socket.IO ready on ws://${hostname}:${port}`);
