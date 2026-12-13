@@ -29,10 +29,11 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
-    // Keep the historical Durable Object export/binding for migration compatibility,
-    // but no new watch-room connections are accepted by 4UTV Slim.
+    // Retain the existing Socket.IO transport and Durable Object migration.
+    // The hub no longer implements watch-room events.
     if (url.pathname === '/socket.io' || url.pathname.startsWith('/socket.io/')) {
-      return new Response('Watch room retired', { status: 410 });
+      const id = env.WATCH_ROOM.idFromName('hub');
+      return env.WATCH_ROOM.get(id).fetch(request);
     }
 
     return openNextWorker.fetch(request, env, ctx);
