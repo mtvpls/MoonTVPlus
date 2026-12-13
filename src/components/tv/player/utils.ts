@@ -1,3 +1,4 @@
+import { resolveLocalAlistPlayback } from '@/lib/local-alist.client';
 import {
   getTVSearchYear,
   inferTVSearchType,
@@ -248,11 +249,10 @@ export async function resolveTVEpisodePlayback(
     live = Boolean(result.isLive);
   } else if (lazyPrefixes.some((prefix) => url.startsWith(prefix))) {
     const separator = url.includes('?') ? '&' : '?';
-    const res = await fetch(`${url}${separator}format=json`, {
-      cache: 'no-store',
-    });
-    const data = await res.json();
-    if (!res.ok || typeof data?.url !== 'string' || !data.url.trim()) {
+    const local = await resolveLocalAlistPlayback(url);
+    const res = local ? null : await fetch(`${url}${separator}format=json`, { cache: 'no-store' });
+    const data = local ?? await res!.json();
+    if ((res && !res.ok) || typeof data?.url !== 'string' || !data.url.trim()) {
       throw new Error(data?.error || '获取播放链接失败');
     }
     url = data.url;

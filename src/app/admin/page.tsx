@@ -3518,7 +3518,150 @@ const UserConfig = ({
 };
 
 // 私人影库配置组件
-const OpenListConfigComponent = ({
+const LocalAlistSettings = () => {
+  const [enabled, setEnabled] = useState(true);
+  const [url, setUrl] = useState('https://local.4u2x.com:5245');
+  const [timeout, setTimeoutValue] = useState(2000);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/openlist/local-config', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('读取失败');
+        return response.json();
+      })
+      .then((data) => {
+        setEnabled(data.Enabled);
+        setUrl(data.URL);
+        setTimeoutValue(data.Timeout);
+        setLoaded(true);
+      })
+      .catch(() => setStatus('配置读取失败，请刷新页面'));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const response = await fetch('/api/openlist/local-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          Enabled: enabled,
+          URL: url,
+          Timeout: timeout,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '保存失败');
+      setStatus('设置已保存');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async () => {
+    setBusy(true);
+    setStatus('正在检测局域网连接...');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    const started = performance.now();
+
+    try {
+      const response = await fetch(
+        url.replace(/\/+$/, '') + '/api/public/settings',
+        {
+          signal: controller.signal,
+          credentials: 'omit',
+          cache: 'no-store',
+        }
+      );
+      const data = await response.json();
+      if (!response.ok || data.code !== 200) {
+        throw new Error('AList API 响应异常');
+      }
+      setStatus('连接成功，耗时 ' +
+        Math.round(performance.now() - started) + ' ms');
+    } catch {
+      setStatus('连接失败，请检查 DNS、HTTPS、CORS 和手机服务');
+    } finally {
+      clearTimeout(timer);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mb-6 rounded-xl border border-gray-200 dark:border-gray-700 p-5 space-y-4">
+      <h3 className="text-lg font-semibold">本地 AList 播放设置</h3>
+
+      <p className="text-sm text-gray-500">
+        局域网优先播放，连接失败自动切换远程 OpenList。
+      </p>
+
+      <label className="flex items-center gap-3">
+        <input type="checkbox" checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)} />
+        启用本地优先播放
+      </label>
+
+      <div>
+        <label className="block text-sm mb-2">本地服务器地址</label>
+        <input
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          className="w-full rounded-lg border p-2 bg-transparent"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm mb-2">连接超时时间</label>
+        <select
+          value={timeout}
+          onChange={(e) => setTimeoutValue(Number(e.target.value))}
+          className="w-full rounded-lg border p-2 dark:bg-gray-800"
+        >
+          <option value={1000}>1 秒</option>
+          <option value={2000}>2 秒（推荐）</option>
+          <option value={3000}>3 秒</option>
+          <option value={5000}>5 秒</option>
+          <option value={10000}>10 秒</option>
+        </select>
+      </div>
+
+      <div className="flex gap-3 flex-wrap">
+        <button type="button" disabled={busy || !loaded}
+          onClick={test}
+          className="rounded-lg bg-gray-600 text-white px-4 py-2 disabled:opacity-50">
+          测试连接
+        </button>
+
+        <button type="button" disabled={busy || !loaded}
+          onClick={save}
+          className="rounded-lg bg-blue-600 text-white px-4 py-2 disabled:opacity-50">
+          保存本地播放设置
+        </button>
+      </div>
+
+      {status && <p className="text-sm">{status}</p>}
+    </div>
+  );
+};
+
+const OpenListConfigComponent = (props: {
+  config: AdminConfig | null;
+  refreshConfig: () => Promise<void>;
+}) => (
+  <>
+    <LocalAlistSettings />
+    <RemoteOpenListConfigComponent {...props} />
+  </>
+);
+
+const RemoteOpenListConfigComponent = ({
   config,
   refreshConfig,
 }: {
@@ -14767,7 +14910,6 @@ function AdminPageClient() {
     openListConfig: false,
     netDiskConfig: false,
     embyConfig: false,
-    suwayomiConfig: false,
     siteConfig: false,
     registrationConfig: false,
     categoryConfig: false,
@@ -15109,14 +15251,6 @@ function AdminPageClient() {
           userSearch={userSearch}
           setUserSearch={setUserSearch}
         />
-      ),
-    },
-    {
-      key: 'suwayomiConfig',
-      title: '漫画配置',
-      icon: <BookOpen size={20} className={navIconClass} />,
-      render: () => (
-        <SuwayomiConfigComponent config={config} refreshConfig={fetchConfig} />
       ),
     },
     {
