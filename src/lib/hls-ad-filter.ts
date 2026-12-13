@@ -4,6 +4,21 @@ type MediaGroup = { start: number; end: number; parts: MediaPart[]; ppvod?: bool
 const PPVOD_MARKER = '# ppvod-ad-injected v1';
 
 function mediaDirectory(uri: string): string {
+  // The full VOD proxy rewrites every media URI to the same endpoint.
+  // Recover the original directory before comparing movie and ad groups.
+  // Only recognize our exact segment endpoint and a single HTTP(S) URL.
+  if (/^(?:https?:\/\/[^/]+)?\/api\/proxy\/vod\/segment\?/i.test(uri)) {
+    const matches = uri.match(/[?&]url=[^&#]*/g);
+    if (!matches || matches.length !== 1) return '';
+    try {
+      const upstream = decodeURIComponent(matches[0].slice(5));
+      if (!/^https?:\/\/[^/]+\/[^/]/i.test(upstream) ||
+          /\/api\/proxy\/vod\/segment(?:[?#]|$)/i.test(upstream)) return '';
+      uri = upstream;
+    } catch {
+      return '';
+    }
+  }
   // Compare path directories, not CDN hostnames (which may be mirrors).
   const path = uri.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/]+/i, '');
   return path.slice(0, path.lastIndexOf('/') + 1);
