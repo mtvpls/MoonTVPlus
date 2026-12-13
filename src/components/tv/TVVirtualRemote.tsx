@@ -79,6 +79,8 @@ function getFocusableElements() {
     );
   }
 
+  const root = document.querySelector<HTMLElement>('[data-tv-content="true"]');
+  if (root) return [...getTopNavigationElements(), ...getContentFocusableElements()];
   return Array.from(document.querySelectorAll<HTMLElement>(focusableSelector))
     .filter((element) => !element.closest('[data-tv-remote]'))
     .filter((element) => !element.closest('[data-tv-no-focus="true"]'))
@@ -156,7 +158,8 @@ function getContentFocusableElements() {
       (element) => element.dataset.tvFocusExplicit !== 'true'
     );
 
-  return Array.from(document.querySelectorAll<HTMLElement>(focusableSelector))
+  const root = document.querySelector<HTMLElement>('[data-tv-content="true"]') || document;
+  return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector))
     .filter((element) => !element.closest('header'))
     .filter((element) => !element.closest('[data-tv-remote]'))
     .filter((element) => !element.closest('[data-tv-no-focus="true"]'))
@@ -251,7 +254,7 @@ function moveHorizontalRowFocus(
   return true;
 }
 
-function focusElement(element: HTMLElement) {
+function focusElement(element: HTMLElement, alignShelf = false) {
   try { element.focus({ preventScroll: true }); } catch { element.focus(); }
   const inFixedChrome = Boolean(element.closest('header, [data-tv-remote], [data-tv-player-control], [data-tv-player-root]'));
   if (inFixedChrome) { scrollIntoScrollableParent(element); return; }
@@ -269,7 +272,9 @@ function focusElement(element: HTMLElement) {
     const shelf = element.closest<HTMLElement>(shelfSelector);
     const top = shelf ? shelf.getBoundingClientRect().top : rect.top;
     const canShowTitle = Boolean(shelf && rect.bottom - top <= safeBottom - safeTop);
-    if (rect.top < safeTop || (canShowTitle && top < safeTop)) {
+    if (alignShelf && canShowTitle) {
+      window.scrollBy({ top: top - safeTop, behavior: 'auto' });
+    } else if (rect.top < safeTop || (canShowTitle && top < safeTop)) {
       window.scrollBy({ top: (canShowTitle ? top : rect.top) - safeTop, behavior: cinema ? 'auto' : 'smooth' });
     } else if (rect.bottom > safeBottom) {
       window.scrollBy({ top: rect.bottom - safeBottom, behavior: cinema ? 'auto' : 'smooth' });
@@ -297,7 +302,7 @@ function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elem
   }
   const cards = shelfCards(next, elements);
   const remembered = findByFocusId(cards, shelfMemory.get(window.location.pathname + ':' + next.dataset.tvShelf));
-  if (remembered) { focusElement(remembered); return true; }
+  if (remembered) { focusElement(remembered, true); return true; }
   const rect = active.getBoundingClientRect();
   const x = (rect.left + rect.right) / 2;
   const track = next.querySelector<HTMLElement>('[data-tv-focus-row="horizontal"]');
@@ -312,8 +317,39 @@ function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elem
     const a = el.getBoundingClientRect(), b = best.getBoundingClientRect();
     return Math.abs((a.left + a.right) / 2 - x) < Math.abs((b.left + b.right) / 2 - x) ? el : best;
   }, undefined);
-  if (nearest) focusElement(nearest);
+  if (nearest) focusElement(nearest, true);
   return true;
+}
+
+function moveGridFocus(active: HTMLElement, direction: 'up' | 'down' | 'left' | 'right', elements: HTMLElement[]) {
+  const grid = active.closest<HTMLElement>('[data-tv-focus-grid]');
+  if (!grid) return false;
+  const cells = elements.filter(el => grid.contains(el) && el.dataset.tvFocusExplicit !== 'true');
+  if (!cells.includes(active)) return false;
+  const rect = active.getBoundingClientRect();
+  const sameRow = cells.filter(el => Math.abs(el.getBoundingClientRect().top - rect.top) < 12);
+  sameRow.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+  if (direction === 'left' || direction === 'right') {
+    const next = sameRow[sameRow.indexOf(active) + (direction === 'right' ? 1 : -1)];
+    if (next) { focusElement(next); return true; }
+    return false; // allow leaving the grid toward neighbouring controls
+  }
+  const adjacent = cells.filter(el => {
+    const y = el.getBoundingClientRect().top - rect.top;
+    return direction === 'down' ? y >= 12 : y <= -12;
+  });
+  if (!adjacent.length) return false;
+  const nearestTop = direction === 'down'
+    ? Math.min(...adjacent.map(el => el.getBoundingClientRect().top))
+    : Math.max(...adjacent.map(el => el.getBoundingClientRect().top));
+  const x = (rect.left + rect.right) / 2;
+  const row = adjacent.filter(el => Math.abs(el.getBoundingClientRect().top - nearestTop) < 12);
+  row.sort((a, b) => {
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    return Math.abs((ra.left + ra.right) / 2 - x) - Math.abs((rb.left + rb.right) / 2 - x);
+  });
+  if (row[0]) { focusElement(row[0]); return true; }
+  return false;
 }
 
 function moveSpatialFocus(
@@ -369,7 +405,7 @@ function moveSpatialFocus(
           return r.top >= 0 && r.bottom <= window.innerHeight && r.left >= sideRail.getBoundingClientRect().right && r.right <= window.innerWidth;
         });
         const target = remembered || firstCard || visible || content[0];
-        if (target) focusElement(target);
+        if (target) focusElement(target, Boolean(target.closest(shelfSelector)));
       }
       return;
     }
@@ -383,9 +419,10 @@ function moveSpatialFocus(
       }
     }
     if ((direction === 'up' || direction === 'down') && moveShelfVertically(active, direction, content)) return;
+    if (moveGridFocus(active, direction, content)) return;
     if (direction === 'down' && active.dataset.tvFocusId === 'cinema-featured') {
       const first = content.find(el => el.closest(shelfSelector) && el.dataset.tvCardId);
-      if (first) { focusElement(first); return; }
+      if (first) { focusElement(first, true); return; }
     }
   }
 
@@ -454,6 +491,10 @@ function moveSpatialFocus(
     // On the TV browse grids, favor strict same-row/same-column moves.
     if (nav.length && (direction === 'left' || direction === 'right') &&
         (rect.bottom <= current.top + 4 || rect.top >= current.bottom - 4)) continue;
+    if (nav.length && (direction === 'up' || direction === 'down') &&
+        active.closest('[data-tv-focus-grid]') &&
+        active.closest('[data-tv-focus-grid]') === element.closest('[data-tv-focus-grid]') &&
+        Math.abs(rect.top - current.top) < 12) continue;
 
     const primary =
       direction === 'left' || direction === 'right'
@@ -592,7 +633,7 @@ export default function TVVirtualRemote() {
         return;
       }
 
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 
       // 观看记录菜单自行处理方向、确认和返回，避免焦点跳到菜单外。
       if (document.querySelector('[data-tv-record-menu]')) return;
@@ -662,6 +703,13 @@ export default function TVVirtualRemote() {
         }
 
         const active = document.activeElement;
+        const modal = document.querySelector('[aria-modal="true"]');
+        if (modal && active instanceof HTMLElement && !modal.contains(active)) {
+          event.preventDefault();
+          const first = getScopedFocusableElements()?.[0];
+          if (first) focusElement(first);
+          return;
+        }
         if (
           active instanceof HTMLElement &&
           !active.closest('input, textarea, select') &&
@@ -709,7 +757,7 @@ export default function TVVirtualRemote() {
     const restore = () => {
       if (cancelled || document.querySelector('[aria-modal="true"]')) return;
       const target = findByFocusId(getContentFocusableElements(), remembered);
-      if (target) { focusElement(target); stop(); return; }
+      if (target) { focusElement(target, Boolean(target.closest(shelfSelector))); stop(); return; }
       const active = document.activeElement;
       if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) {
         const nav = getTopNavigationElements();
