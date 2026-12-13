@@ -28,7 +28,9 @@ export default function TVAppLifecycle() {
     const visibility = () => {
       const video = document.querySelector<HTMLVideoElement>('[data-tv-player-root] video');
       if (document.hidden) {
-        rememberTVRoute(window.location.href);
+        if (new URLSearchParams(window.location.search).get('resume') !== '1') {
+          rememberTVRoute(window.location.href);
+        }
         wasPlaying = Boolean(video && !video.paused && !video.ended);
         if (wasPlaying) video?.pause();
       } else {
@@ -37,9 +39,16 @@ export default function TVAppLifecycle() {
         window.dispatchEvent(new Event('4utv:foreground'));
       }
     };
+    const saveRoute = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('resume') !== '1') rememberTVRoute(window.location.href);
+    };
     document.addEventListener('visibilitychange', visibility);
-    window.addEventListener('pagehide', () => rememberTVRoute(window.location.href), { once: true });
-    return () => document.removeEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', saveRoute);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', saveRoute);
+    };
   }, []);
   return null;
 }
