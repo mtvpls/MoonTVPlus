@@ -251,7 +251,14 @@ export default function TVNativeVideo({
       const playbackUrl = getTVHlsJsPlaybackUrl(
         url, window.location.origin, adFilterEnabled && !live
       );
-      const route = playbackUrl === url ? '原始线路' : '配置代理';
+      let route = '原始线路';
+      try {
+        const parsed = new URL(playbackUrl, window.location.origin);
+        if (parsed.origin === window.location.origin &&
+            ['/api/proxy/vod/m3u8', '/api/proxy-m3u8'].includes(parsed.pathname)) {
+          route = '配置代理';
+        }
+      } catch { /* leave generic route label */ }
       console.info('[TVNativeVideo] HLS.js route:', route);
       const CustomLoader = adFilterEnabled
         ? createAdFilteringHlsLoader(
