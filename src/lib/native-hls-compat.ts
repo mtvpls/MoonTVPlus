@@ -29,3 +29,23 @@ export function getCompatibleNativeHlsUrl(
     return null;
   }
 }
+
+/** HLS.js can filter directly in its manifest/level loader. Do not send an
+ * ordinary direct source back through the same failing native manifest proxy.
+ * Explicit same-origin proxy URLs retain their configured routing and token. */
+export function getTVHlsJsPlaybackUrl(
+  url: string,
+  origin: string,
+  adBlock: boolean
+): string {
+  if (!adBlock) return url;
+  try {
+    const parsed = new URL(url, origin);
+    if (parsed.origin === origin &&
+        ['/api/proxy/vod/m3u8', '/api/proxy-m3u8'].includes(parsed.pathname)) {
+      parsed.searchParams.set('adblock', 'true');
+      return parsed.href;
+    }
+  } catch { /* Leave existing playback URLs unchanged. */ }
+  return url;
+}
