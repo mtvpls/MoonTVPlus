@@ -56,9 +56,11 @@ const MobileHeader = ({ showBackButton = false }: MobileHeaderProps) => {
           <Link
             href='/'
             prefetch={false}
-            className='text-2xl font-bold text-green-600 tracking-tight hover:opacity-80 transition-opacity'
+            className='fouru-brand text-xl hover:opacity-80 transition-opacity'
           >
-            {siteName}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src='/icons/4utv.svg' alt='' width={28} height={28} />
+            <span className='fouru-brand-name'>{siteName === '4UTV' ? <>4U<span>TV</span></> : siteName}</span>
           </Link>
         </div>
       </div>
