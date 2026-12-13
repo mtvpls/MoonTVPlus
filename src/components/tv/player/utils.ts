@@ -16,7 +16,8 @@ export type TVEpisodePlayback = {
   url: string;
   sourceType?: 'm3u8' | 'flv' | 'native';
   live?: boolean;
-  alternatives?: { url: string; sourceType: 'native' | 'm3u8' }[];
+  label?: string;
+  alternatives?: { url: string; sourceType: 'native' | 'm3u8'; label?: string }[];
 };
 
 type SearchCachePayload = {
@@ -233,6 +234,7 @@ export async function resolveTVEpisodePlayback(
   let url = rawUrl;
   let mediaType: string | undefined;
   let live = false;
+  let label: string | undefined;
   let alternatives: TVEpisodePlayback['alternatives'];
   const isBridgeUrl = url.startsWith('/api/tvbox-bridge/play');
   const lazyPrefixes = [
@@ -265,8 +267,21 @@ export async function resolveTVEpisodePlayback(
     }
     url = data.url;
     mediaType = data.mediaType;
-    if (source === 'quark-personal' && 'alternatives' in data && Array.isArray(data.alternatives)) {
-      alternatives = data.alternatives.filter((item: any) => typeof item?.url === 'string' && /^https:\/\//i.test(item.url)).map((item: any) => ({url:item.url,sourceType:item.mediaType === 'hls' ? 'm3u8' : 'native'}));
+    if (source === 'quark-personal') {
+      type QuarkLine={url:string;mediaType?:string;label?:string};
+      const items:unknown[]=[data,...(Array.isArray(data.alternatives)?data.alternatives:[])];
+      const lines=items.filter((item):item is QuarkLine=>!!item&&typeof item==='object'&&'url' in item&&typeof item.url==='string'&&/^https:\/\//i.test(item.url));
+      // Prefer the provider's browser-friendly transcodes during rollout.
+      // Original files can be large MKV or other unsupported containers.
+      const priority=(line:QuarkLine)=>line.label==='TV 原画'?3:line.label==='TV normal'?0:line.label==='TV low'?1:2;
+      lines.sort((a,b)=>priority(a)-priority(b));
+      const first=lines[0];
+      if(first){
+        url=first.url;
+        mediaType=first.mediaType;
+        label=first.label;
+        alternatives=lines.slice(1).map(item=>({url:item.url,sourceType:item.mediaType==='hls'?'m3u8':'native',label:item.label}));
+      }
     }
   }
 
@@ -294,7 +309,7 @@ export async function resolveTVEpisodePlayback(
       url
     )}&source=${encodeURIComponent(source)}`;
   }
-  return { url, sourceType, live, alternatives };
+  return { url, sourceType, live, alternatives, label };
 }
 
 export async function resolveTVEpisodeUrl(

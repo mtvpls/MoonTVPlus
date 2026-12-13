@@ -1165,7 +1165,7 @@ function TVPlayClient() {
               setPlaybackError(false);
               return;
             }
-            setError(detail.source === 'quark-personal' ? '夸克直链及可用转码线路均无法播放。'+(message||'')+'。未启用 Cloudflare 视频中转。' : message || '');
+            setError(detail.source === 'quark-personal' ? '夸克直链及可用转码线路均无法播放。'+(playback?.label?playback.label+' · ':'')+(message||'')+'。未启用 Cloudflare 视频中转。' : message || '');
             setPlaybackError(true);
             setShowEpisodes(false);
           }}
@@ -1264,7 +1264,7 @@ function TVPlayClient() {
             {detail.title}
           </div>
           <div className='mt-1 max-w-[60vw] truncate text-lg text-[#a1a1a6]'>
-            {episodeTitle} · {detail.source_name}
+            {episodeTitle} · {detail.source_name}{playback?.label?' · '+playback.label:''}
           </div>
         </div>
       </div>
@@ -1595,7 +1595,7 @@ function QuarkNativeTest({id}:{id:string}){
   return <section className='mt-4 rounded-lg border border-white/20 p-3 text-left space-y-3'>
     <p className='text-lg font-medium'>浏览器原生直连测试 · 不经过 SamTV 播放器</p>
     {lines.length>0&&<div className='flex flex-wrap gap-2'>{lines.map((item,i)=><button type='button' key={i} className={'tv-focusable rounded px-3 py-2 '+(index===i?'bg-blue-700':'bg-white/10')} onClick={()=>{setIndex(i);setMessage('请点击视频控件播放');}}>{item.label}</button>)}</div>}
-    {line&&<video key={index} src={line.url} controls playsInline preload='metadata' className='w-full max-h-52 bg-black'
+    {line&&<video key={index} src={line.url} controls playsInline preload='none' className='w-full max-h-52 bg-black'
       onLoadedMetadata={e=>{const el=e.currentTarget;setMessage('已读取媒体元数据 · '+el.videoWidth+'×'+el.videoHeight+' · '+(Number.isFinite(el.duration)?Math.round(el.duration)+' 秒':'时长未知'));}}
       onCanPlay={()=>setMessage('原生播放器已可播放，请点击播放键')}
       onPlaying={()=>setMessage('原生播放器播放成功')}

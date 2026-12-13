@@ -239,10 +239,11 @@ export default function TVNativeVideo({
 
     function armStartupTimer() {
       clearStartupTimer();
-      if (live || type !== 'm3u8') return;
+      const isPrivateQuark=adFilterSource==='quark-personal';
+      if (live || (type !== 'm3u8' && !isPrivateQuark)) return;
       startupTimer = window.setTimeout(() => {
         if (!startupComplete && !disposed && !terminalFailure) {
-          handleFailure(engine + ' HLS 启动超时');
+          handleFailure(engine + (type==='m3u8'?' HLS':' 原生视频') + ' 启动超时（20秒）');
         }
       }, 20000);
     }
@@ -516,7 +517,7 @@ export default function TVNativeVideo({
         className='h-full w-full bg-black object-contain'
         controls={false}
         playsInline
-        preload='auto'
+        preload={adFilterSource==='quark-personal'?'metadata':'auto'}
         onClick={toggle}
         aria-label={title || 'TV 视频播放器'}
       />
