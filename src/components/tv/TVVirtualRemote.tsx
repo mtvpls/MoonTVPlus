@@ -292,6 +292,14 @@ function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elem
   const shelves = Array.from(document.querySelectorAll<HTMLElement>(shelfSelector)).filter(s => shelfCards(s, elements).length > 0);
   const index = shelves.indexOf(shelf);
   if (index < 0) return false;
+  const action = elements.find(el => shelf.contains(el) && el.dataset.tvShelfAction === 'true');
+  if (action && direction === 'up' && active !== action) { focusElement(action); return true; }
+  if (active === action && direction === 'down') {
+    const cards = shelfCards(shelf, elements);
+    const target = findByFocusId(cards, shelfMemory.get(window.location.pathname + ':' + shelf.dataset.tvShelf)) || cards[0];
+    if (target) focusElement(target, true);
+    return true;
+  }
   const next = shelves[index + (direction === 'down' ? 1 : -1)];
   if (!next) {
     if (direction === 'up') {
@@ -420,7 +428,7 @@ function moveSpatialFocus(
     }
     if ((direction === 'up' || direction === 'down') && moveShelfVertically(active, direction, content)) return;
     if (moveGridFocus(active, direction, content)) return;
-    if (direction === 'down' && active.dataset.tvFocusId === 'cinema-featured') {
+    if (direction === 'down' && active.closest('[data-tv-cinema-hero]')) {
       const first = content.find(el => el.closest(shelfSelector) && el.dataset.tvCardId);
       if (first) { focusElement(first, true); return; }
     }
@@ -621,7 +629,7 @@ export default function TVVirtualRemote() {
         if (id && cataloguePath.test(path) && !target.closest('header')) {
           rememberBounded(pageMemory, path, id);
           const shelf = target.closest<HTMLElement>(shelfSelector);
-          if (shelf) rememberBounded(shelfMemory, path + ':' + shelf.dataset.tvShelf, id);
+          if (shelf && target.dataset.tvCardId) rememberBounded(shelfMemory, path + ':' + shelf.dataset.tvShelf, id);
         }
       }
     };
