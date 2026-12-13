@@ -1127,6 +1127,10 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     };
   }
 
+  // Legacy cloud-drive providers are retired; preserve stored fields for migration.
+  for(const provider of Object.values(adminConfig.NetDiskConfig))if(provider&&typeof provider==='object'&&'Enabled' in provider)provider.Enabled=false;
+  if(adminConfig.LocalAlistConfig)adminConfig.LocalAlistConfig.Enabled=false;
+
   // 确保音乐配置存在
   if (!adminConfig.MusicConfig) {
     adminConfig.MusicConfig = {

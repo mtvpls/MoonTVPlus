@@ -14,7 +14,7 @@ export async function GET(request:NextRequest){
   const q=request.nextUrl.searchParams;
   const tv=await quarkTVStatus().catch(()=>null);
   if(q.get('action')==='status')return tv?NextResponse.json(tv,{headers:{'Cache-Control':'private, no-store'}}):NextResponse.json({error:'QuarkTV 存储暂不可用，请检查数据库迁移或密钥'},{status:503});
-  if(!tv?.enabled||!tv.configured)return NextResponse.json({error:'请先在管理后台完成 QuarkTV 授权，或使用本地 AList'},{status:503,headers:{'Cache-Control':'private, no-store'}});
+  if(!tv?.enabled||!tv.configured)return NextResponse.json({error:'请先在管理后台完成夸克扫码登录'},{status:503,headers:{'Cache-Control':'private, no-store'}});
   const id=q.get('id')||'0';
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))return NextResponse.json({error:'无效文件编号'},{status:400});
   const headers={'Cache-Control':'private, no-store'};
@@ -35,6 +35,8 @@ export async function GET(request:NextRequest){
     }
     const page=Number(q.get('page')||'1');
     if(!Number.isInteger(page)||page<1||page>200)return NextResponse.json({error:'无效页码'},{status:400});
-    return NextResponse.json(await listQuarkTVFolder(id,page),{headers});
+    const sort=q.get('sort')||'name';
+    if(sort!=='name'&&sort!=='newest'&&sort!=='oldest')return NextResponse.json({error:'无效排序'},{status:400,headers});
+    return NextResponse.json(await listQuarkTVFolder(id,page,sort),{headers});
   }catch(error){const message=error instanceof Error?error.message:'';return NextResponse.json({error:message==='TV_AUTH_REJECTED'?'QuarkTV 授权被拒绝或已失效，请重新授权':/^TV_(?:API|TOKEN|TOKEN_HTTP)_(?:HTTP_\d{3}|RESPONSE_-?\d+|NETWORK|TIMEOUT|INVALID_RESPONSE|REJECTED)$/.test(message)?'夸克取流接口失败：'+message:'QuarkTV 接口暂不可用，请检查授权配置'},{status:502});}
 }

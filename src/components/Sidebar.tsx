@@ -183,7 +183,7 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
     if (runtimeConfig?.PRIVATE_LIBRARY_ENABLED) {
       items.push({
         icon: Container,
-        label: '私人影库',
+        label: '夸克',
         href: '/private-library',
       });
     }

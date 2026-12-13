@@ -1,7 +1,7 @@
 /* Shared TV-only navigation. Never leave /tv on a remote Back press. */
 type TVRouter = { replace: (href: string) => void };
 const HOME = '/tv';
-const ROUTES = /^\/tv(?:\/(?:search|movie|series|anime|variety|private(?:\/(?:quark|alist))?|me|detail|play|category\/[a-zA-Z0-9_-]+))?$/;
+const ROUTES = /^\/tv(?:\/(?:search|movie|series|anime|variety|private(?:\/quark)?|me|detail|play|category\/[a-zA-Z0-9_-]+))?$/;
 const LAST_ROUTE = '4utv_webos_last_route_v1';
 let trail: string[] = [];
 let lastBack = 0;
@@ -18,7 +18,7 @@ export function tvRoute(href: string): string | null {
     if (url.origin !== window.location.origin || !ROUTES.test(url.pathname)) return null;
     // Do not save auth parameters, remote endpoints, or app bootstrap flags.
     const params = new URLSearchParams();
-    for (const key of ['source', 'id', 'title', 'year', 'stype', 'q', 'line', 'index', 'fileName', 'tag', 'type', 'page']) {
+    for (const key of ['source', 'id', 'title', 'year', 'stype', 'q', 'line', 'index', 'fileName', 'tag', 'type', 'page', 'folder', 'sort']) {
       const value = url.searchParams.get(key);
       if (value !== null) params.set(key, value);
     }
@@ -33,7 +33,7 @@ export function rememberTVRoute(href: string) {
   const previous = trail[trail.length - 1];
   if (previous !== route) {
     if (route === HOME) trail = [HOME];
-    else if (previous?.split('?')[0] === route.split('?')[0] && !route.startsWith('/tv/private/')) trail[trail.length - 1] = route;
+    else if (previous?.split('?')[0] === route.split('?')[0] && (!route.startsWith('/tv/private/') || (new URL(previous,window.location.origin).searchParams.get('id')||'0')===(new URL(route,window.location.origin).searchParams.get('id')||'0'))) trail[trail.length - 1] = route;
     else if (trail[trail.length - 2] === route) trail.pop();
     else trail.push(route);
     if (trail.length > 30) trail = trail.slice(-30);

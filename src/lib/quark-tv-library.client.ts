@@ -1,12 +1,13 @@
 // Metadata only, never cache signed playback URLs or credentials.
-export type QuarkEntry={id:string;name:string;folder:boolean;size:number};
+export type QuarkSort='name'|'newest'|'oldest';
+export type QuarkEntry={id:string;name:string;folder:boolean;size:number;updatedAt?:number};
 export type QuarkFolderPage={items:QuarkEntry[];subtitles?:QuarkEntry[];nextPage:number|null;mode:string};
 const cache=new Map<string,{until:number;data:QuarkFolderPage}>();
-export async function readQuarkFolder(id:string,page=1):Promise<QuarkFolderPage>{
-  const key=id+':'+page;
+export async function readQuarkFolder(id:string,page=1,sort:QuarkSort='name'):Promise<QuarkFolderPage>{
+  const key=id+':'+sort+':'+page;
   const hit=cache.get(key);
   if(hit&&hit.until>Date.now())return hit.data;
-  const response=await fetch('/api/netdisk/quark/personal?id='+encodeURIComponent(id)+'&page='+page,{cache:'no-store'});
+  const response=await fetch('/api/netdisk/quark/personal?id='+encodeURIComponent(id)+'&page='+page+'&sort='+sort,{cache:'no-store'});
   const data=await response.json();
   if(!response.ok||!Array.isArray(data.items))throw Error(data.error||'目录读取失败');
   if(cache.size>=80)cache.delete(cache.keys().next().value!);

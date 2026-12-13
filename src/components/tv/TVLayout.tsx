@@ -3,7 +3,7 @@
 import {
   Clapperboard,
   Film,
-  Heart,
+  Cloud,
   Home,
   MonitorPlay,
   Search,
@@ -22,7 +22,7 @@ const navItems = [
   { label: '剧集', href: '/tv/series', icon: Tv },
   { label: '动漫', href: '/tv/anime', icon: Clapperboard },
   { label: '综艺', href: '/tv/variety', icon: MonitorPlay },
-  { label: '私人影库', href: '/tv/private', icon: Heart },
+  { label: '夸克', href: '/tv/private/quark', icon: Cloud },
   { label: '搜索', href: '/tv/search', icon: Search },
   { label: '我的', href: '/tv/me', icon: User },
 ];
