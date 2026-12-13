@@ -108,7 +108,6 @@ export default async function RootLayout({
     '';
   let openListEnabled = false;
   let embyEnabled = false;
-  let xiaoyaEnabled = false;
   let loginBackgroundImage = '';
   let registerBackgroundImage = '';
   let homeBackgroundImage = '';
@@ -125,33 +124,16 @@ export default async function RootLayout({
   let enableOIDCLogin = false;
   let enableOIDCRegistration = false;
   let oidcButtonText = '';
-  let telegramLoginEnabled = false;
-  let telegramBotUsername = '';
-  let aiEnabled = false;
-  let aiEnableHomepageEntry = false;
-  let aiEnableVideoCardEntry = false;
-  let aiEnablePlayPageEntry = false;
-  let aiEnableComments = false;
-  let aiDefaultMessageNoVideo = '';
-  let aiDefaultMessageWithVideo = '';
-  let enableMovieRequest = true;
-  let liveEnabled = true;
-  let webLiveEnabled = false;
   let customAdFilterVersion = 0;
   let analyticsEnabled = false;
   let analyticsProvider: 'umami' | 'google' | 'clarity' | 'custom' = 'umami';
   let analyticsScriptUrl = '';
   let analyticsWebsiteId = '';
   let analyticsCustomScript = '';
-  let musicFeatureEnabled = false;
   let suwayomiEnabled = !!(
     process.env.SUWAYOMI_ENABLED === 'true' &&
     (process.env.SUWAYOMI_URL || process.env.NEXT_PUBLIC_SUWAYOMI_URL)
   );
-  let booksEnabled =
-    process.env.OPDS_ENABLED === 'true' ||
-    process.env.LEGADO_ENABLED === 'true';
-  let musicProxyEnabled = true;
   let advancedRecommendationEnabled = false;
   let localSettingsSyncMode: 'off' | 'manual' | 'auto' = 'off';
   // 特殊源名单：供客户端按入口隔离收藏与播放记录。
@@ -236,26 +218,6 @@ export default async function RootLayout({
     enableOIDCLogin = config.SiteConfig.EnableOIDCLogin || false;
     enableOIDCRegistration = config.SiteConfig.EnableOIDCRegistration || false;
     oidcButtonText = config.SiteConfig.OIDCButtonText || '';
-    telegramLoginEnabled = Boolean(
-      config.TelegramConfig?.enabled &&
-      config.TelegramConfig?.loginEnabled &&
-      (config.TelegramConfig?.botToken || process.env.TELEGRAM_BOT_TOKEN) &&
-      (config.TelegramConfig?.botUsername || process.env.TELEGRAM_BOT_USERNAME)
-    );
-    telegramBotUsername = config.TelegramConfig?.botUsername || process.env.TELEGRAM_BOT_USERNAME || '';
-    // AI配置
-    aiEnabled = config.AIConfig?.Enabled || false;
-    aiEnableHomepageEntry = config.AIConfig?.EnableHomepageEntry || false;
-    aiEnableVideoCardEntry = config.AIConfig?.EnableVideoCardEntry || false;
-    aiEnablePlayPageEntry = config.AIConfig?.EnablePlayPageEntry || false;
-    aiEnableComments = config.AIConfig?.EnableAIComments || false;
-    aiDefaultMessageNoVideo = config.AIConfig?.DefaultMessageNoVideo || '';
-    aiDefaultMessageWithVideo = config.AIConfig?.DefaultMessageWithVideo || '';
-    // 求片功能配置
-    enableMovieRequest = config.SiteConfig.EnableMovieRequest ?? true;
-    // 网络直播功能配置
-    liveEnabled = (config.LiveConfig || []).some((source) => !source.disabled);
-    webLiveEnabled = config.WebLiveEnabled ?? false;
     // 自定义去广告代码版本号
     customAdFilterVersion = config.SiteConfig?.CustomAdFilterVersion || 0;
     // 流量统计配置
@@ -264,18 +226,10 @@ export default async function RootLayout({
     analyticsScriptUrl = config.SiteConfig?.AnalyticsScriptUrl || '';
     analyticsWebsiteId = config.SiteConfig?.AnalyticsWebsiteId || '';
     analyticsCustomScript = config.SiteConfig?.AnalyticsCustomScript || '';
-    // 音乐功能配置
-    musicFeatureEnabled = config.MusicConfig?.Enabled || false;
-    musicProxyEnabled = config.MusicConfig?.ProxyEnabled ?? true;
     // 漫画功能配置
     suwayomiEnabled = !!(
       config.SuwayomiConfig?.Enabled && config.SuwayomiConfig?.ServerURL
     );
-    // 电子书功能配置
-    const opdsConfig = config.OPDSConfig;
-    // 电子书馆同时支持 OPDS 与 Legado。Legado 源通过订阅单独配置，
-    // 不一定会出现在 OPDS Sources 中；入口应由“启用电子书馆”开关控制。
-    booksEnabled = !!opdsConfig?.Enabled;
     // 高级推荐功能配置：存在已启用视频源脚本时显示
     advancedRecommendationEnabled =
       (await listEnabledSourceScripts()).length > 0;
@@ -291,10 +245,6 @@ export default async function RootLayout({
       config.EmbyConfig?.Sources &&
       config.EmbyConfig.Sources.length > 0 &&
       config.EmbyConfig.Sources.some((s) => s.enabled && s.ServerURL)
-    );
-    // 检查是否启用了小雅功能
-    xiaoyaEnabled = !!(
-      config.XiaoyaConfig?.Enabled && config.XiaoyaConfig?.ServerURL
     );
     localSettingsSyncMode =
       config.SiteConfig?.LocalSettingsSyncMode === 'manual' ||
@@ -342,11 +292,10 @@ export default async function RootLayout({
       process.env.NEXT_PUBLIC_VOICE_CHAT_STRATEGY || 'webrtc-fallback',
     OPENLIST_ENABLED: openListEnabled && userFeatureAccess.private_library,
     EMBY_ENABLED: embyEnabled && userFeatureAccess.emby,
-    XIAOYA_ENABLED: xiaoyaEnabled && userFeatureAccess.xiaoya,
+    XIAOYA_ENABLED: false,
     PRIVATE_LIBRARY_ENABLED:
       (openListEnabled && userFeatureAccess.private_library) ||
-      (embyEnabled && userFeatureAccess.emby) ||
-      (xiaoyaEnabled && userFeatureAccess.xiaoya),
+      (embyEnabled && userFeatureAccess.emby),
     LOGIN_BACKGROUND_IMAGE: loginBackgroundImage,
     REGISTER_BACKGROUND_IMAGE: registerBackgroundImage,
     HOME_BACKGROUND_IMAGE: homeBackgroundImage,
@@ -361,26 +310,26 @@ export default async function RootLayout({
     ENABLE_OIDC_LOGIN: enableOIDCLogin,
     ENABLE_OIDC_REGISTRATION: enableOIDCRegistration,
     OIDC_BUTTON_TEXT: oidcButtonText,
-    ENABLE_TELEGRAM_LOGIN: telegramLoginEnabled,
-    TELEGRAM_BOT_USERNAME: telegramBotUsername,
-    AI_ENABLED: aiEnabled && userFeatureAccess.ai_ask,
-    AI_ENABLE_HOMEPAGE_ENTRY: aiEnableHomepageEntry,
-    AI_ENABLE_VIDEOCARD_ENTRY: aiEnableVideoCardEntry,
-    AI_ENABLE_PLAYPAGE_ENTRY: aiEnablePlayPageEntry,
+    ENABLE_TELEGRAM_LOGIN: false,
+    TELEGRAM_BOT_USERNAME: '',
+    AI_ENABLED: false,
+    AI_ENABLE_HOMEPAGE_ENTRY: false,
+    AI_ENABLE_VIDEOCARD_ENTRY: false,
+    AI_ENABLE_PLAYPAGE_ENTRY: false,
     AIConfig: {
-      EnableAIComments: aiEnableComments,
+      EnableAIComments: false,
     },
-    AI_DEFAULT_MESSAGE_NO_VIDEO: aiDefaultMessageNoVideo,
-    AI_DEFAULT_MESSAGE_WITH_VIDEO: aiDefaultMessageWithVideo,
-    ENABLE_MOVIE_REQUEST: enableMovieRequest,
-    LIVE_ENABLED: liveEnabled && userFeatureAccess.live,
-    WEB_LIVE_ENABLED: webLiveEnabled && userFeatureAccess.web_live,
+    AI_DEFAULT_MESSAGE_NO_VIDEO: '',
+    AI_DEFAULT_MESSAGE_WITH_VIDEO: '',
+    ENABLE_MOVIE_REQUEST: false,
+    LIVE_ENABLED: false,
+    WEB_LIVE_ENABLED: false,
     ADVANCED_RECOMMENDATION_ENABLED: advancedRecommendationEnabled,
     CUSTOM_AD_FILTER_VERSION: customAdFilterVersion,
-    MUSIC_ENABLED: musicFeatureEnabled && userFeatureAccess.music,
-    MUSIC_PROXY_ENABLED: musicProxyEnabled,
+    MUSIC_ENABLED: false,
+    MUSIC_PROXY_ENABLED: false,
     SUWAYOMI_ENABLED: suwayomiEnabled && userFeatureAccess.manga,
-    BOOKS_ENABLED: booksEnabled && userFeatureAccess.books,
+    BOOKS_ENABLED: false,
     NETDISK_SEARCH_ENABLED: userFeatureAccess.netdisk_search,
     MAGNET_SEARCH_ENABLED: userFeatureAccess.magnet_search,
     MAGNET_SAVE_PRIVATE_LIBRARY_ENABLED:

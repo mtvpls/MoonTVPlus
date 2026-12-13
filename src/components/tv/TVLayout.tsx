@@ -6,7 +6,6 @@ import {
   Heart,
   Home,
   MonitorPlay,
-  Radio,
   Search,
   Tv,
   User,
@@ -24,7 +23,6 @@ const navItems = [
   { label: '剧集', href: '/tv/series', icon: Tv },
   { label: '动漫', href: '/tv/anime', icon: Clapperboard },
   { label: '综艺', href: '/tv/variety', icon: MonitorPlay },
-  { label: '直播', href: '/tv/live', icon: Radio },
   { label: '私人影库', href: '/tv/private', icon: Heart },
   { label: '我的', href: '/tv/me', icon: User },
 ];

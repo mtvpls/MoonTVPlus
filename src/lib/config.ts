@@ -1287,6 +1287,17 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
 
   // 注意：OPDS source.url 是完整目录 URL，保留末尾 / 以便相对路径解析
 
+  // 4UTV Slim: old records are retained for rollback, but retired services
+  // cannot be re-enabled by a legacy configuration or environment variable.
+  adminConfig.LiveConfig = (adminConfig.LiveConfig || []).map(source => ({ ...source, disabled: true }));
+  adminConfig.WebLiveEnabled = false;
+  adminConfig.SiteConfig.EnableMovieRequest = false;
+  if (adminConfig.MusicConfig) adminConfig.MusicConfig.Enabled = false;
+  if (adminConfig.OPDSConfig) adminConfig.OPDSConfig.Enabled = false;
+  if (adminConfig.XiaoyaConfig) adminConfig.XiaoyaConfig.Enabled = false;
+  if (adminConfig.AIConfig) adminConfig.AIConfig.Enabled = false;
+  if (adminConfig.EmailConfig) adminConfig.EmailConfig.enabled = false;
+  if (adminConfig.TelegramConfig) adminConfig.TelegramConfig.enabled = false;
   return adminConfig;
 }
 
