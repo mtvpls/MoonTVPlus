@@ -1,5 +1,9 @@
 'use client';
 
+import TVCinemaHero from '@/components/tv/TVCinemaHero';
+import { loadCinemaSections } from '@/lib/tv-cinema.client';
+import { HOME_CINEMA_KEYS } from '@/lib/tv-cinema-catalogue';
+
 import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -17,20 +21,6 @@ import TVLayout from '@/components/tv/TVLayout';
 import TVRecordMenu from '@/components/tv/TVRecordMenu';
 import TVRow from '@/components/tv/TVRow';
 import { TVItem, TVSection } from '@/components/tv/types';
-
-async function loadDouban(
-  kind: 'movie' | 'tv',
-  tag: string,
-  type: TVItem['type']
-): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
-  );
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
-}
 
 function hrefFromKey(
   key: string,
@@ -101,20 +91,29 @@ function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
 
 // Public recommendations only. Continue-watching and favorites are fetched
 // using the active account and never persisted in this shared cache.
-const HOME_CACHE_KEY = '4utv_tv_public_home_v1';
-const PUBLIC_TITLES = ['热门电影', '热门剧集', '动漫推荐', '综艺推荐'];
+const HOME_CACHE_KEY = '4utv_cinema_home_v1';
+const isPublicSection = (section: TVSection) => Boolean(section.category);
 function readHomeCache(): TVSection[] {
   try {
     const cached = JSON.parse(localStorage.getItem(HOME_CACHE_KEY) || 'null');
     if (!cached || Date.now() - cached.at > 7 * 86400000 || !Array.isArray(cached.sections)) return [];
     return cached.sections.filter((section: TVSection) =>
-      PUBLIC_TITLES.includes(section.title) && Array.isArray(section.items));
+      isPublicSection(section) && Array.isArray(section.items) && typeof section.updatedAt === 'number' && Date.now() - section.updatedAt < 7 * 86400000);
   } catch { return []; }
 }
 
 export default function TVHomeClient() {
   const [sections, setSections] = useState<TVSection[]>([]);
   const [loading, setLoading] = useState(true);
+  const [preview, setPreview] = useState<TVItem>();
+  const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
+  const previewTimer = useRef<number | null>(null);
+  const onPreview = useCallback((item: TVItem) => {
+    if (!item.backdrop) return;
+    if (previewTimer.current !== null) window.clearTimeout(previewTimer.current);
+    previewTimer.current = window.setTimeout(() => setPreview(item), 260);
+  }, []);
+  useEffect(() => () => { if (previewTimer.current !== null) window.clearTimeout(previewTimer.current); }, []);
   const lastRefresh = useRef(0);
   const [recordMenu, setRecordMenu] = useState<{
     item: TVItem;
@@ -152,62 +151,32 @@ export default function TVHomeClient() {
     async function load() {
       if (refreshing) return;
       refreshing = true;
-      const [records, favorites, hotMovies, hotSeries, anime, variety] =
-        await Promise.all([
-          getAllPlayRecords().catch(() => ({})),
-          getAllFavorites().catch(() => ({})),
-          loadDouban('movie', '热门', 'movie').catch(() => []),
-          loadDouban('tv', '热门', 'tv').catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '综艺', 'tv').catch(() => []),
-        ]);
+      const [records, favorites, recommendations] = await Promise.all([
+        getAllPlayRecords().catch(() => ({})),
+        getAllFavorites().catch(() => ({})),
+        loadCinemaSections(HOME_CINEMA_KEYS),
+      ]);
       if (!alive) return;
 
       const playItems = recordsToItems(latestRecords || records);
       const favoriteItems = Object.entries(favorites)
         .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-        .slice(0, 20)
+        .slice(0, 30)
         .map(favoriteToItem);
 
       const next: TVSection[] = [
         { title: '继续观看', subtitle: '最近 20 条播放记录', items: playItems },
-        { title: '我的收藏', subtitle: '最近收藏的内容', items: favoriteItems },
-        {
-          title: '热门电影',
-          subtitle: '豆瓣热门影片',
-          href: '/tv/movie',
-          items: hotMovies,
-        },
-        {
-          title: '热门剧集',
-          subtitle: '豆瓣热门剧集',
-          href: '/tv/series',
-          items: hotSeries,
-        },
-        {
-          title: '动漫推荐',
-          subtitle: '新番与经典动画',
-          href: '/tv/anime',
-          items: anime,
-        },
-        {
-          title: '综艺推荐',
-          subtitle: '热门综艺节目',
-          href: '/tv/variety',
-          items: variety,
-        },
-      ].filter((section) => section.items.length > 0);
-
-      // Preserve cached recommendation rows if the corresponding request
-      // temporarily fails; refresh account-specific rows from the active user.
-      setSections((current) => {
-        const previousPublic = current.filter(s => PUBLIC_TITLES.includes(s.title));
-        const merged = [...next, ...previousPublic.filter(s => !next.some(n => n.title === s.title))];
-        return merged;
+        { title: '我的收藏', items: favoriteItems },
+      ].filter(section => section.items.length > 0);
+      // Merge by category, retaining original data timestamps on failures.
+      const prior = readHomeCache();
+      const publicSections = HOME_CINEMA_KEYS.flatMap(key => {
+        const row = recommendations.find(s => s.category === key) || prior.find(s => s.category === key);
+        return row ? [row] : [];
       });
+      setSections([...next, ...publicSections]);
+      setCatalogueUnavailable(recommendations.length === 0);
       try {
-        const publicSections = [...next.filter(s => PUBLIC_TITLES.includes(s.title)),
-          ...cached.filter(s => !next.some(n => n.title === s.title))];
         if (publicSections.length) localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
           at: Date.now(), sections: publicSections
         }));
@@ -294,8 +263,11 @@ export default function TVHomeClient() {
     [loading, sections.length]
   );
 
+  const featured = preview || sections.find(s => s.category)?.items.find(item => item.backdrop);
   return (
     <TVLayout>
+      <TVCinemaHero item={featured} />
+      {catalogueUnavailable && <p role='status' className='mt-4 text-sm text-neutral-400'>TMDB 暂时不可用，请检查后台 TMDB API 配置；如有缓存则继续显示。</p>}
       {loading ? (
         <div
           role='status'
@@ -320,12 +292,14 @@ export default function TVHomeClient() {
           <TVRow
             key={section.title}
             section={section}
+            onPreview={onPreview}
             onItemMenu={
               section.title === '继续观看' ? openRecordMenu : undefined
             }
           />
         ))
       )}
+      <p className='mt-12 text-sm text-neutral-400'>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
       {recordMenu && (
         <TVRecordMenu
           key={recordMenu.item.id}
