@@ -1276,3 +1276,20 @@ html.dark .fouru-source-panel .fouru-source-pill { color:#e1eaf2!important; back
     transform: none;
   }
 }
+
+/* Cinema navigation overlays the content instead of reflowing it on focus. */
+.cinema-content { margin-left: 88px !important; }
+.cinema-nav { transition: width 150ms ease; overflow-x: hidden; }
+.cinema-nav:focus-within { width: 210px; box-shadow: 24px 0 42px rgba(0,0,0,.68); }
+.cinema-nav:focus-within .cinema-nav-item { flex-direction: row; justify-content: flex-start; gap: 14px; padding-left: 18px; font-size: 18px; }
+.cinema-nav-label { white-space: nowrap; }
+.cinema-hero { height: clamp(300px, 42vh, 500px); }
+@media (min-height: 700px) {
+  .cinema-hero { position: sticky; top: 0; z-index: 20; }
+}
+@media (max-height: 799px) {
+  .cinema-hero-copy { padding-top: 16px; padding-bottom: 16px; }
+  .cinema-hero-overview { -webkit-line-clamp: 1; }
+  .cinema-card { width: 154px; }
+}
+@media (prefers-reduced-motion: reduce) { .cinema-nav { transition: none; } }
