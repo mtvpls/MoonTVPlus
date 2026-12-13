@@ -14,7 +14,7 @@ async function authorize(request:NextRequest){
 }
 export async function GET(request:NextRequest){
   const denied=await authorize(request);if(denied)return denied;
-  try{return reply(await quarkTVStatus());}catch{return reply({error:'授权存储不可用，请检查 D1 迁移或加密密钥'},503);}
+  try{return reply(await quarkTVStatus());}catch{return reply({error:'授权存储不可用，请检查现有数据库连接或加密密钥'},503);}
 }
 export async function POST(request:NextRequest){
   const denied=await authorize(request);if(denied)return denied;
@@ -32,7 +32,7 @@ export async function POST(request:NextRequest){
     return reply(await quarkTVStatus());
   }catch(e){
     const code=e instanceof Error?e.message:'';
-    const messages:Record<string,string>={TV_INVALID_INPUT:'请填写有效的客户端授权参数',TV_MODE_NOT_CONFIGURED:'请先配置独立客户端授权参数',TV_QR_EXPIRED:'二维码已过期，请重新生成',TV_AUTH_REJECTED:'授权被拒绝，请检查客户端权限或重新扫码',TV_BUSY:'授权处理中，请稍后再试',TV_STATE_CHANGED:'授权状态已改变，请刷新页面',TV_QR_UNAVAILABLE:'服务未返回有效二维码，请确认客户端支持扫码授权',TV_STORAGE_UNAVAILABLE:'此功能需要 D1 存储'};
+    const messages:Record<string,string>={TV_INVALID_INPUT:'请填写有效的客户端授权参数',TV_MODE_NOT_CONFIGURED:'请先配置独立客户端授权参数',TV_QR_EXPIRED:'二维码已过期，请重新生成',TV_AUTH_REJECTED:'授权被拒绝，请检查客户端权限或重新扫码',TV_BUSY:'授权处理中，请稍后再试',TV_STATE_CHANGED:'授权状态已改变，请刷新页面',TV_QR_UNAVAILABLE:'服务未返回有效二维码，请确认客户端支持扫码授权',TV_STORAGE_UNAVAILABLE:'未检测到 D1 或 Upstash Redis 存储'};
     return reply({error:messages[code]||'授权服务暂不可用，请检查 HTTPS 接口及存储配置'},400);
   }
 }

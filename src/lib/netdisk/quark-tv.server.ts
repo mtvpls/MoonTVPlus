@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { hasTVStorage,readTVState,writeTVState,type Snapshot,type TVState } from './quark-tv.store';
+import { hasTVStorage,tvStorageKind,readTVState,writeTVState,type Snapshot,type TVState } from './quark-tv.store';
 
 const API='https://open-api-drive.quark.cn';
 const BROKER='https://api.extscreen.com/quarkdrive/token';
@@ -12,7 +12,7 @@ async function current(){const stored=await readTVState();return {stored,state:s
 export async function quarkTVStatus(){
   const {state}=await current();
   const configured=Boolean(state.clientId&&state.signKey&&state.deviceId);
-  return {enabled:state.enabled,configured:configured&&Boolean(state.accessToken||state.refreshToken),clientConfigured:configured,authorized:Boolean(state.accessToken||state.refreshToken),pending:Boolean(state.queryToken&&(state.pendingUntil||0)>Date.now()),storageAvailable:hasTVStorage(),deviceId:state.deviceId||'',missing:[] as string[]};
+  return {enabled:state.enabled,configured:configured&&Boolean(state.accessToken||state.refreshToken),clientConfigured:configured,authorized:Boolean(state.accessToken||state.refreshToken),pending:Boolean(state.queryToken&&(state.pendingUntil||0)>Date.now()),storageAvailable:hasTVStorage(),storageKind:tvStorageKind(),deviceId:state.deviceId||'',missing:[] as string[]};
 }
 function validInput(s:unknown,max:number):s is string{return typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/[\x00-\x1f\x7f]/.test(s);}
 export async function configureTV(clientId:unknown,signKey:unknown){

@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { Redis } from '@upstash/redis';
 import type { D1Database } from '@/lib/d1-adapter';
 
 export type TVState = {
@@ -28,17 +29,45 @@ function decrypt(blob:string):TVState {
   const d=createDecipheriv('aes-256-gcm',key(),iv);d.setAuthTag(tag);
   return JSON.parse(Buffer.concat([d.update(data),d.final()]).toString('utf8')) as TVState;
 }
-export function hasTVStorage(){return Boolean(database());}
+// Dedicated key, separate from public/admin config and normal user settings.
+const REDIS_KEY='samtv:private:quark-tv-auth:v1';
+function redisClient():Redis|null{
+  const url=process.env.UPSTASH_URL,token=process.env.UPSTASH_TOKEN;
+  if(!url||!token)return null;
+  try{if(new URL(url).protocol!=='https:')return null;}catch{return null;}
+  return new Redis({url,token,signal:()=>AbortSignal.timeout(8000)});
+}
+export function hasTVStorage(){return Boolean(database()||redisClient());}
+export function tvStorageKind(){return database()?'D1':redisClient()?'Upstash Redis':'unavailable';}
+
 export async function readTVState():Promise<Snapshot|null>{
-  const db=database();if(!db)return null;
+  const db=database();
+  if(!db){
+    const redis=redisClient();if(!redis)return null;
+    const raw=await redis.get<string>(REDIS_KEY);
+    if(raw===null)return null;
+    if(typeof raw!=='string')throw Error('TV_STORAGE_INVALID');
+    const separator=raw.indexOf(':');
+    const rev=Number(raw.slice(0,separator));
+    if(separator<1||!Number.isSafeInteger(rev)||rev<1)throw Error('TV_STORAGE_INVALID');
+    return {rev,state:decrypt(raw.slice(separator+1))};
+  }
   const row=await db.prepare('SELECT revision, payload FROM quark_tv_auth WHERE id=1').first<{revision:number;payload:string}>();
   if(!row)return null;
   return {rev:row.revision,state:decrypt(row.payload)};
 }
 export async function writeTVState(previous:Snapshot|null,state:TVState):Promise<Snapshot>{
-  const db=database();if(!db)throw Error('TV_STORAGE_UNAVAILABLE');
+  const db=database();
   const payload=encrypt(state);
   const rev=(previous?.rev||0)+1;
+  if(!db){
+    const redis=redisClient();if(!redis)throw Error('TV_STORAGE_UNAVAILABLE');
+    // Atomic revision check and write across Worker instances.
+    const script="local old=redis.call('GET',KEYS[1]); if not old then if ARGV[1]~='0' then return 0 end else local revision=string.match(old,'^(%d+):'); if revision~=ARGV[1] then return 0 end end; redis.call('SET',KEYS[1],ARGV[2]); return 1";
+    const result=await redis.eval<number>(script,[REDIS_KEY],[String(previous?.rev||0),String(rev)+':'+payload]);
+    if(Number(result)!==1)throw Error('TV_STATE_CHANGED');
+    return {rev,state};
+  }
   const result=previous
     ?await db.prepare('UPDATE quark_tv_auth SET revision=?,payload=? WHERE id=1 AND revision=?').bind(rev,payload,previous.rev).run()
     :await db.prepare('INSERT OR IGNORE INTO quark_tv_auth (id,revision,payload) VALUES (1,?,?)').bind(rev,payload).run();

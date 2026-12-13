@@ -3652,7 +3652,7 @@ const LocalAlistSettings = () => {
 };
 
 const QuarkTVStatusPanel = () => {
-  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;deviceId:string};
+  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;storageKind?:string;deviceId:string};
   const [status,setStatus]=useState<Status|null>(null);
   const [clientId,setClientId]=useState('');
   const [signKey,setSignKey]=useState('');
@@ -3682,7 +3682,8 @@ const QuarkTVStatusPanel = () => {
     <h3 className='font-semibold'>QuarkTV · 原生私人影库（实验）</h3>
     <p className='text-sm'>HTTPS 扫码授权 · 固定设备 ID · 自动刷新 · 视频不经服务器代理。</p>
     {status&&<p className='text-sm'>{status.enabled?'TV 模式已启用':'TV 模式关闭，使用本地 AList'} · {status.authorized?'已有账户授权':'未授权'}{status.deviceId?' · 设备 '+status.deviceId.slice(0,8):''}</p>}
-    {status?.storageAvailable===false&&<p className='text-sm text-amber-500'>扫码授权需要 Cloudflare D1 存储。</p>}
+    {status?.storageAvailable&&<p className='text-sm'>授权存储：{status.storageKind||'现有数据库'} · 加密保存</p>}
+    {status?.storageAvailable===false&&<p className='text-sm text-amber-500'>未检测到可用的 D1 或 Upstash Redis 存储，请检查现有数据库配置。</p>}
     <details className='space-y-2'><summary className='cursor-pointer text-sm'>独立客户端配置{status?.clientConfigured?'（已配置）':''}</summary>
       <p className='text-sm'>输入服务商分配给本应用的 Client ID 和签名密钥，不会回显或写入公开代码。</p>
       <input aria-label='Client ID' value={clientId} onChange={e=>setClientId(e.target.value)} placeholder='Client ID' className='w-full rounded border p-2 bg-transparent'/>
