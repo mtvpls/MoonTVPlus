@@ -394,14 +394,14 @@ export default function TVNativeVideo({
     };
     const onPlay = () => {
       if (terminalFailure || switchingEngine) return;
-      userPauseRef.current = false;
+      if (userPauseRef.current) { videoEl.pause(); return; }
       setPausedByUser(false);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
     };
     const onPlaying = () => {
       if (terminalFailure || switchingEngine) return;
-      userPauseRef.current = false;
+      if (userPauseRef.current) { videoEl.pause(); return; }
       setPausedByUser(false);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
@@ -472,14 +472,14 @@ export default function TVNativeVideo({
       userPauseRef.current = true;
       video.pause();
       setPausedByUser(true);
+      onPlayingChangeRef.current?.(false);
     } else {
       userPauseRef.current = false;
       setPausedByUser(false);
       video.play().catch(() => {
-        if (video.paused && !video.ended) {
-          userPauseRef.current = true;
-          setPausedByUser(true);
-        }
+        // A rejected resume is not a buffer event. Keep pause UI only if
+        // the user has since explicitly paused, and let the existing error UI handle media errors.
+        if (videoRef.current === video && userPauseRef.current) setPausedByUser(true);
       });
     }
   };
