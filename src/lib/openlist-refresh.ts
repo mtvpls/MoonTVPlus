@@ -8,21 +8,24 @@ import { generateFolderKey } from '@/lib/crypto';
 import { db } from '@/lib/db';
 import { OpenListClient } from '@/lib/openlist.client';
 import {
-  createClientForSource,
-  formatSourcePath,
-  resolveSourcePath,
-  type ResolvedOpenListSource,
-} from '@/lib/openlist-sources';
-import {
   invalidateMetaInfoCache,
   MetaInfo,
   setCachedMetaInfo,
 } from '@/lib/openlist-cache';
 import {
+  type ResolvedOpenListSource,
+  createClientForSource,
+  formatSourcePath,
+  resolveSourcePath,
+} from '@/lib/openlist-sources';
+import {
+  acquireScanLease,
   cleanupOldTasks,
   completeScanTask,
   createScanTask,
   failScanTask,
+  getScanTask,
+  releaseScanLease,
   updateScanTaskProgress,
 } from '@/lib/scan-task';
 import { parseSeasonFromTitle } from '@/lib/season-parser';
@@ -131,8 +134,8 @@ export async function startOpenListRefresh(clearMetaInfo = false): Promise<{ tas
     Object.assign(openListConfig, newConfig.OpenListConfig);
   }
 
-  cleanupOldTasks();
-  const taskId = createScanTask();
+  await cleanupOldTasks();
+  const taskId = await createScanTask();
 
   const rootPaths = getRootPaths(openListConfig);
 
@@ -149,21 +152,65 @@ export async function startOpenListRefresh(clearMetaInfo = false): Promise<{ tas
     throw new Error('没有可用的根目录');
   }
 
-  // 顺序扫描多个根目录（可跨多个 OpenList 源）
-  performMultiRootScan(
+  // Cloudflare may terminate un-awaited work as soon as the response is sent.
+  // Persist initial state here; progress requests advance bounded batches.
+  if (clearMetaInfo) {
+    await db.setGlobalValue(
+      'video.metainfo',
+      JSON.stringify({ folders: {}, last_refresh: Date.now() })
+    );
+  }
+
+  // Do the cheap directory discovery in the creating request, so the UI gets a
+  // useful total immediately. Processing starts on the first progress poll.
+  await performMultiRootScan(
     taskId,
     roots,
     tmdbApiKey,
     tmdbProxy,
     tmdbReverseProxy,
-    clearMetaInfo,
-    openListConfig.ScanMode || 'hybrid'
-  ).catch((error) => {
-    console.error('[OpenList Refresh] 后台扫描失败:', error);
-    failScanTask(taskId, (error as Error).message);
-  });
+    false,
+    openListConfig.ScanMode || 'hybrid',
+    0
+  );
 
   return { taskId };
+}
+
+/** Advance at most two folders inside the lifetime of the polling request. */
+export async function continueOpenListRefresh(taskId: string): Promise<void> {
+  const token = await acquireScanLease(taskId);
+  if (!token) return;
+  try {
+    const task = await getScanTask(taskId);
+    if (!task || task.status !== 'running') return;
+    const config = await getConfig();
+    const openListConfig = config.OpenListConfig;
+    if (!openListConfig || !config.SiteConfig.TMDBApiKey) {
+      throw new Error('OpenList 或 TMDB 配置已失效');
+    }
+    const roots = getRootPaths(openListConfig)
+      .map((raw) => {
+        const resolved = resolveSourcePath(config, raw);
+        return resolved ? { source: resolved.source, path: resolved.path } : null;
+      })
+      .filter((root): root is { source: ResolvedOpenListSource; path: string } => Boolean(root));
+    await performMultiRootScan(
+      taskId,
+      roots,
+      config.SiteConfig.TMDBApiKey,
+      config.SiteConfig.TMDBProxy,
+      config.SiteConfig.TMDBReverseProxy,
+      false,
+      openListConfig.ScanMode || 'hybrid',
+      2
+    );
+  } catch (error) {
+    console.error('[OpenList Refresh] 分批扫描失败:', error);
+    await failScanTask(taskId, (error as Error).message);
+  } finally {
+    await releaseScanLease(taskId, token);
+  }
 }
 
 async function loadMetaInfo(clearMetaInfo: boolean): Promise<MetaInfo> {
@@ -231,10 +278,9 @@ async function performMultiRootScan(
   tmdbProxy: string | undefined,
   tmdbReverseProxy: string | undefined,
   clearMetaInfo: boolean,
-  scanMode: 'torrent' | 'name' | 'hybrid'
+  scanMode: 'torrent' | 'name' | 'hybrid',
+  batchSize = Number.POSITIVE_INFINITY
 ): Promise<void> {
-  updateScanTaskProgress(taskId, 0, 0);
-
   try {
     const metaInfo = await loadMetaInfo(clearMetaInfo);
     invalidateMetaInfoCache();
@@ -282,12 +328,16 @@ async function performMultiRootScan(
       throw new Error('所有根目录列举失败');
     }
 
-    updateScanTaskProgress(taskId, 0, totalFolders);
-
-    let processed = 0;
-    let newCount = 0;
-    let existingCount = 0;
-    let errorCount = 0;
+    const persistedTask = await getScanTask(taskId);
+    if (!persistedTask || persistedTask.status !== 'running') return;
+    let processed = persistedTask.progress.current;
+    let newCount = persistedTask.result?.new || 0;
+    let existingCount = persistedTask.result?.existing || 0;
+    let errorCount = persistedTask.result?.errors || 0;
+    await updateScanTaskProgress(taskId, processed, totalFolders);
+    if (batchSize === 0) return;
+    let seen = 0;
+    let batchProcessed = 0;
 
     const existingKeys = new Set<string>(Object.keys(metaInfo.folders));
     const folderNameToKey = new Map<string, string>();
@@ -295,14 +345,17 @@ async function performMultiRootScan(
       folderNameToKey.set(info.folderName, key);
     }
 
-    for (const { source, rootPath, folders } of rootFolderGroups) {
+    scanRoots: for (const { source, rootPath, folders } of rootFolderGroups) {
       console.log(
         `[OpenList Refresh] 处理根目录 [${source.name}]: ${rootPath} (${folders.length} 个文件夹)`
       );
 
       for (const folder of folders) {
+        if (seen++ < processed) continue;
+        if (batchProcessed >= batchSize) break scanRoots;
         processed++;
-        updateScanTaskProgress(
+        batchProcessed++;
+        await updateScanTaskProgress(
           taskId,
           processed,
           totalFolders,
@@ -316,6 +369,11 @@ async function performMultiRootScan(
 
         if (!clearMetaInfo && folderNameToKey.has(fullFolderPath)) {
           existingCount++;
+          await updateScanTaskProgress(taskId, processed, totalFolders, folder.name, {
+            new: newCount,
+            existing: existingCount,
+            errors: errorCount,
+          });
           continue;
         }
 
@@ -471,8 +529,20 @@ async function performMultiRootScan(
           folderNameToKey.set(fullFolderPath, folderKey);
           errorCount++;
         }
+
+        // Commit every folder before advancing the cursor. A terminated Worker
+        // can safely retry the same folder without losing earlier work.
+        metaInfo.last_refresh = Date.now();
+        await db.setGlobalValue('video.metainfo', JSON.stringify(metaInfo));
+        await updateScanTaskProgress(taskId, processed, totalFolders, folder.name, {
+          new: newCount,
+          existing: existingCount,
+          errors: errorCount,
+        });
       }
     }
+
+    if (processed < totalFolders) return;
 
     metaInfo.last_refresh = Date.now();
 
@@ -485,7 +555,7 @@ async function performMultiRootScan(
     config.OpenListConfig!.ResourceCount = Object.keys(metaInfo.folders).length;
     await db.saveAdminConfig(config);
 
-    completeScanTask(taskId, {
+    await completeScanTask(taskId, {
       total: totalFolders,
       new: newCount,
       existing: existingCount,
@@ -493,7 +563,7 @@ async function performMultiRootScan(
     });
   } catch (error) {
     console.error('[OpenList Refresh] 扫描失败:', error);
-    failScanTask(taskId, (error as Error).message);
+    await failScanTask(taskId, (error as Error).message);
     throw error;
   }
 }

@@ -1,24 +1,16 @@
 'use client';
 
-import { Loader2, LogOut, Menu, Volume2, Wifi } from 'lucide-react';
+import { Check, Gauge, Loader2, LogOut, Wifi } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
-  type KeyboardEvent,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 
 import { clearAuthCookie, getAuthInfoFromBrowserCookie } from '@/lib/auth';
-import {
-  type TVPlayerUpDownAction,
-  DEFAULT_TV_PLAYER_UP_DOWN_ACTION,
-  loadTVPlayerUpDownAction,
-  saveTVPlayerUpDownAction,
-} from '@/lib/tv-preferences';
-
 import TVLayout from '@/components/tv/TVLayout';
+import { loadTVQuarkAutoNext, saveTVQuarkAutoNext } from '@/lib/tv-preferences';
 
 const LOCAL_REMOTE_URL_KEY = 'moontv_local_remote_url';
 
@@ -68,23 +60,18 @@ function formatDateTime(value?: number) {
   }
 }
 
-export default function TVMePage() {
+export default function TVSettingsPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [authInfo, setAuthInfo] = useState<AuthInfo | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState('');
   const [localRemoteUrl, setLocalRemoteUrl] = useState('');
-  const [upDownAction, setUpDownAction] = useState<TVPlayerUpDownAction>(
-    DEFAULT_TV_PLAYER_UP_DOWN_ACTION
-  );
-  const wakeMenuButtonRef = useRef<HTMLButtonElement | null>(null);
-  const volumeButtonRef = useRef<HTMLButtonElement | null>(null);
-
+  const [autoNext, setAutoNext] = useState(true);
   useEffect(() => {
     const auth = getAuthInfoFromBrowserCookie();
     setAuthInfo(auth);
-    setUpDownAction(loadTVPlayerUpDownAction());
+    setAutoNext(loadTVQuarkAutoNext());
     setReady(true);
   }, []);
 
@@ -139,31 +126,9 @@ export default function TVMePage() {
       setError('登出请求失败，已清理本地登录状态。');
     } finally {
       clearAuthCookie();
+      try { localStorage.removeItem('4utv_webos_last_route_v1'); } catch {}
       router.replace('/tv/login');
     }
-  };
-
-  const handleUpDownActionChange = (action: TVPlayerUpDownAction) => {
-    setUpDownAction(action);
-    saveTVPlayerUpDownAction(action);
-  };
-
-  const handleUpDownActionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-
-    event.preventDefault();
-    event.stopPropagation();
-
-    const nextAction: TVPlayerUpDownAction =
-      event.key === 'ArrowRight' ? 'volume' : 'wake-menu';
-    handleUpDownActionChange(nextAction);
-    window.requestAnimationFrame(() => {
-      const target =
-        nextAction === 'wake-menu'
-          ? wakeMenuButtonRef.current
-          : volumeButtonRef.current;
-      target?.focus({ preventScroll: true });
-    });
   };
 
   if (!ready || !authInfo) {
@@ -186,14 +151,14 @@ export default function TVMePage() {
 
   return (
     <TVLayout>
-      <section className='rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
+      <div className='samtv-tv-settings space-y-6'>
+      <h1 className='samtv-tv-settings-title'>设置</h1>
+      <section className='samtv-tv-settings-card'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          <h1 className='text-4xl font-medium leading-tight lg:text-5xl'>
-            我的账号
-          </h1>
+          <h2 className='text-2xl font-semibold lg:text-3xl'>账户</h2>
           <span className='text-lg text-[#a1a1a6]'>已登录</span>
         </div>
-        <div className='mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]'>
+        <div className='mt-6'>
           <div className='min-w-0'>
             <div className='flex items-center gap-4'>
               <div
@@ -202,9 +167,7 @@ export default function TVMePage() {
               >
                 {avatarText}
               </div>
-              <h2 className='min-w-0 break-all text-3xl font-medium leading-tight lg:text-4xl'>
-                {username}
-              </h2>
+              <p className='min-w-0 break-all text-3xl font-medium leading-tight lg:text-4xl'>{username}</p>
             </div>
             <dl className='mt-6 flex flex-wrap gap-x-12 gap-y-4'>
               <div>
@@ -219,41 +182,25 @@ export default function TVMePage() {
               </div>
             </dl>
           </div>
-          <aside className='flex flex-col justify-end gap-4 border-t border-white/[0.08] pt-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0'>
-            <p className='text-lg leading-7 text-[#a1a1a6]'>
-              登出后会清除当前电视的登录状态，并返回扫码登录页
-            </p>
-            {error && (
-              <p role='alert' className='text-lg text-rose-200'>
-                {error}
-              </p>
-            )}
-            <button
-              type='button'
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className='tv-focusable flex min-h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-white/10 bg-[#232325] px-5 py-3 text-xl font-medium outline-none hover:bg-[#303033] disabled:cursor-not-allowed disabled:opacity-60'
-            >
-              {loggingOut ? (
-                <Loader2
-                  className='h-[18px] w-[18px] animate-spin motion-reduce:animate-none'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-              ) : (
-                <LogOut
-                  className='h-[18px] w-[18px]'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-              )}
-              {loggingOut ? '正在登出' : '登出'}
-            </button>
-          </aside>
+
         </div>
       </section>
 
-      <section className='mt-6 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
+      <section className='samtv-tv-settings-card'>
+        <h2 className='mb-5 text-2xl font-semibold lg:text-3xl'>播放设置</h2>
+        <button type='button' className='tv-focusable samtv-tv-settings-row w-full' aria-pressed={autoNext}
+          data-tv-focus-id='settings:quark-auto-next' onClick={() => {
+            const next = !autoNext;
+            setAutoNext(next);
+            saveTVQuarkAutoNext(next);
+          }}>
+          <Gauge className='h-7 w-7 shrink-0' aria-hidden='true' />
+          <span className='flex-1'>夸克视频自动连播</span>
+          <span className='flex items-center gap-2 text-[#d3e4ed]'>{autoNext && <Check className='h-6 w-6' />}{autoNext ? '开启' : '关闭'}</span>
+        </button>
+      </section>
+
+      <section className='samtv-tv-settings-card'>
         <div className='flex flex-col gap-6 md:flex-row md:items-center md:justify-between'>
           <div className='min-w-0 flex-1'>
             <h2 className='text-2xl font-medium lg:text-3xl'>手机扫码遥控</h2>
@@ -303,67 +250,35 @@ export default function TVMePage() {
           )}
         </div>
       </section>
-
-      <section className='mt-6 rounded-2xl border border-white/[0.08] bg-[#19191b] p-6 lg:p-8'>
-        <div className='grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
-          <div>
-            <h2 className='text-2xl font-medium lg:text-3xl'>偏好设置</h2>
-            <p className='mt-3 text-lg leading-7 text-[#a1a1a6]'>
-              保存在当前电视设备上
-            </p>
-          </div>
-          <div className='min-w-0'>
-            <h3 className='text-xl font-medium'>播放页上下键功能</h3>
-            <p className='mt-2 text-lg text-[#a1a1a6]'>
-              选择遥控器上下键执行的操作
-            </p>
-            <div
-              data-tv-preference-up-down-action
-              data-tv-focus-row='horizontal'
-              aria-label='播放页上下键功能'
-              onKeyDownCapture={handleUpDownActionKeyDown}
-              className='mt-5 grid gap-4 sm:grid-cols-2'
+      <section aria-label='退出登录' className='samtv-tv-settings-card space-y-4'>
+            {error && (
+              <p role='alert' className='text-lg text-rose-200'>
+                {error}
+              </p>
+            )}
+            <button
+              type='button'
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className='tv-focusable samtv-tv-settings-row w-full justify-center disabled:opacity-60' data-tv-focus-id='settings:logout'
             >
-              <button
-                ref={wakeMenuButtonRef}
-                type='button'
-                aria-pressed={upDownAction === 'wake-menu'}
-                onClick={() => handleUpDownActionChange('wake-menu')}
-                className={`tv-focusable flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xl outline-none ${
-                  upDownAction === 'wake-menu'
-                    ? 'border-white/10 bg-[#232325] font-medium text-[#ededed]'
-                    : 'border-transparent text-[#a1a1a6] hover:bg-[#232325]'
-                }`}
-              >
-                <Menu
+              {loggingOut ? (
+                <Loader2
+                  className='h-[18px] w-[18px] animate-spin motion-reduce:animate-none'
+                  strokeWidth={1.5}
+                  aria-hidden='true'
+                />
+              ) : (
+                <LogOut
                   className='h-[18px] w-[18px]'
                   strokeWidth={1.5}
                   aria-hidden='true'
                 />
-                唤醒菜单
-              </button>
-              <button
-                ref={volumeButtonRef}
-                type='button'
-                aria-pressed={upDownAction === 'volume'}
-                onClick={() => handleUpDownActionChange('volume')}
-                className={`tv-focusable flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 py-3 text-xl outline-none ${
-                  upDownAction === 'volume'
-                    ? 'border-white/10 bg-[#232325] font-medium text-[#ededed]'
-                    : 'border-transparent text-[#a1a1a6] hover:bg-[#232325]'
-                }`}
-              >
-                <Volume2
-                  className='h-[18px] w-[18px]'
-                  strokeWidth={1.5}
-                  aria-hidden='true'
-                />
-                音量控制
-              </button>
-            </div>
-          </div>
-        </div>
+              )}
+              {loggingOut ? '正在退出' : '退出登录'}
+            </button>
       </section>
+      </div>
     </TVLayout>
   );
 }

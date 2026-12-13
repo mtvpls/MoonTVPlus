@@ -7,38 +7,17 @@ import {
   generateCacheKey,
   getDanmakuCacheStats,
   getDanmakuFromCache,
-  saveDanmakuToCache,
 } from './cache';
 import type {
   DanmakuComment,
-  DanmakuCommentsResponse,
   DanmakuEpisodesResponse,
-  DanmakuMatchRequest,
   DanmakuMatchResponse,
   DanmakuSearchResponse,
   DanmakuSettings,
 } from './types';
 
-// 初始化弹幕模块（清理过期缓存）
-let _cacheCleanupInitialized = false;
-
-export function initDanmakuModule(): void {
-  if (typeof window === 'undefined') return;
-  if (_cacheCleanupInitialized) return;
-
-  _cacheCleanupInitialized = true;
-
-  // 启动时清理一次过期缓存
-  clearExpiredDanmakuCache()
-    .then((count) => {
-      if (count > 0) {
-        console.log(`[弹幕缓存] 启动清理: 已删除 ${count} 个过期缓存`);
-      }
-    })
-    .catch((error) => {
-      console.error('[弹幕缓存] 清理失败:', error);
-    });
-}
+// Retired: no background cache cleanup or network requests.
+export function initDanmakuModule(): void {}
 
 // 导出缓存管理函数
 export {
@@ -51,181 +30,13 @@ export {
   getDanmakuFromCache,
 };
 
-// 搜索动漫
-export async function searchAnime(
-  keyword: string
-): Promise<DanmakuSearchResponse> {
-  try {
-    const url = `/api/danmaku/search?keyword=${encodeURIComponent(keyword)}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error('弹幕服务器连接异常，请检查你的设置');
-    }
-
-    const data = (await response.json()) as DanmakuSearchResponse;
-    return data;
-  } catch (error) {
-    console.error('搜索动漫失败:', error);
-    return {
-      errorCode: -1,
-      success: false,
-      errorMessage: error instanceof Error ? error.message : '搜索失败',
-      animes: [],
-    };
-  }
-}
-
-// 自动匹配（根据文件名）
-export async function matchAnime(
-  fileName: string
-): Promise<DanmakuMatchResponse> {
-  try {
-    const url = '/api/danmaku/match';
-    const requestBody: DanmakuMatchRequest = { fileName };
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestBody),
-    });
-
-    if (!response.ok) {
-      throw new Error('弹幕服务器连接异常，请检查你的设置');
-    }
-
-    const data = (await response.json()) as DanmakuMatchResponse;
-    return data;
-  } catch (error) {
-    console.error('自动匹配失败:', error);
-    return {
-      errorCode: -1,
-      success: false,
-      errorMessage: error instanceof Error ? error.message : '匹配失败',
-      isMatched: false,
-      matches: [],
-    };
-  }
-}
-
-// 获取剧集列表
-export async function getEpisodes(
-  animeId: number
-): Promise<DanmakuEpisodesResponse> {
-  try {
-    const url = `/api/danmaku/episodes?animeId=${animeId}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error('弹幕服务器连接异常，请检查你的设置');
-    }
-
-    const data = (await response.json()) as DanmakuEpisodesResponse;
-    return data;
-  } catch (error) {
-    console.error('获取剧集列表失败:', error);
-    return {
-      errorCode: -1,
-      success: false,
-      errorMessage: error instanceof Error ? error.message : '获取失败',
-      bangumi: {
-        bangumiId: '',
-        animeTitle: '',
-        episodes: [],
-      },
-    };
-  }
-}
-
-// 通过剧集 ID 获取弹幕（优先从缓存读取）
-export async function getDanmakuById(
-  episodeId: number,
-  title?: string,
-  episodeIndex?: number,
-  options?: {
-    bypassCache?: boolean;
-  },
-  metadata?: {
-    animeId?: number;
-    animeTitle?: string;
-    episodeTitle?: string;
-    searchKeyword?: string;
-    danmakuCount?: number;
-  }
-): Promise<DanmakuComment[]> {
-  try {
-    // 1. 如果提供了 title 和 episodeIndex，先尝试从缓存读取
-    if (title && episodeIndex !== undefined && !options?.bypassCache) {
-      const cachedData = await getDanmakuFromCache(title, episodeIndex);
-      if (cachedData) {
-        console.log(`[弹幕缓存] 使用缓存: title=${title}, episodeIndex=${episodeIndex}, 数量=${cachedData.comments.length}`);
-        return cachedData.comments;
-      }
-      console.log(`[弹幕缓存] 缓存未命中，从 API 获取: title=${title}, episodeIndex=${episodeIndex}`);
-    } else if (title && episodeIndex !== undefined && options?.bypassCache) {
-      console.log(`[弹幕缓存] 手动选择，跳过缓存读取: title=${title}, episodeIndex=${episodeIndex}, episodeId=${episodeId}`);
-    } else {
-      console.log(`[弹幕缓存] 未提供 title/episodeIndex，跳过缓存: episodeId=${episodeId}`);
-    }
-
-    // 2. 缓存未命中，从 API 获取
-    const url = `/api/danmaku/comment?episodeId=${episodeId}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error('弹幕服务器连接异常，请检查你的设置');
-    }
-
-    const data = (await response.json()) as DanmakuCommentsResponse;
-    const comments = data.comments || [];
-
-    // 3. 如果提供了 title 和 episodeIndex，保存到缓存
-    if (comments.length > 0 && title && title.trim() !== '' && episodeIndex !== undefined && episodeIndex >= 0) {
-      try {
-        console.log(`[弹幕缓存] 尝试保存缓存: title="${title}", episodeIndex=${episodeIndex}, 数量=${comments.length}`);
-        await saveDanmakuToCache(title, episodeIndex, comments, {
-          animeId: metadata?.animeId,
-          episodeId: episodeId,
-          animeTitle: metadata?.animeTitle,
-          episodeTitle: metadata?.episodeTitle,
-          searchKeyword: metadata?.searchKeyword,
-          danmakuCount: metadata?.danmakuCount ?? comments.length,
-        });
-        console.log(`[弹幕缓存] 已缓存: title=${title}, episodeIndex=${episodeIndex}, 数量=${comments.length}`);
-      } catch (cacheError) {
-        console.error('[弹幕缓存] 保存缓存失败:', cacheError);
-        // 缓存失败不影响返回结果
-      }
-    } else {
-      console.log(`[弹幕缓存] 不满足缓存条件: title="${title}", episodeIndex=${episodeIndex}, comments.length=${comments.length}`);
-    }
-
-    return comments;
-  } catch (error) {
-    console.error('获取弹幕失败:', error);
-    return [];
-  }
-}
-
-// 通过视频 URL 获取弹幕
-export async function getDanmakuByUrl(url: string): Promise<DanmakuComment[]> {
-  try {
-    const apiUrl = `/api/danmaku/comment?url=${encodeURIComponent(url)}`;
-    const response = await fetch(apiUrl);
-
-    if (!response.ok) {
-      throw new Error('弹幕服务器连接异常，请检查你的设置');
-    }
-
-    const data = (await response.json()) as DanmakuCommentsResponse;
-    return data.comments || [];
-  } catch (error) {
-    console.error('获取弹幕失败:', error);
-    return [];
-  }
-}
+// Compatibility signatures for older player metadata code. No network or cache reads.
+const retired = { errorCode: -1, success: false, errorMessage: 'Danmaku retired' };
+export async function searchAnime(_keyword: string): Promise<DanmakuSearchResponse> { return { ...retired, animes: [] }; }
+export async function matchAnime(_fileName: string): Promise<DanmakuMatchResponse> { return { ...retired, isMatched: false, matches: [] }; }
+export async function getEpisodes(_animeId: number): Promise<DanmakuEpisodesResponse> { return { ...retired, bangumi: { bangumiId: '', animeTitle: '', episodes: [] } }; }
+export async function getDanmakuById(_episodeId: number, _title?: string, _episodeIndex?: number, _options?: { bypassCache?: boolean }, _metadata?: { animeId?: number; animeTitle?: string; episodeTitle?: string; searchKeyword?: string; danmakuCount?: number }): Promise<DanmakuComment[]> { return []; }
+export async function getDanmakuByUrl(_url: string): Promise<DanmakuComment[]> { return []; }
 
 // opencc-js 繁简转换逻辑已拆到独立客户端文件，避免服务端 bundle 内联其字典
 import { convertDanmakuText } from './traditional-to-simplified';

@@ -3,12 +3,9 @@
 
 import {
   ChevronUp,
-  Film,
   Grid2x2,
-  HardDrive,
   List,
   ListVideo,
-  Magnet,
   RefreshCw,
   Search,
   X,
@@ -22,7 +19,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
@@ -41,12 +37,9 @@ import {
 } from '@/lib/special-source.client';
 import { processImageUrl } from '@/lib/utils';
 
-import AcgSearch from '@/components/AcgSearch';
-import CapsuleSwitch from '@/components/CapsuleSwitch';
 import ContinueWatching from '@/components/ContinueWatching';
 import ImageViewer from '@/components/ImageViewer';
 import PageLayout from '@/components/PageLayout';
-import PansouSearch, { CLOUD_TYPE_NAMES } from '@/components/PansouSearch';
 import ProxyImage from '@/components/ProxyImage';
 import SearchResultFilter, {
   SearchFilterCategory,
@@ -55,10 +48,6 @@ import SearchSuggestions from '@/components/SearchSuggestions';
 import VideoCard, { VideoCardHandle } from '@/components/VideoCard';
 import VirtualScrollableGrid from '@/components/VirtualScrollableGrid';
 import { loadTraditionalToSimplifiedConverter } from '@/lib/danmaku/traditional-to-simplified';
-
-const PANSOU_CLOUD_TYPE_OPTIONS = Object.entries(CLOUD_TYPE_NAMES).map(
-  ([value, label]) => ({ value, label })
-);
 
 type SearchCachePayload = {
   status: 'complete' | 'partial';
@@ -74,31 +63,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   // 返回顶部按钮显示状态
   const [showBackToTop, setShowBackToTop] = useState(false);
-  // 选项卡状态: 'video' 或 'pansou' 或 'acg'
-  const [activeTab, setActiveTab] = useState<'video' | 'pansou' | 'acg'>(
-    'video'
-  );
-  // Pansou 搜索触发标志
-  const [triggerPansouSearch, setTriggerPansouSearch] = useState(false);
-  // ACG 搜索触发标志
-  const [triggerAcgSearch, setTriggerAcgSearch] = useState(false);
-  const [selectedPansouCloudTypes, setSelectedPansouCloudTypes] = useState<
-    string[]
-  >([]);
-  const [pansouCloudFilterOpen, setPansouCloudFilterOpen] = useState(false);
-  const [pansouCloudFilterPosition, setPansouCloudFilterPosition] = useState({
-    x: 0,
-    y: 0,
-    width: 0,
-  });
-  const pansouCloudFilterButtonRef = useRef<HTMLButtonElement | null>(null);
-  const pansouCloudFilterDropdownRef = useRef<HTMLDivElement | null>(null);
   // 用户权限
   const [userRole, setUserRole] = useState<'owner' | 'admin' | 'user' | null>(
     null
   );
-  const [netdiskSearchEnabled, setNetdiskSearchEnabled] = useState(false);
-  const [magnetSearchEnabled, setMagnetSearchEnabled] = useState(false);
   // 源站寻片开关（/under 需要它的特殊源版本入口）
   const [sourceSearchEnabled, setSourceSearchEnabled] = useState(false);
   const [privateLibrarySearchEnabled, setPrivateLibrarySearchEnabled] =
@@ -1069,25 +1037,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     );
   };
 
-  // 监听选项卡切换，自动执行搜索
-  useEffect(() => {
-    // 如果切换到网盘搜索选项卡，且有搜索关键词，且已显示结果，则触发搜索
-    if (activeTab === 'pansou' && searchQuery.trim() && showResults) {
-      setTriggerPansouSearch((prev) => !prev);
-    }
-    // 如果切换到 ACG 磁力搜索选项卡，且有搜索关键词，且已显示结果，则触发搜索
-    if (activeTab === 'acg' && searchQuery.trim() && showResults) {
-      setTriggerAcgSearch((prev) => !prev);
-    }
-  }, [activeTab]);
-
   useEffect(() => {
     // 获取用户权限
     const authInfo = getAuthInfoFromBrowserCookie();
     setUserRole(authInfo?.role || null);
     const runtimeConfig = (window as any).RUNTIME_CONFIG || {};
-    setNetdiskSearchEnabled(!!runtimeConfig.NETDISK_SEARCH_ENABLED);
-    setMagnetSearchEnabled(!!runtimeConfig.MAGNET_SEARCH_ENABLED);
     // 与首页口径一致：未显式关闭即为启用
     setSourceSearchEnabled(runtimeConfig.ENABLE_SOURCE_SEARCH !== false);
     const hasPrivateLibrary = !!runtimeConfig.PRIVATE_LIBRARY_ENABLED;
@@ -1189,40 +1143,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     };
   }, []);
 
-  useEffect(() => {
-    if (!featureFlagsReady) return;
-
-    const typeParam = searchParams.get('type');
-    const query = searchParams.get('q');
-
-    if (isSpecialEntry) {
-      // /under 特殊源入口只有影视搜索；忽略 URL 里的 type
-      setActiveTab('video');
-    } else if (typeParam === 'pansou') {
-      if (netdiskSearchEnabled) {
-        setActiveTab('pansou');
-      } else {
-        setActiveTab('video');
-      }
-    } else if (typeParam === 'acg') {
-      if (magnetSearchEnabled) {
-        setActiveTab('acg');
-      } else {
-        setActiveTab('video');
-      }
-    } else {
-      setActiveTab('video');
-    }
-
-    if (!query) {
-      document.getElementById('searchInput')?.focus();
-    }
-  }, [
-    searchParams,
-    netdiskSearchEnabled,
-    magnetSearchEnabled,
-    featureFlagsReady,
-  ]);
+  useEffect(()=>{if(featureFlagsReady&&!searchParams.get('q'))document.getElementById('searchInput')?.focus();},[featureFlagsReady,searchParams]);
 
   useEffect(() => {
     // 等待转换器和私人影库搜索设置初始化完成
@@ -1264,41 +1185,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     }
 
     currentQueryRef.current = query.trim();
-
-    const typeParam = searchParams.get('type');
-    const isVideoSearchType = !typeParam || typeParam === 'video';
-
-    if (!isVideoSearchType) {
-      if (eventSourceRef.current) {
-        try {
-          eventSourceRef.current.close();
-        } catch {}
-        eventSourceRef.current = null;
-      }
-      pendingResultsRef.current = [];
-      if (flushTimerRef.current) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      setIsLoading(false);
-      setSearchResults([]);
-      setTotalSources(0);
-      setCompletedSources(0);
-      setIsFromCache(false);
-      if (query) {
-        setSearchQuery(query);
-        setShowResults(true);
-        setShowSuggestions(false);
-        addSearchHistory(query);
-      } else {
-        setShowResults(false);
-        setShowSuggestions(false);
-      }
-      if (forceRefresh) {
-        setForceRefresh(false);
-      }
-      return;
-    }
 
     if (query) {
       setSearchQuery(query);
@@ -1524,33 +1410,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     privateLibraryOnly,
   ]);
 
-  useEffect(() => {
-    if (!featureFlagsReady) return;
-
-    const typeParam = searchParams.get('type');
-    const query = searchParams.get('q');
-    if (!query || !query.trim()) return;
-
-    if (typeParam === 'pansou' && netdiskSearchEnabled) {
-      setSearchQuery(query);
-      setShowResults(true);
-      setTimeout(() => {
-        setTriggerPansouSearch((prev) => !prev);
-      }, 100);
-    } else if (typeParam === 'acg' && magnetSearchEnabled) {
-      setSearchQuery(query);
-      setShowResults(true);
-      setTimeout(() => {
-        setTriggerAcgSearch((prev) => !prev);
-      }, 100);
-    }
-  }, [
-    searchParams,
-    netdiskSearchEnabled,
-    magnetSearchEnabled,
-    featureFlagsReady,
-  ]);
-
   // 组件卸载时，关闭可能存在的连接
   useEffect(() => {
     return () => {
@@ -1614,20 +1473,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     // 立即设置加载状态，避免显示"未找到相关结果"
     setIsLoading(true);
 
-    // 根据当前选项卡执行不同的搜索
-    if (activeTab === 'video') {
       // 影视搜索
       router.push(`${searchBase}?q=${encodeURIComponent(trimmed)}&type=video`);
       // 其余由 searchParams 变化的 effect 处理
-    } else if (activeTab === 'pansou') {
-      // 网盘搜索 - 触发搜索
-      router.push(`${searchBase}?q=${encodeURIComponent(trimmed)}&type=pansou`);
-      setTriggerPansouSearch((prev) => !prev); // 切换状态来触发搜索
-    } else if (activeTab === 'acg') {
-      // ACG 磁力搜索 - 触发搜索
-      router.push(`${searchBase}?q=${encodeURIComponent(trimmed)}&type=acg`);
-      setTriggerAcgSearch((prev) => !prev);
-    }
   };
 
   const handleSuggestionSelect = (suggestion: string) => {
@@ -1655,136 +1503,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     // 立即设置加载状态，避免显示"未找到相关结果"
     setIsLoading(true);
 
-    // 根据当前选项卡执行不同的搜索
-    if (activeTab === 'video') {
       // 影视搜索
       router.push(
         `${searchBase}?q=${encodeURIComponent(processedSuggestion)}&type=video`
       );
       // 其余由 searchParams 变化的 effect 处理
-    } else if (activeTab === 'pansou') {
-      // 网盘搜索 - 触发搜索
-      router.push(
-        `${searchBase}?q=${encodeURIComponent(processedSuggestion)}&type=pansou`
-      );
-      setTriggerPansouSearch((prev) => !prev);
-    } else if (activeTab === 'acg') {
-      // ACG 磁力搜索 - 触发搜索
-      router.push(
-        `${searchBase}?q=${encodeURIComponent(processedSuggestion)}&type=acg`
-      );
-      setTriggerAcgSearch((prev) => !prev);
-    }
   };
-
-  const togglePansouCloudType = (cloudType: string) => {
-    setSelectedPansouCloudTypes((prev) =>
-      prev.includes(cloudType)
-        ? prev.filter((type) => type !== cloudType)
-        : [...prev, cloudType]
-    );
-  };
-
-  const calculatePansouCloudFilterPosition = () => {
-    const element = pansouCloudFilterButtonRef.current;
-    if (!element) return;
-
-    const rect = element.getBoundingClientRect();
-    const viewportWidth = window.innerWidth;
-    const padding = 16;
-    const width = Math.min(320, viewportWidth - padding * 2);
-    let x = rect.left;
-
-    if (x + width > viewportWidth - padding) {
-      x = viewportWidth - width - padding;
-    }
-    if (x < padding) {
-      x = padding;
-    }
-
-    setPansouCloudFilterPosition({ x, y: rect.bottom + 8, width });
-  };
-
-  const selectedPansouCloudTypeLabels = selectedPansouCloudTypes
-    .map((type) => CLOUD_TYPE_NAMES[type] || type)
-    .filter(Boolean);
-
-  const renderPansouCloudTypeFilter = () => {
-    const hasFilter = selectedPansouCloudTypes.length > 0;
-    const displayText = hasFilter
-      ? selectedPansouCloudTypes.length === 1
-        ? selectedPansouCloudTypeLabels[0]
-        : `网盘类型 · ${selectedPansouCloudTypes.length}`
-      : '网盘类型';
-
-    return (
-      <div className='mx-auto mt-4 flex max-w-2xl justify-end overflow-visible'>
-        <button
-          ref={pansouCloudFilterButtonRef}
-          type='button'
-          onClick={() => {
-            if (!pansouCloudFilterOpen) {
-              calculatePansouCloudFilterPosition();
-            }
-            setPansouCloudFilterOpen((prev) => !prev);
-          }}
-          className={`relative z-10 rounded-full px-3 py-1 text-xs font-medium transition-all duration-200 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 ${
-            hasFilter
-              ? 'cursor-pointer text-green-600 hover:text-green-700 dark:text-green-400 dark:hover:text-green-300'
-              : 'cursor-pointer text-gray-700 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'
-          }`}
-          aria-expanded={pansouCloudFilterOpen}
-          aria-haspopup='listbox'
-        >
-          <span>{displayText}</span>
-          <svg
-            className={`ml-1 inline-block h-3 w-3 transition-transform duration-200 ${
-              pansouCloudFilterOpen ? 'rotate-180' : ''
-            }`}
-            fill='none'
-            stroke='currentColor'
-            viewBox='0 0 24 24'
-            aria-hidden='true'
-          >
-            <path
-              strokeLinecap='round'
-              strokeLinejoin='round'
-              strokeWidth={2}
-              d='M19 9l-7 7-7-7'
-            />
-          </svg>
-        </button>
-      </div>
-    );
-  };
-
-  useEffect(() => {
-    if (!pansouCloudFilterOpen) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        pansouCloudFilterButtonRef.current?.contains(target) ||
-        pansouCloudFilterDropdownRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setPansouCloudFilterOpen(false);
-    };
-
-    const handleScroll = () => setPansouCloudFilterOpen(false);
-    const handleResize = () => calculatePansouCloudFilterPosition();
-
-    document.addEventListener('mousedown', handleClickOutside);
-    document.body.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.body.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleResize);
-    };
-  }, [pansouCloudFilterOpen]);
 
   // 返回顶部功能
   const scrollToTop = () => {
@@ -1797,19 +1521,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     } catch (error) {
       // 如果平滑滚动完全失败，使用立即滚动
       document.body.scrollTop = 0;
-    }
-  };
-
-  // 处理标签切换
-  const handleTabChange = (newTab: 'video' | 'pansou' | 'acg') => {
-    setActiveTab(newTab);
-
-    // 如果有搜索关键词，更新 URL
-    const currentQuery = searchParams.get('q');
-    if (currentQuery) {
-      router.push(
-        `${searchBase}?q=${encodeURIComponent(currentQuery)}&type=${newTab}`
-      );
     }
   };
 
@@ -1864,54 +1575,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   setShowResults(true);
                   setShowSuggestions(false);
                   router.push(
-                    `${searchBase}?q=${encodeURIComponent(trimmed)}&type=${activeTab}`
+                    `${searchBase}?q=${encodeURIComponent(trimmed)}&type=video`
                   );
-                  if (activeTab === 'pansou') {
-                    setTriggerPansouSearch((prev) => !prev);
-                  } else if (activeTab === 'acg') {
-                    setTriggerAcgSearch((prev) => !prev);
-                  }
                 }}
               />
             </div>
           </form>
-
-          {/* 选项卡：特殊源入口（/under）只有影视搜索，整块隐藏 */}
-          {!isSpecialEntry && (
-            <div className='flex justify-center mt-6'>
-              <CapsuleSwitch
-                options={[
-                  {
-                    label: '影视搜索',
-                    value: 'video',
-                    icon: <Film size={16} />,
-                  },
-                  ...(netdiskSearchEnabled
-                    ? [
-                        {
-                          label: '网盘搜索',
-                          value: 'pansou' as const,
-                          icon: <HardDrive size={16} />,
-                        },
-                      ]
-                    : []),
-                  ...(magnetSearchEnabled
-                    ? [
-                        {
-                          label: '动漫磁力',
-                          value: 'acg' as const,
-                          icon: <Magnet size={16} />,
-                        },
-                      ]
-                    : []),
-                ]}
-                active={activeTab}
-                onChange={(value) =>
-                  handleTabChange(value as 'video' | 'pansou' | 'acg')
-                }
-              />
-            </div>
-          )}
 
           {/* 特殊源入口（/under）：不挂网盘/磁力 tab，改为提供一个「源站寻片」
               特殊源版本的入口；进入后只浏览/搜索特殊源。
@@ -1930,17 +1599,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             </div>
           )}
 
-          {activeTab === 'pansou' &&
-            netdiskSearchEnabled &&
-            renderPansouCloudTypeFilter()}
-
-          {activeTab === 'acg' && magnetSearchEnabled && (
-            <div className='mt-4'>
-              <AcgSearch keyword={searchQuery} controlsOnly />
-            </div>
-          )}
-
-          {activeTab === 'video' && !showResults && (
+          {!showResults && (
             <div className='mx-auto mt-4 flex max-w-2xl justify-end'>
               <div className='relative'>
                 <button
@@ -2047,67 +1706,15 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
         </div>
 
-        {pansouCloudFilterOpen &&
-          createPortal(
-            <div
-              ref={pansouCloudFilterDropdownRef}
-              className='fixed z-[9999] max-h-[50vh] overflow-y-auto rounded-xl border border-gray-200/50 bg-white/95 p-2 backdrop-blur-sm dark:border-gray-700/50 dark:bg-gray-800/95'
-              style={{
-                left: `${pansouCloudFilterPosition.x}px`,
-                top: `${pansouCloudFilterPosition.y}px`,
-                width: `${pansouCloudFilterPosition.width}px`,
-              }}
-            >
-              <div className='grid grid-cols-3 gap-1.5 sm:grid-cols-4'>
-                <button
-                  type='button'
-                  onClick={() => setSelectedPansouCloudTypes([])}
-                  className={`rounded-lg px-2 py-1.5 text-left text-xs transition-all duration-200 ${
-                    selectedPansouCloudTypes.length === 0
-                      ? 'border border-green-200 bg-green-100 text-green-700 dark:border-green-700 dark:bg-green-900/30 dark:text-green-400'
-                      : 'text-gray-700 hover:bg-gray-100/80 dark:text-gray-300 dark:hover:bg-gray-700/80'
-                  }`}
-                  aria-pressed={selectedPansouCloudTypes.length === 0}
-                >
-                  全部类型
-                </button>
-                {PANSOU_CLOUD_TYPE_OPTIONS.map(({ value, label }) => {
-                  const selected = selectedPansouCloudTypes.includes(value);
-                  return (
-                    <button
-                      key={value}
-                      type='button'
-                      onClick={() => togglePansouCloudType(value)}
-                      className={`rounded-lg px-2 py-1.5 text-left text-xs transition-all duration-200 ${
-                        selected
-                          ? 'border border-green-200 bg-green-100 text-green-700 dark:border-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : 'text-gray-700 hover:bg-gray-100/80 dark:text-gray-300 dark:hover:bg-gray-700/80'
-                      }`}
-                      aria-pressed={selected}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>,
-            document.body
-          )}
-
         {/* 搜索结果或搜索历史 */}
         <div
           className={`max-w-[95%] mx-auto overflow-visible ${
-            activeTab === 'video' && !showResults
-              ? 'mt-2'
-              : activeTab === 'pansou'
-              ? 'mt-4'
-              : 'mt-12'
+            !showResults ? 'mt-2' : 'mt-12'
           }`}
         >
           {showResults ? (
             <section className='mb-12'>
-              {activeTab === 'video' ? (
-                <>
+              <>
                   {/* 影视搜索结果 */}
                   {/* 标题 */}
                   <div className='mb-4 flex items-start justify-between gap-4'>
@@ -2476,40 +2083,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                     })()
                   )}
                 </>
-              ) : activeTab === 'pansou' ? (
-                <>
-                  {/* 网盘搜索结果 */}
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      网盘搜索结果
-                    </h2>
-                  </div>
-                  <PansouSearch
-                    keyword={searchQuery}
-                    triggerSearch={triggerPansouSearch}
-                    cloudTypes={selectedPansouCloudTypes}
-                  />
-                </>
-              ) : (
-                <>
-                  {/* ACG 磁力搜索结果 */}
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      动漫磁力搜索结果
-                    </h2>
-                  </div>
-                  <AcgSearch
-                    keyword={searchQuery}
-                    triggerSearch={triggerAcgSearch}
-                    showSourceSwitch={false}
-                  />
-                </>
-              )}
             </section>
           ) : (
             <>
               {/* /under 入口下展示特殊源的继续观看（播放记录按入口隔离） */}
-              {searchBase === SPECIAL_SOURCE_PATH && activeTab === 'video' && (
+              {searchBase === SPECIAL_SOURCE_PATH && (
                 <ContinueWatching />
               )}
               {searchHistory.length > 0 && (
@@ -2538,31 +2116,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                         // 立即设置加载状态，避免显示"未找到相关结果"
                         setIsLoading(true);
 
-                        // 根据当前选项卡执行不同的搜索
-                        if (activeTab === 'video') {
                           // 影视搜索
                           router.push(
                             `${searchBase}?q=${encodeURIComponent(
                               item.trim()
                             )}&type=video`
                           );
-                        } else if (activeTab === 'pansou') {
-                          // 网盘搜索
-                          router.push(
-                            `${searchBase}?q=${encodeURIComponent(
-                              item.trim()
-                            )}&type=pansou`
-                          );
-                          setTriggerPansouSearch((prev) => !prev);
-                        } else if (activeTab === 'acg') {
-                          // ACG 磁力搜索
-                          router.push(
-                            `${searchBase}?q=${encodeURIComponent(
-                              item.trim()
-                            )}&type=acg`
-                          );
-                          setTriggerAcgSearch((prev) => !prev);
-                        }
                       }}
                       className='px-4 py-2 bg-gray-500/10 hover:bg-gray-300 rounded-full text-sm text-gray-700 transition-colors duration-200 dark:bg-gray-700/50 dark:hover:bg-gray-600 dark:text-gray-300'
                     >

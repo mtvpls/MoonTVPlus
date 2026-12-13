@@ -1,11 +1,12 @@
-import { ReactNode } from 'react';
+import { ReactNode, Suspense } from 'react';
+import TVAppLifecycle from '@/components/tv/TVAppLifecycle';
 import { notFound } from 'next/navigation';
 
 import TVRemoteReceiver from '@/components/tv/TVRemoteReceiver';
 import { isTVModeEnabled } from '@/lib/tv-mode';
 
 export const metadata = {
-  title: 'TV - MoonTV Plus',
+  title: '4UTV — TV',
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -17,6 +18,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <>
       {children}
       <TVRemoteReceiver />
+      <Suspense fallback={null}><TVAppLifecycle /></Suspense>
     </>
   );
 }

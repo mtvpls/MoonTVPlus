@@ -553,6 +553,9 @@ export async function getConfig(): Promise<AdminConfig> {
 }
 
 export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
+  // Retire remote private libraries without destroying existing saved configuration.
+  if(adminConfig.OpenListConfig){adminConfig.OpenListConfig.Enabled=false;adminConfig.OpenListConfig.ScanInterval=0;}
+  if(adminConfig.EmbyConfig){adminConfig.EmbyConfig.Enabled=false;for(const source of adminConfig.EmbyConfig.Sources||[])source.enabled=false;}
   // 确保必要的属性存在和初始化
   if (!adminConfig.SiteConfig) {
     adminConfig.SiteConfig = {
@@ -1124,6 +1127,12 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     };
   }
 
+  // Legacy cloud-drive providers are retired; preserve stored fields for migration.
+  for(const provider of Object.values(adminConfig.NetDiskConfig))if(provider&&typeof provider==='object'&&'Enabled' in provider)provider.Enabled=false;
+  if(adminConfig.LocalAlistConfig)adminConfig.LocalAlistConfig.Enabled=false;
+
+  // Fixed self-use features: legacy saved values cannot re-enable retired modules.
+  Object.assign(adminConfig.SiteConfig,{EnableRegistration:false,EnableOIDCLogin:false,EnableOIDCRegistration:false,EnableComments:false,AnalyticsEnabled:false,AnalyticsScriptUrl:'',AnalyticsWebsiteId:'',AnalyticsCustomScript:'',PansouApiUrl:'',PansouUsername:'',PansouPassword:'',PansouKeywordBlocklist:'',MagnetProxy:'',MagnetMikanReverseProxy:'',MagnetDmhyReverseProxy:'',MagnetAcgripReverseProxy:'',MagnetNyaaReverseProxy:''});
   // 确保音乐配置存在
   if (!adminConfig.MusicConfig) {
     adminConfig.MusicConfig = {
@@ -1255,7 +1264,16 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
     adminConfig.AIConfig.CompressThreshold = adminConfig.AIConfig.CompressThreshold ?? 90;
   }
 
+  // Retire bridge sources without deleting old database records.
+  adminConfig.SiteConfig.DanmakuAutoLoadDefault = false;
+  for (const source of adminConfig.SourceConfig) {
+    if (source.key.startsWith('tvbox:')) source.disabled = true;
+  }
+  for (const live of adminConfig.LiveConfig) {
+    if (live.tvbox || live.key.startsWith('tvbox-live:')) live.disabled = true;
+  }
   if (adminConfig.TVBoxBridgeConfig) {
+    adminConfig.TVBoxBridgeConfig.Enabled = false;
     adminConfig.TVBoxBridgeConfig.BaseUrl = normalizeApiBaseUrl(
       adminConfig.TVBoxBridgeConfig.BaseUrl
     );
@@ -1278,6 +1296,24 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
 
   // 注意：OPDS source.url 是完整目录 URL，保留末尾 / 以便相对路径解析
 
+  // 4UTV Slim: old records are retained for rollback, but retired services
+  // cannot be re-enabled by a legacy configuration or environment variable.
+  adminConfig.LiveConfig = (adminConfig.LiveConfig || []).map(source => ({ ...source, disabled: true }));
+  adminConfig.WebLiveEnabled = false;
+  adminConfig.SiteConfig.EnableMovieRequest = false;
+  if (adminConfig.MusicConfig) adminConfig.MusicConfig.Enabled = false;
+  if (adminConfig.OPDSConfig) adminConfig.OPDSConfig.Enabled = false;
+  if (adminConfig.XiaoyaConfig) adminConfig.XiaoyaConfig.Enabled = false;
+  if (adminConfig.AIConfig) {
+    adminConfig.AIConfig.Enabled = false;
+    adminConfig.AIConfig.EnableHomepageEntry = false;
+    adminConfig.AIConfig.EnableVideoCardEntry = false;
+    adminConfig.AIConfig.EnablePlayPageEntry = false;
+    adminConfig.AIConfig.EnableAIComments = false;
+  }
+  if (adminConfig.AnimeSubscriptionConfig) adminConfig.AnimeSubscriptionConfig.Enabled = false;
+  if (adminConfig.EmailConfig) adminConfig.EmailConfig.enabled = false;
+  if (adminConfig.TelegramConfig) adminConfig.TelegramConfig.enabled = false;
   return adminConfig;
 }
 
@@ -1316,7 +1352,7 @@ export async function getAvailableApiSites(
   const filterSpecialSources = <T extends { key: string }>(sites: T[]): T[] =>
     sites.filter((site) => specialSourceSet.has(site.key) === specialOnly);
   const allApiSites = filterSpecialSources(
-    config.SourceConfig.filter((s) => !s.disabled)
+    config.SourceConfig.filter((s) => !s.disabled && !s.key.startsWith('tvbox:'))
   );
 
   if (!user) {

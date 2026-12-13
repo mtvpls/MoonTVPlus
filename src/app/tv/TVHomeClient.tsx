@@ -1,7 +1,10 @@
 'use client';
 
+import { loadCinemaSections } from '@/lib/tv-cinema.client';
+import { HOME_CINEMA_KEYS, cinemaCatalogue } from '@/lib/tv-cinema-catalogue';
+
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   deletePlayRecords,
@@ -17,20 +20,6 @@ import TVLayout from '@/components/tv/TVLayout';
 import TVRecordMenu from '@/components/tv/TVRecordMenu';
 import TVRow from '@/components/tv/TVRow';
 import { TVItem, TVSection } from '@/components/tv/types';
-
-async function loadDouban(
-  kind: 'movie' | 'tv',
-  tag: string,
-  type: TVItem['type']
-): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
-  );
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
-}
 
 function hrefFromKey(
   key: string,
@@ -58,13 +47,13 @@ function hrefFromKey(
 }
 
 function recordToItem([key, record]: [string, PlayRecord]): TVItem {
-  const currentEpisode = Math.max(1, record.index + 1);
+  const currentEpisode = Math.max(1, record.index || 1);
   return {
     id: key,
     title: record.title,
     poster: record.cover,
     year: record.year,
-    ...(record.origin !== 'live' && {
+    ...(record.origin !== 'live' && record.total_episodes > 1 && {
       currentEpisode,
       totalEpisodes: Math.max(currentEpisode, record.total_episodes || 1),
     }),
@@ -82,6 +71,7 @@ function recordToItem([key, record]: [string, PlayRecord]): TVItem {
 
 function recordsToItems(records: Record<string, PlayRecord>): TVItem[] {
   return Object.entries(records)
+    .filter(([id, record]) => record.origin !== 'live' && !/^(?:live_|xiaoya\+|tvbox:)/.test(id))
     .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
     .slice(0, 20)
     .map(recordToItem);
@@ -102,6 +92,49 @@ function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
 export default function TVHomeClient() {
   const [sections, setSections] = useState<TVSection[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogueUnavailable, setCatalogueUnavailable] = useState(false);
+  const lastRefresh = useRef(0);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const clearingHistoryRef = useRef(false);
+  const [historyNotice, setHistoryNotice] = useState('');
+  const historyNoticeTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (historyNoticeTimer.current !== null) window.clearTimeout(historyNoticeTimer.current);
+  }, []);
+
+  const clearRecentHistory = useCallback(async (trigger: HTMLButtonElement) => {
+    if (clearingHistoryRef.current) return;
+    clearingHistoryRef.current = true;
+    setClearingHistory(true);
+    let notice = '';
+    try {
+      const records = await getAllPlayRecords();
+      const keys = Object.entries(records)
+        .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
+        .slice(0, 20)
+        .map(([id]) => id);
+      if (keys.length) {
+        await deletePlayRecords(keys);
+        notice = '已清理 ' + keys.length + ' 条最近播放记录';
+      } else {
+        notice = '没有需要清理的播放记录';
+      }
+    } catch {
+      notice = '清理失败，请稍后重试';
+    } finally {
+      clearingHistoryRef.current = false;
+      setClearingHistory(false);
+      setHistoryNotice(notice);
+      if (historyNoticeTimer.current !== null) window.clearTimeout(historyNoticeTimer.current);
+      historyNoticeTimer.current = window.setTimeout(() => setHistoryNotice(''), 3500);
+      window.requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body && document.activeElement !== trigger) return;
+        const target = trigger.isConnected ? trigger : document.querySelector<HTMLElement>('[data-tv-focus-id="cinema-clean-history"]');
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+      });
+    }
+  }, []);
   const [recordMenu, setRecordMenu] = useState<{
     item: TVItem;
     trigger: HTMLButtonElement;
@@ -129,60 +162,66 @@ export default function TVHomeClient() {
         );
       }
     );
+    let refreshing = false;
+    let memoryRows: TVSection[] = [];
     async function load() {
-      setLoading(true);
-      const [records, favorites, hotMovies, hotSeries, anime, variety] =
-        await Promise.all([
-          getAllPlayRecords().catch(() => ({})),
-          getAllFavorites().catch(() => ({})),
-          loadDouban('movie', '热门', 'movie').catch(() => []),
-          loadDouban('tv', '热门', 'tv').catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '综艺', 'tv').catch(() => []),
-        ]);
+      if (refreshing) return;
+      refreshing = true;
+      const prior = memoryRows.filter(row => typeof row.updatedAt === 'number' && Date.now() - row.updatedAt < 24 * 3600000);
+      const due = HOME_CINEMA_KEYS.filter(key => {
+        const row = prior.find(s => s.category === key);
+        return !row || Date.now() - (row.updatedAt || 0) >= Math.max(cinemaCatalogue(key)?.ttl || 3600, 1800) * 1000;
+      });
+      const [records, favorites, recommendations] = await Promise.all([
+        getAllPlayRecords().catch(() => ({})),
+        getAllFavorites().catch(() => ({})),
+        loadCinemaSections(due, rows => {
+          if (!alive) return;
+          setSections(current => [...current.filter(row => !row.category), ...HOME_CINEMA_KEYS.flatMap(key => { const row = rows.find(s => s.category === key) || prior.find(s => s.category === key); return row ? [row] : []; })]);
+          setLoading(false);
+        }, () => alive),
+      ]);
       if (!alive) return;
 
       const playItems = recordsToItems(latestRecords || records);
       const favoriteItems = Object.entries(favorites)
+        .filter(([id, favorite]) => favorite.origin !== 'live' && !/^(?:live_|xiaoya\+|tvbox:)/.test(id))
         .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
-        .slice(0, 20)
+        .slice(0, 30)
         .map(favoriteToItem);
 
       const next: TVSection[] = [
         { title: '继续观看', subtitle: '最近 20 条播放记录', items: playItems },
-        { title: '我的收藏', subtitle: '最近收藏的内容', items: favoriteItems },
-        {
-          title: '热门电影',
-          subtitle: '豆瓣热门影片',
-          href: '/tv/movie',
-          items: hotMovies,
-        },
-        {
-          title: '热门剧集',
-          subtitle: '豆瓣热门剧集',
-          href: '/tv/series',
-          items: hotSeries,
-        },
-        {
-          title: '动漫推荐',
-          subtitle: '新番与经典动画',
-          href: '/tv/anime',
-          items: anime,
-        },
-        {
-          title: '综艺推荐',
-          subtitle: '热门综艺节目',
-          href: '/tv/variety',
-          items: variety,
-        },
-      ].filter((section) => section.items.length > 0);
-
-      setSections(next);
+        { title: '我的收藏', items: favoriteItems },
+      ].filter(section => section.items.length > 0);
+      // Merge by category, retaining original data timestamps on failures.
+      const publicSections = HOME_CINEMA_KEYS.flatMap(key => {
+        const row = recommendations.find(s => s.category === key) || prior.find(s => s.category === key);
+        return row ? [row] : [];
+      });
+      memoryRows = publicSections;
+      const focusedCategory = document.activeElement?.closest('[data-tv-cinema-category]')?.getAttribute('data-tv-cinema-category');
+      setSections(current => [
+        ...next,
+        ...publicSections.map(row => row.category === focusedCategory
+          ? current.find(old => old.category === row.category) || row
+          : row),
+      ]);
+      setCatalogueUnavailable(publicSections.length === 0);
       setLoading(false);
+      lastRefresh.current = Date.now();
+      refreshing = false;
     }
-    load();
+    const refresh = () => {
+      if (!document.hidden && Date.now() - lastRefresh.current >= 30 * 60000) void load();
+    };
+    void load();
+    window.addEventListener('4utv:foreground', refresh);
+    const interval = window.setInterval(refresh, 30 * 60000);
     return () => {
       alive = false;
+      window.removeEventListener('4utv:foreground', refresh);
+      window.clearInterval(interval);
       unsubscribe();
     };
   }, []);
@@ -253,6 +292,7 @@ export default function TVHomeClient() {
 
   return (
     <TVLayout>
+      {catalogueUnavailable && <p role='status' className='mt-4 text-sm text-neutral-400'>影视推荐暂时不可用，请稍后重试。</p>}
       {loading ? (
         <div
           role='status'
@@ -277,12 +317,16 @@ export default function TVHomeClient() {
           <TVRow
             key={section.title}
             section={section}
+            onCleanHistory={section.title === '继续观看' ? clearRecentHistory : undefined}
+            clearingHistory={clearingHistory}
             onItemMenu={
               section.title === '继续观看' ? openRecordMenu : undefined
             }
           />
         ))
       )}
+      <p className='mt-12 text-sm text-neutral-400'>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+      {historyNotice && <div role='status' className='pointer-events-none fixed bottom-8 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-white/15 bg-[#202731]/95 px-6 py-3 text-xl font-medium text-white shadow-xl'>{historyNotice}</div>}
       {recordMenu && (
         <TVRecordMenu
           key={recordMenu.item.id}

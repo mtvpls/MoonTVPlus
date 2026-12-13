@@ -2,153 +2,17 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { checkAnimeSubscriptions } from '@/lib/anime-subscription';
 import { getConfig, refineConfig } from '@/lib/config';
 import { fetchConfigSubscription } from '@/lib/config-subscription';
 import { db, getStorage } from '@/lib/db';
-import { EmailService } from '@/lib/email.service';
-import {
-  FavoriteUpdate,
-  getBatchFavoriteUpdateEmailTemplate,
-  getBatchMangaUpdateEmailTemplate,
-  MangaShelfUpdate,
-} from '@/lib/email.templates';
 import { hasFavoriteTitleChanged } from '@/lib/favorite-title';
 import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
-import {
-  getLastGlobalLiveRefreshTime,
-  getLiveRefreshIntervalHours,
-  refreshLiveChannels,
-  setLastGlobalLiveRefreshTime,
-} from '@/lib/live';
 import { MangaChapter, MangaShelfItem } from '@/lib/manga.types';
 import { startOpenListRefresh } from '@/lib/openlist-refresh';
-import { getSuwayomiConfig, loginWithSimpleAuth, SuwayomiClient } from '@/lib/suwayomi.client';
+import { SuwayomiClient } from '@/lib/suwayomi.client';
 import { SearchResult } from '@/lib/types';
-import { syncTVBoxLiveSources } from '@/lib/tvbox-live.server';
 
 export const runtime = 'nodejs';
-const MAX_INLINE_MANGA_COVERS = 3;
-const MAX_INLINE_MANGA_COVER_BYTES = 350 * 1024;
-const TARGET_INLINE_MANGA_COVER_WIDTH = 480;
-
-function buildSuwayomiBasicAuthHeader(username: string, password: string): string {
-  return `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
-}
-
-async function fetchMangaCoverAsDataUri(coverUrl?: string): Promise<string | undefined> {
-  if (!coverUrl) return undefined;
-
-  try {
-    let requestUrl = coverUrl;
-    let headers: HeadersInit | undefined;
-
-    if (!/^https?:\/\//i.test(coverUrl)) {
-      if (!coverUrl.startsWith('/api/manga/image?')) {
-        return undefined;
-      }
-
-      const config = await getSuwayomiConfig();
-      const parsedProxyUrl = new URL(`http://localhost${coverUrl}`);
-      const rawPath = parsedProxyUrl.searchParams.get('path')?.trim();
-      if (!rawPath) return undefined;
-
-      if (/^https?:\/\//i.test(rawPath)) {
-        const target = new URL(rawPath);
-        const base = new URL(config.serverBaseUrl);
-        if (target.origin !== base.origin) {
-          return undefined;
-        }
-        requestUrl = target.toString();
-      } else {
-        requestUrl = `${config.serverBaseUrl}${rawPath.startsWith('/') ? rawPath : `/${rawPath}`}`;
-      }
-
-      if (config.authMode === 'basic_auth') {
-        if (!config.username || !config.password) return undefined;
-        headers = new Headers({
-          Authorization: buildSuwayomiBasicAuthHeader(config.username, config.password),
-        });
-      } else if (config.authMode === 'simple_login') {
-        headers = new Headers({
-          Cookie: await loginWithSimpleAuth(config),
-        });
-      }
-    }
-
-    const response = await fetch(requestUrl, {
-      headers,
-      cache: 'no-store',
-    });
-
-    if (!response.ok) {
-      return undefined;
-    }
-
-    const contentType = response.headers.get('content-type') || 'image/jpeg';
-    if (!contentType.startsWith('image/')) {
-      return undefined;
-    }
-
-    let buffer = Buffer.from(await response.arrayBuffer());
-    if (!buffer.length) {
-      return undefined;
-    }
-
-    let finalContentType = contentType;
-
-    if (buffer.length > MAX_INLINE_MANGA_COVER_BYTES) {
-      const sharp = (await import('sharp')).default;
-      const transformer = sharp(buffer, { failOn: 'none' }).rotate().resize({
-        width: TARGET_INLINE_MANGA_COVER_WIDTH,
-        withoutEnlargement: true,
-      });
-      const metadata = await transformer.metadata();
-
-      if (metadata.hasAlpha) {
-        buffer = await transformer.png({
-          compressionLevel: 9,
-          palette: true,
-          quality: 80,
-          effort: 10,
-        }).toBuffer();
-        finalContentType = 'image/png';
-      } else {
-        const qualities = [72, 60, 48];
-        let compressed: Buffer | null = null;
-        for (const quality of qualities) {
-          const next = await sharp(buffer, { failOn: 'none' })
-            .rotate()
-            .resize({
-              width: TARGET_INLINE_MANGA_COVER_WIDTH,
-              withoutEnlargement: true,
-            })
-            .jpeg({
-              quality,
-              mozjpeg: true,
-            })
-            .toBuffer();
-          compressed = next;
-          if (next.length <= MAX_INLINE_MANGA_COVER_BYTES) {
-            break;
-          }
-        }
-        buffer = compressed || buffer;
-        finalContentType = 'image/jpeg';
-      }
-    }
-
-    if (buffer.length > MAX_INLINE_MANGA_COVER_BYTES) {
-      return undefined;
-    }
-
-    return `data:${finalContentType};base64,${buffer.toString('base64')}`;
-  } catch (error) {
-    console.warn('漫画封面转 base64 失败:', error);
-    return undefined;
-  }
-}
-
 // 内存中记录最后执行时间（毫秒时间戳）
 let lastExecutionTime = 0;
 const COOLDOWN_MS = 10 * 60 * 1000; // 10分钟冷却时间
@@ -235,50 +99,9 @@ async function cronJob() {
 
   // 其余任务并行执行
   await Promise.all([
-    refreshAllLiveChannels(),
     refreshOpenList(),
     refreshRecordAndFavorites(),
-    checkAnimeSubscriptions(),
   ]);
-}
-
-async function refreshAllLiveChannels() {
-  const config = await getConfig();
-  const refreshIntervalHours = getLiveRefreshIntervalHours(config.LiveRefreshIntervalHours);
-  const lastRefreshTime = getLastGlobalLiveRefreshTime();
-  const now = Date.now();
-  const intervalMs = refreshIntervalHours * 60 * 60 * 1000;
-  const timeSinceLastRefresh = now - lastRefreshTime;
-
-  if (lastRefreshTime > 0 && timeSinceLastRefresh < intervalMs) {
-    const remainingHours = Math.ceil((intervalMs - timeSinceLastRefresh) / (60 * 60 * 1000));
-    console.log(`跳过刷新电视直播：距离上次刷新仅 ${Math.floor(timeSinceLastRefresh / (60 * 60 * 1000))} 小时，还需等待 ${remainingHours} 小时`);
-    return;
-  }
-
-  try { await syncTVBoxLiveSources(true); } catch (error) {
-    console.warn('同步 TVBox 直播源失败:', error);
-  }
-  // 并发刷新所有启用的直播源
-  const refreshPromises = (config.LiveConfig || [])
-    .filter(liveInfo => !liveInfo.disabled && (!liveInfo.tvbox || config.TVBoxBridgeConfig?.Enabled))
-    .map(async (liveInfo) => {
-      try {
-        const nums = await refreshLiveChannels(liveInfo);
-        liveInfo.channelNumber = nums;
-      } catch (error) {
-        console.error(`刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`, error);
-        liveInfo.channelNumber = 0;
-      }
-    });
-
-  // 等待所有刷新任务完成
-  await Promise.all(refreshPromises);
-
-  setLastGlobalLiveRefreshTime(Date.now());
-
-  // 保存配置
-  await db.saveAdminConfig(config);
 }
 
 async function refreshConfig() {
@@ -345,6 +168,7 @@ async function refreshRecordAndFavorites() {
 
     // 检查是否应该跳过该源
     const shouldSkipSource = (source: string): boolean => {
+      if (source === 'xiaoya' || source.startsWith('live') || source.startsWith('tvbox:')) return true;
       if (includeSpecialSources) {
         return false; // 如果开启了包含特殊源，则不跳过任何源
       }
@@ -524,7 +348,6 @@ async function refreshRecordAndFavorites() {
         const totalFavorites = Object.keys(favorites).length;
         let processedFavorites = 0;
         const now = Date.now();
-        const userUpdates: FavoriteUpdate[] = []; // 收集该用户的所有更新
 
         for (const [key, fav] of Object.entries(favorites)) {
           try {
@@ -593,16 +416,6 @@ async function refreshRecordAndFavorites() {
               await storage.addNotification(user, notification);
               console.log(`已为用户 ${user} 创建收藏更新通知: ${fav.title}`);
 
-              // 收集更新信息用于邮件
-              const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-              const playUrl = `${siteUrl}/play?source=${source}&id=${id}&title=${encodeURIComponent(fav.title)}`;
-              userUpdates.push({
-                title: fav.title,
-                oldEpisodes: fav.total_episodes,
-                newEpisodes: favEpisodeCount,
-                url: playUrl,
-                cover: favDetail.poster || fav.cover,
-              });
             }
 
             processedFavorites++;
@@ -614,42 +427,6 @@ async function refreshRecordAndFavorites() {
 
         console.log(`收藏处理完成: ${processedFavorites}/${totalFavorites}`);
 
-        // 如果有更新，异步发送汇总邮件（不阻塞主流程）
-        if (userUpdates.length > 0) {
-          (async () => {
-            try {
-              const userEmail = storage.getUserEmail ? await storage.getUserEmail(user) : null;
-              const emailNotifications = storage.getEmailNotificationPreference
-                ? await storage.getEmailNotificationPreference(user)
-                : false;
-
-              if (userEmail && emailNotifications) {
-                const config = await getConfig();
-                const emailConfig = config?.EmailConfig;
-
-                if (emailConfig?.enabled) {
-                  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-                  const siteName = config?.SiteConfig?.SiteName || 'MoonTVPlus';
-
-                  await EmailService.send(emailConfig, {
-                    to: userEmail,
-                    subject: `📺 收藏更新汇总 - ${userUpdates.length} 部影片有更新`,
-                    html: getBatchFavoriteUpdateEmailTemplate(
-                      user,
-                      userUpdates,
-                      siteUrl,
-                      siteName
-                    ),
-                  });
-
-                  console.log(`邮件汇总已发送至: ${userEmail} (${userUpdates.length} 个更新)`);
-                }
-              }
-            } catch (emailError) {
-              console.error(`发送邮件汇总失败 (${user}):`, emailError);
-            }
-          })().catch(err => console.error(`邮件发送异步任务失败 (${user}):`, err));
-        }
       } catch (err) {
         console.error(`获取用户收藏失败 (${user}):`, err);
       }
@@ -660,8 +437,6 @@ async function refreshRecordAndFavorites() {
         const totalShelfItems = Object.keys(shelf).length;
         let processedShelfItems = 0;
         const now = Date.now();
-        const mangaUpdates: MangaShelfUpdate[] = [];
-        let inlinedCoverCount = 0;
 
         for (const [key, item] of Object.entries(shelf)) {
           try {
@@ -735,22 +510,6 @@ async function refreshRecordAndFavorites() {
                 },
               });
 
-              const inlineCover =
-                inlinedCoverCount < MAX_INLINE_MANGA_COVERS
-                  ? await fetchMangaCoverAsDataUri(detail.shelfItem.cover || item.cover)
-                  : undefined;
-              if (inlineCover) {
-                inlinedCoverCount++;
-              }
-
-              mangaUpdates.push({
-                title: item.title,
-                previousChapterCount,
-                latestChapterCount,
-                latestChapterName,
-                url: `${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/manga/detail?mangaId=${encodeURIComponent(item.mangaId)}&sourceId=${encodeURIComponent(item.sourceId)}&title=${encodeURIComponent(item.title)}&cover=${encodeURIComponent(detail.shelfItem.cover || item.cover || '')}&sourceName=${encodeURIComponent(item.sourceName)}`,
-                cover: inlineCover,
-              });
             }
 
             await db.saveMangaShelf(user, item.sourceId, item.mangaId, nextItem);
@@ -762,39 +521,6 @@ async function refreshRecordAndFavorites() {
 
         console.log(`漫画书架处理完成: ${processedShelfItems}/${totalShelfItems}`);
 
-        if (mangaUpdates.length > 0) {
-          (async () => {
-            try {
-              const userEmail = storage.getUserEmail ? await storage.getUserEmail(user) : null;
-              const emailNotifications = storage.getEmailNotificationPreference
-                ? await storage.getEmailNotificationPreference(user)
-                : false;
-
-              if (userEmail && emailNotifications) {
-                const config = await getConfig();
-                const emailConfig = config?.EmailConfig;
-
-                if (emailConfig?.enabled) {
-                  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-                  const siteName = config?.SiteConfig?.SiteName || 'MoonTVPlus';
-
-                  await EmailService.send(emailConfig, {
-                    to: userEmail,
-                    subject: `漫画书架更新汇总 - ${mangaUpdates.length} 部漫画有新章节`,
-                    html: getBatchMangaUpdateEmailTemplate(
-                      user,
-                      mangaUpdates,
-                      siteUrl,
-                      siteName
-                    ),
-                  });
-                }
-              }
-            } catch (emailError) {
-              console.error(`发送漫画更新邮件失败 (${user}):`, emailError);
-            }
-          })().catch((err) => console.error(`漫画更新邮件异步任务失败 (${user}):`, err));
-        }
       } catch (err) {
         console.error(`获取用户漫画书架失败 (${user}):`, err);
       }

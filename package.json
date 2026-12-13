@@ -30,7 +30,10 @@
     "edgeone:link": "edgeone makers link",
     "edgeone:build": "node scripts/edgeone-build.mjs",
     "deploy:edgeone:auto": "edgeone makers deploy",
-    "mock:manga": "node mocks/suwayomi/server.mjs"
+    "mock:manga": "node mocks/suwayomi/server.mjs",
+    "dev:local": "node scripts/dev-local.cjs",
+    "check:network": "node scripts/check-network.cjs",
+    "check:local-login": "node scripts/check-local-login.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

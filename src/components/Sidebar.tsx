@@ -2,7 +2,7 @@
 
 'use client';
 
-import { Blend, Cat, Clover, Container, Film, Globe, Home, Menu, Search, Star, Tv, TvMinimalPlay, Users } from 'lucide-react';
+import { Blend, Cat, Clover, Container, Film, Globe, Home, Menu, Search, Star, Tv, TvMinimalPlay } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
@@ -17,7 +17,7 @@ import {
 import { SPECIAL_SOURCE_PATH } from '@/lib/special-source.client';
 
 import { useSite } from './SiteProvider';
-import { useWatchRoomContextSafe } from './WatchRoomProvider';
+import { UserMenu } from './UserMenu';
 
 interface SidebarContextType {
   isCollapsed: boolean;
@@ -35,11 +35,11 @@ const Logo = () => {
   return (
     <Link
       href='/'
-      className='flex items-center justify-center h-16 select-none hover:opacity-80 transition-opacity duration-200'
+      className='fouru-brand justify-center h-16 select-none hover:opacity-80 transition-opacity duration-200'
     >
-      <span className='text-2xl font-bold text-green-600 tracking-tight'>
-        {siteName}
-      </span>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src='/icons/4utv-192.png' alt='' width={34} height={34} />
+      <span className='fouru-brand-name text-2xl'>{siteName === '4UTV' ? <>4U<span>TV</span></> : siteName}</span>
     </Link>
   );
 };
@@ -64,11 +64,7 @@ declare global {
 const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const watchRoomContext = useWatchRoomContextSafe();
 
-  if (pathname === '/watch-room/screen') {
-    return null;
-  }
   // 若同一次 SPA 会话中已经读取过折叠状态，则直接复用，避免闪烁
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     if (
@@ -154,11 +150,6 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
       label: '综艺',
       href: '/douban?type=show',
     },
-    {
-      icon: TvMinimalPlay,
-      label: '电视直播',
-      href: '/live',
-    },
   ]);
 
   useEffect(() => {
@@ -186,31 +177,14 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
         label: '综艺',
         href: '/douban?type=show',
       },
-      ...(runtimeConfig?.LIVE_ENABLED
-        ? [
-            {
-              icon: TvMinimalPlay,
-              label: '电视直播',
-              href: '/live',
-            },
-          ]
-        : []),
-    ];
 
-    // 如果启用网络直播，添加网络直播入口
-    if (runtimeConfig?.WEB_LIVE_ENABLED) {
-      items.push({
-        icon: Globe,
-        label: '网络直播',
-        href: '/web-live',
-      });
-    }
+    ];
 
     // 如果配置了 OpenList 或 Emby，添加私人影库入口
     if (runtimeConfig?.PRIVATE_LIBRARY_ENABLED) {
       items.push({
         icon: Container,
-        label: '私人影库',
+        label: '夸克',
         href: '/private-library',
       });
     }
@@ -220,15 +194,6 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
         icon: Blend,
         label: '高级推荐',
         href: '/advanced-recommendation',
-      });
-    }
-
-    // 如果启用观影室，添加观影室入口
-    if (watchRoomContext?.isEnabled) {
-      items.push({
-        icon: Users,
-        label: '观影室',
-        href: '/watch-room',
       });
     }
 
@@ -244,7 +209,7 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
     // 特殊源入口不在导航展示，只能手动访问 /under
 
     setMenuItems(items);
-  }, [watchRoomContext?.isEnabled]);
+  }, []);
 
   return (
     <SidebarContext.Provider value={contextValue}>
@@ -360,6 +325,9 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
                   );
                 })}
               </div>
+            </div>
+            <div className='samtv-sidebar-settings'>
+              <UserMenu placement='sidebar' collapsed={isCollapsed} />
             </div>
           </div>
         </aside>

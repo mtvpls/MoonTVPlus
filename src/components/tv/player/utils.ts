@@ -15,6 +15,8 @@ export type TVEpisodePlayback = {
   url: string;
   sourceType?: 'm3u8' | 'flv' | 'native';
   live?: boolean;
+  label?: string;
+  alternatives?: { url: string; sourceType: 'native' | 'm3u8'; label?: string }[];
 };
 
 type SearchCachePayload = {
@@ -134,6 +136,8 @@ export async function fetchTVSourceDetail(params: {
   line?: string | null;
 }): Promise<SearchResult> {
   const { source, id, title, fileName, line } = params;
+  if(source==='local-alist') throw Error('本地 AList 已停用，请从夸克选择视频');
+  if(source==='quark-personal') return {id,title:title||'夸克视频',poster:'',year:'',source,source_name:'夸克',episodes:['/api/netdisk/quark/personal?action=play&id='+encodeURIComponent(id)],episodes_titles:['原画优先'],proxyMode:false,vod_total:1};
   const qs = new URLSearchParams({ source, id, title: title || '' });
   if (fileName) qs.set('fileName', fileName);
   if (line) qs.set('line', line);
@@ -165,6 +169,7 @@ export async function fetchTVDetail(params: {
       fileName,
       line,
     });
+    if(source==='quark-personal') return {detail,sources:[detail]};
     let sources: SearchResult[] = [detail];
     const searchTitle = searchQuery || title || detail.title;
     if (searchTitle) {
@@ -222,11 +227,15 @@ export async function fetchTVDetail(params: {
 export async function resolveTVEpisodePlayback(
   rawUrl: string,
   source?: string,
-  proxyMode?: boolean
+  proxyMode?: boolean,
+  preferredQuality?: string
 ): Promise<TVEpisodePlayback> {
+  if(rawUrl.startsWith('local-alist:'))throw Error('本地 AList 已停用');
   let url = rawUrl;
   let mediaType: string | undefined;
   let live = false;
+  let label: string | undefined;
+  let alternatives: TVEpisodePlayback['alternatives'];
   const isBridgeUrl = url.startsWith('/api/tvbox-bridge/play');
   const lazyPrefixes = [
     '/api/xiaoya/play',
@@ -234,6 +243,7 @@ export async function resolveTVEpisodePlayback(
     '/api/netdisk/115/play',
     '/api/netdisk/123/play',
     '/api/netdisk/quark/play',
+    '/api/netdisk/quark/personal',
     '/api/netdisk/uc/play',
     '/api/netdisk/baidu/play',
     '/api/source-script/play',
@@ -248,15 +258,30 @@ export async function resolveTVEpisodePlayback(
     live = Boolean(result.isLive);
   } else if (lazyPrefixes.some((prefix) => url.startsWith(prefix))) {
     const separator = url.includes('?') ? '&' : '?';
-    const res = await fetch(`${url}${separator}format=json`, {
-      cache: 'no-store',
-    });
+    if(url.startsWith('/api/openlist/play'))throw new Error('OpenList 已停用，请使用夸克');
+    const res = await fetch(`${url}${separator}format=json`, { cache: 'no-store' });
     const data = await res.json();
-    if (!res.ok || typeof data?.url !== 'string' || !data.url.trim()) {
+    if ((res && !res.ok) || typeof data?.url !== 'string' || !data.url.trim()) {
       throw new Error(data?.error || '获取播放链接失败');
     }
     url = data.url;
     mediaType = data.mediaType;
+    if (source === 'quark-personal') {
+      type QuarkLine={url:string;mediaType?:string;label?:string};
+      const items:unknown[]=[data,...(Array.isArray(data.alternatives)?data.alternatives:[])];
+      const lines=items.filter((item):item is QuarkLine=>!!item&&typeof item==='object'&&'url' in item&&typeof item.url==='string'&&/^https:\/\//i.test(item.url));
+      // Prefer the original and allow explicit quality selection; native startup
+      // timeout safely advances to the provider's available transcodes.
+      const priority=(line:QuarkLine)=>preferredQuality&&line.label===preferredQuality?-1:line.label==='TV 原画'?0:line.label==='TV normal'?1:line.label==='TV low'?3:2;
+      lines.sort((a,b)=>priority(a)-priority(b));
+      const first=lines[0];
+      if(first){
+        url=first.url;
+        mediaType=first.mediaType;
+        label=first.label;
+        alternatives=lines.slice(1).map(item=>({url:item.url,sourceType:item.mediaType==='hls'?'m3u8':'native',label:item.label}));
+      }
+    }
   }
 
   const sourceType: TVEpisodePlayback['sourceType'] =
@@ -283,7 +308,7 @@ export async function resolveTVEpisodePlayback(
       url
     )}&source=${encodeURIComponent(source)}`;
   }
-  return { url, sourceType, live };
+  return { url, sourceType, live, alternatives, label };
 }
 
 export async function resolveTVEpisodeUrl(

@@ -185,6 +185,7 @@ export interface AdminConfig {
     // 评分星标样式：视频卡片右上角评分徽章的款式
     rateBadgeStyle?: 'default' | 'flag' | 'medal';
   };
+  LocalAlistConfig?: { Enabled: boolean; URL: string; Timeout: number };
   OpenListConfig?: {
     Enabled: boolean; // 是否启用私人影库功能
     URL: string; // 主 OpenList 服务器地址

@@ -42,6 +42,16 @@ const createNextConfig = (phase) => {
     ignoreDuringBuilds: true,
   },
 
+  // TV pages may contain temporary authorized media URLs. Do not disclose
+  // the TV site's origin or route to third-party media hosts. Same-origin
+  // requests retain their normal referrer; never forge another site's identity.
+  async headers() {
+    return [{
+      source: '/tv/:path*',
+      headers: [{ key: 'Referrer-Policy', value: 'same-origin' }],
+    }];
+  },
+
   reactStrictMode: false,
   swcMinify: true,
   ...(lowMemory ? {

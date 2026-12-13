@@ -5,7 +5,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 import MultiLevelSelector from './MultiLevelSelector';
-import WeekdaySelector from './WeekdaySelector';
 
 interface SelectorOption {
   label: string;
@@ -101,15 +100,11 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
 
   // 动漫一级选择器选项
   const animePrimaryOptions: SelectorOption[] = [
-    { label: '每日放送', value: '每日放送' },
     { label: '番剧', value: '番剧' },
     { label: '剧场版', value: '剧场版' },
   ];
 
-  const scheduleValue = '__schedule__';
   const animeSelectorOptions: SelectorOption[] = [
-    { label: '每日放送', value: '每日放送' },
-    { label: '时刻表', value: scheduleValue },
     { label: '番剧', value: '番剧' },
     { label: '剧场版', value: '剧场版' },
   ];
@@ -178,9 +173,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
       );
     } else if (type === 'anime') {
       const activeValue =
-        primarySelection === '每日放送' && viewMode === 'schedule'
-          ? scheduleValue
-          : primarySelection || animePrimaryOptions[0].value;
+        primarySelection || animePrimaryOptions[0].value;
       const activeIndex = animeSelectorOptions.findIndex(
         (opt) => opt.value === activeValue
       );
@@ -257,9 +250,7 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
       return cleanup;
     } else if (type === 'anime') {
       const activeValue =
-        primarySelection === '每日放送' && viewMode === 'schedule'
-          ? scheduleValue
-          : primarySelection;
+        primarySelection;
       const activeIndex = animeSelectorOptions.findIndex(
         (opt) => opt.value === activeValue
       );
@@ -485,15 +476,8 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
             <div className='overflow-x-auto'>
               {renderCapsuleSelector(
                 animeSelectorOptions,
-                primarySelection === '每日放送' && viewMode === 'schedule'
-                  ? scheduleValue
-                  : primarySelection || animePrimaryOptions[0].value,
+                primarySelection || animePrimaryOptions[0].value,
                 (value) => {
-                  if (value === scheduleValue) {
-                    onPrimaryChange('每日放送');
-                    onViewModeChange?.('schedule');
-                    return;
-                  }
                   onPrimaryChange(value);
                   onViewModeChange?.('grid');
                 },
@@ -502,18 +486,6 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
             </div>
           </div>
 
-          {/* 筛选部分 - 根据一级选择器显示不同内容 */}
-          {(primarySelection || animePrimaryOptions[0].value) === '每日放送' ? (
-            <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
-              <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
-                星期
-              </span>
-              <div className='overflow-x-auto'>
-                <WeekdaySelector onWeekdayChange={onWeekdayChange} />
-              </div>
-            </div>
-          ) : (
-            // 其他分类下显示原有的筛选功能
             <div className='flex flex-col sm:flex-row sm:items-center gap-2'>
               <span className='text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400 min-w-[48px]'>
                 筛选
@@ -535,7 +507,6 @@ const DoubanSelector: React.FC<DoubanSelectorProps> = ({
                 )}
               </div>
             </div>
-          )}
         </div>
       )}
 

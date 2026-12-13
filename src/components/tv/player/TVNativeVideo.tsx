@@ -1,6 +1,8 @@
 'use client';
 
-import { Loader2, Pause, Play } from 'lucide-react';
+import { Pause } from 'lucide-react';
+import { getTVMediaAction } from '@/lib/tv-remote-core';
+import { getCompatibleNativeHlsUrl, getTVHlsJsPlaybackUrl } from '@/lib/native-hls-compat';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -41,10 +43,13 @@ export default function TVNativeVideo({
   live = false,
   title,
   onTime,
+  onEnded,
+  subtitleUrl,
   onError: onPlaybackError,
   onPlayingChange,
   onBufferingChange,
   adFilterEnabled = false,
+  adFilterSource = '',
   playbackRate = 1,
   startTime = 0,
   command,
@@ -56,10 +61,13 @@ export default function TVNativeVideo({
   live?: boolean;
   title?: string;
   onTime?: (current: number, duration: number) => void;
-  onError?: () => void;
+  onEnded?: () => void;
+  subtitleUrl?: string;
+  onError?: (message?: string) => void;
   onPlayingChange?: (playing: boolean) => void;
   onBufferingChange?: (buffering: boolean) => void;
   adFilterEnabled?: boolean;
+  adFilterSource?: string;
   playbackRate?: number;
   startTime?: number;
   command?: number;
@@ -76,7 +84,9 @@ export default function TVNativeVideo({
   const bufferingStateRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [buffering, setBuffering] = useState(false);
-  const [playing, setPlaying] = useState(false);
+  const [pausedByUser, setPausedByUser] = useState(false);
+  const userPauseRef = useRef(false);
+  const lastCommandRef = useRef(command);
   const [error, setError] = useState('');
 
   // 后台配的自定义去广告代码（和 /play、/duanju/play 共用同一份缓存）
@@ -114,12 +124,20 @@ export default function TVNativeVideo({
     const videoEl = video;
 
     let disposed = false;
+    let terminalFailure = false;
+    let startupComplete = false;
+    let switchingEngine = false;
+    let triedHlsFallback = false;
+    let engine: 'native' | 'hlsjs' | 'flv' = 'native';
+    let startupTimer: number | null = null;
+    const type = getSourceType(url, sourceType);
     setLoading(true);
     bufferingStateRef.current = false;
     setBuffering(false);
     onBufferingChangeRef.current?.(false);
     setError('');
-    setPlaying(false);
+    userPauseRef.current = false;
+    setPausedByUser(false);
 
     const cleanup = () => {
       if (videoEl.hls) {
@@ -135,6 +153,7 @@ export default function TVNativeVideo({
     };
 
     const playSafely = () => {
+      if (userPauseRef.current) return;
       videoEl.play().catch(() => {
         // 浏览器阻止自动播放时，等待用户按 OK/点击播放
       });
@@ -156,57 +175,181 @@ export default function TVNativeVideo({
     };
 
     const scheduleBuffering = () => {
-      if (videoEl.paused || videoEl.ended || bufferingTimerRef.current) return;
+      if (userPauseRef.current || videoEl.ended || bufferingTimerRef.current) return;
       bufferingTimerRef.current = window.setTimeout(() => {
         bufferingTimerRef.current = null;
         if (
-          !videoEl.paused &&
+          !userPauseRef.current &&
           !videoEl.ended &&
-          videoEl.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
+          (videoEl.paused || videoEl.seeking || videoEl.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
         ) {
           setBufferingState(true);
         }
-      }, 700);
+      }, 300);
     };
 
-    async function attach() {
-      cleanup();
-      const type = getSourceType(url, sourceType);
+    // Native HLS cannot use a JavaScript HLS loader. Filter the remote
+    // VOD manifest on the existing server endpoint, without proxying media.
+    // Preserve private library, bridge, live and existing full-proxy paths.
+    function nativePlaybackUrl() {
+      if (adFilterSource==='quark-personal'||adFilterSource==='local-alist') return url;
+      if (!live && getSourceType(url, sourceType) === 'm3u8') {
+        const compatibleUrl = getCompatibleNativeHlsUrl(
+          url, adFilterSource, window.location.origin, adFilterEnabled,
+          process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN || ''
+        );
+        if (compatibleUrl) return compatibleUrl;
+      }
+      if (adFilterEnabled && !live) {
+        try {
+          const parsed = new URL(url, window.location.origin);
+          if (parsed.origin === window.location.origin &&
+              ['/api/proxy/vod/m3u8', '/api/proxy-m3u8'].includes(parsed.pathname)) {
+            parsed.searchParams.set('adblock', 'true');
+            return parsed.href;
+          }
+        } catch { /* leave malformed URLs to the existing playback path */ }
+      }
+      if (!adFilterEnabled || live || !adFilterSource ||
+          /^(?:openlist|xiaoya|emby|netdisk|script:|tvbox)/i.test(adFilterSource) ||
+          getSourceType(url, sourceType) !== 'm3u8' ||
+          !/^https?:\/\//i.test(url)) return url;
+      const params = new URLSearchParams({ url, source: adFilterSource });
+      const token = process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN;
+      if (token) params.set('token', token);
+      return `/api/proxy-m3u8?${params.toString()}`;
+    }
 
+    function clearStartupTimer() {
+      if (startupTimer !== null) {
+        window.clearTimeout(startupTimer);
+        startupTimer = null;
+      }
+    }
+
+    function failPlayback(message: string) {
+      if (disposed || terminalFailure) return;
+      terminalFailure = true;
+      clearStartupTimer();
+      clearBuffering();
+      setLoading(false);
+      setPausedByUser(userPauseRef.current);
+      setError(message);
+      // Stop any pending media loads after reporting the terminal failure.
+      cleanup();
+      onPlayingChangeRef.current?.(false);
+      onPlaybackErrorRef.current?.(message);
+    }
+
+    function armStartupTimer() {
+      clearStartupTimer();
+      const isPrivateQuark=adFilterSource==='quark-personal';
+      if (live || (type !== 'm3u8' && !isPrivateQuark)) return;
+      startupTimer = window.setTimeout(() => {
+        if (!startupComplete && !disposed && !terminalFailure) {
+          handleFailure(engine + (type==='m3u8'?' HLS':' 原生视频') + ' 启动超时（20秒）');
+        }
+      }, 20000);
+    }
+
+    // Try MSE only once after native VOD startup failure. Devices that do not
+    // support MSE report a diagnostic instead of repeatedly reloading.
+    async function attachHlsJs(): Promise<boolean> {
+      const { default: Hls } = await import('hls.js');
+      if (disposed || terminalFailure || !Hls.isSupported()) return false;
+      engine = 'hlsjs';
+      const playbackUrl = getTVHlsJsPlaybackUrl(
+        url, window.location.origin, adFilterEnabled && !live
+      );
+      let route = '原始线路';
       try {
-        if (
-          type === 'm3u8' &&
-          !videoEl.canPlayType('application/vnd.apple.mpegurl')
-        ) {
-          const HlsModule = await import('hls.js');
-          if (disposed) return;
-          const Hls = HlsModule.default;
-          if (Hls.isSupported()) {
-            const CustomLoader = adFilterEnabled
-              ? createAdFilteringHlsLoader(
-                  Hls,
-                  () => '',
-                  () => customAdFilterCodeRef.current
-                )
-              : undefined;
-            const hls = new Hls({
-              enableWorker: true,
-              lowLatencyMode: live,
-              backBufferLength: live ? 10 : 30,
-              maxBufferLength: live ? 18 : 45,
-              ...(CustomLoader ? { loader: CustomLoader } : {}),
-            });
-            hls.loadSource(url);
-            hls.attachMedia(videoEl);
-            videoEl.hls = hls;
-          } else {
-            videoEl.src = url;
+        const parsed = new URL(playbackUrl, window.location.origin);
+        if (parsed.origin === window.location.origin &&
+            ['/api/proxy/vod/m3u8', '/api/proxy-m3u8'].includes(parsed.pathname)) {
+          route = '配置代理';
+        }
+      } catch { /* leave generic route label */ }
+      console.info('[TVNativeVideo] HLS.js route:', route);
+      const CustomLoader = adFilterEnabled
+        ? createAdFilteringHlsLoader(
+            Hls, () => adFilterSource, () => customAdFilterCodeRef.current
+          )
+        : undefined;
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: live,
+        backBufferLength: live ? 10 : 30,
+        maxBufferLength: live ? 18 : 45,
+        ...(CustomLoader ? { loader: CustomLoader } : {}),
+      });
+      videoEl.hls = hls;
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (disposed || terminalFailure || videoEl.hls !== hls || !data.fatal) return;
+        const status = data.response?.code;
+        failPlayback('HLS.js [' + route + ']: ' + data.details + (status ? ' (HTTP ' + status + ')' : ''));
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (!disposed && !terminalFailure && videoEl.hls === hls) playSafely();
+      });
+      hls.loadSource(playbackUrl);
+      hls.attachMedia(videoEl);
+      return true;
+    }
+
+    function handleFailure(message: string) {
+      if (disposed || terminalFailure || switchingEngine) return;
+      if (type !== 'm3u8' || live || engine !== 'native' ||
+          startupComplete || triedHlsFallback) {
+        failPlayback(message);
+        return;
+      }
+      triedHlsFallback = true;
+      switchingEngine = true;
+      clearStartupTimer();
+      clearBuffering();
+      setLoading(true);
+      console.warn('[TVNativeVideo] native HLS startup failed, trying HLS.js:', message);
+      void (async () => {
+        try {
+          triedInitialSeek = false;
+          cleanup();
+          const attached = await attachHlsJs();
+          if (disposed || terminalFailure) return;
+          switchingEngine = false;
+          if (!attached) {
+            failPlayback(message + '；设备不支持 HLS.js 回退');
+            return;
+          }
+          armStartupTimer();
+          playSafely();
+        } catch (error) {
+          switchingEngine = false;
+          console.error('[TVNativeVideo] HLS.js fallback failed:', error);
+          failPlayback(message + '；HLS.js 初始化失败');
+        }
+      })();
+    }
+
+    async function attach() {
+      try {
+        cleanup();
+        videoEl.setAttribute('playsinline', 'true');
+        videoEl.setAttribute('webkit-playsinline', 'true');
+        videoEl.playbackRate = playbackRate;
+        videoEl.muted = false;
+        if (type === 'm3u8' && !videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+          if (!(await attachHlsJs())) {
+            if (disposed || terminalFailure) return;
+            triedHlsFallback = true;
+            engine = 'native';
+            videoEl.src = nativePlaybackUrl();
           }
         } else if (type === 'flv') {
           const flvModule = await import('flv.js');
           if (disposed) return;
           const flvjs = flvModule.default;
           if (flvjs.isSupported()) {
+            engine = 'flv';
             const flv = flvjs.createPlayer({ type: 'flv', url, isLive: live });
             flv.attachMediaElement(videoEl);
             flv.load();
@@ -215,22 +358,17 @@ export default function TVNativeVideo({
             videoEl.src = url;
           }
         } else {
-          videoEl.src = url;
+          engine = 'native';
+          videoEl.src = nativePlaybackUrl();
         }
-
-        videoEl.setAttribute('playsinline', 'true');
-        videoEl.setAttribute('webkit-playsinline', 'true');
-        videoEl.playbackRate = playbackRate;
-        videoEl.muted = false;
+        if (disposed || terminalFailure) return;
+        if (!startupComplete && !switchingEngine) armStartupTimer();
         playSafely();
       } catch (err) {
         console.error('[TVNativeVideo] attach failed:', err);
-        setError('播放器初始化失败');
-        setLoading(false);
+        handleFailure('播放器初始化失败 (' + engine + ')');
       }
     }
-
-    attach();
 
     let triedInitialSeek = false;
     const seekToInitialTime = () => {
@@ -252,34 +390,42 @@ export default function TVNativeVideo({
       }
     };
     const onLoaded = () => {
+      if (terminalFailure || switchingEngine) return;
+      startupComplete = true;
+      clearStartupTimer();
       seekToInitialTime();
       setLoading(false);
       clearBuffering();
     };
     const onPlay = () => {
-      setPlaying(true);
+      if (terminalFailure || switchingEngine) return;
+      if (userPauseRef.current) { videoEl.pause(); return; }
+      setPausedByUser(false);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
     };
     const onPlaying = () => {
-      setPlaying(true);
+      if (terminalFailure || switchingEngine) return;
+      if (userPauseRef.current) { videoEl.pause(); return; }
+      setPausedByUser(false);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
     };
     const onPause = () => {
-      setPlaying(false);
-      clearBuffering();
+      setPausedByUser(userPauseRef.current && !videoEl.ended);
+      if (userPauseRef.current || videoEl.ended) clearBuffering();
+      else scheduleBuffering();
       onPlayingChangeRef.current?.(false);
     };
     const onBuffering = () => scheduleBuffering();
     const onError = () => {
-      setLoading(false);
-      clearBuffering();
-      setError('视频加载失败，请尝试切换线路或频道');
-      onPlaybackErrorRef.current?.();
+      if (disposed || switchingEngine || terminalFailure || !videoEl.error) return;
+      const code = videoEl.error.code;
+      console.warn('[TVNativeVideo] playback error', { engine, code, message: videoEl.error.message });
+      handleFailure('视频加载失败 (' + engine + ', MEDIA_ERR ' + code + ')');
     };
     const onTimeUpdate = () => {
-      clearBuffering();
+      if (!videoEl.paused && !videoEl.seeking && videoEl.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) clearBuffering();
       onTimeRef.current?.(videoEl.currentTime || 0, videoEl.duration || 0);
     };
 
@@ -296,9 +442,11 @@ export default function TVNativeVideo({
     videoEl.addEventListener('seeked', clearBuffering);
     videoEl.addEventListener('error', onError);
     videoEl.addEventListener('timeupdate', onTimeUpdate);
+    void attach();
 
     return () => {
       disposed = true;
+      clearStartupTimer();
       videoEl.removeEventListener('loadedmetadata', seekToInitialTime);
       videoEl.removeEventListener('loadeddata', onLoaded);
       videoEl.removeEventListener('canplay', onLoaded);
@@ -315,50 +463,82 @@ export default function TVNativeVideo({
       clearBuffering();
       cleanup();
     };
-  }, [url, live, startTime, adFilterEnabled, playbackRate, sourceType]);
+  }, [url, live, startTime, adFilterEnabled, adFilterSource, playbackRate, sourceType]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (video) video.playbackRate = playbackRate;
   }, [playbackRate]);
+  useEffect(()=>{
+    const video=videoRef.current;if(!video||!subtitleUrl)return;
+    const show=()=>{const track=video.querySelector('track')?.track;if(track){for(let i=0;i<video.textTracks.length;i++)video.textTracks[i].mode=video.textTracks[i]===track?'showing':'disabled';}};
+    show();video.addEventListener('loadedmetadata',show);return()=>video.removeEventListener('loadedmetadata',show);
+  },[subtitleUrl]);
 
-  const toggle = () => {
+  const mediaAction = (action: 'play' | 'pause' | 'toggle') => {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) video.play().catch(() => undefined);
-    else video.pause();
+    const pause = action === 'pause' || (action === 'toggle' && !video.paused);
+    if (pause) {
+      userPauseRef.current = true;
+      video.pause();
+      setPausedByUser(true);
+      onPlayingChangeRef.current?.(false);
+    } else {
+      userPauseRef.current = false;
+      setPausedByUser(false);
+      video.play().catch(() => {
+        // A rejected resume is not a buffer event. Keep pause UI only if
+        // the user has since explicitly paused, and let the existing error UI handle media errors.
+        if (videoRef.current === video && userPauseRef.current) setPausedByUser(true);
+      });
+    }
   };
+  const toggle = () => mediaAction('toggle');
 
   useEffect(() => {
-    if (command) toggle();
+    if (command === lastCommandRef.current) return;
+    lastCommandRef.current = command;
+    if (command !== undefined) toggle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [command]);
+
+  useEffect(() => {
+    const onMediaKey = (event: KeyboardEvent) => {
+      const action = getTVMediaAction(event);
+      if (!action || event.defaultPrevented) return;
+      if (!videoRef.current?.closest('[data-tv-player-root]')) return;
+      if (document.querySelector('[data-tv-player-alert]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) mediaAction(action);
+    };
+    window.addEventListener('keydown', onMediaKey, true);
+    return () => window.removeEventListener('keydown', onMediaKey, true);
+    // mediaAction uses only the stable video ref and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className={`relative h-full w-full bg-black ${className}`}>
       <video
         ref={videoRef}
-        poster={poster}
         className='h-full w-full bg-black object-contain'
         controls={false}
         playsInline
-        preload='auto'
+        preload={adFilterSource==='quark-personal'?'metadata':'auto'}
         onClick={toggle}
+        onEnded={onEnded}
         aria-label={title || 'TV 视频播放器'}
-      />
-      {(loading || buffering) && (
+      >
+        {subtitleUrl&&<track key={subtitleUrl} src={subtitleUrl} kind='subtitles' label='外置字幕' default/>}
+      </video>
+      {loading && poster && <div aria-hidden='true' className='pointer-events-none absolute inset-0 bg-black'><img src={poster} alt='' className='h-full w-full object-cover' /></div>}
+      {!pausedByUser && !error && (loading || buffering) && (
         <div
-          role='status'
           className='pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-white'
         >
-          <div className='flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#19191b]/95 px-6 py-4 text-xl text-[#ededed]'>
-            <Loader2
-              strokeWidth={1.5}
-              aria-hidden='true'
-              className='h-[18px] w-[18px] animate-spin text-[#a1a1a6] motion-reduce:animate-none'
-            />
-            <span>{buffering ? '缓冲中' : '正在载入'}</span>
-          </div>
+          <div role='status' className='flex flex-col items-center gap-5 rounded-2xl bg-black/70 px-10 py-8'><span className='h-16 w-16 animate-spin rounded-full border-4 border-white/25 border-t-white' aria-hidden='true' /><span className='text-3xl font-semibold'>{buffering ? '正在缓冲…' : '正在载入…'}</span></div>
         </div>
       )}
       {error && (
@@ -369,23 +549,14 @@ export default function TVNativeVideo({
           {error}
         </div>
       )}
-      <button
-        data-tv-player-control
-        type='button'
-        onClick={toggle}
-        className='tv-focusable absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-2xl bg-[#19191b]/80 text-white opacity-0 outline-none transition-opacity duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none hover:opacity-100 focus:opacity-100'
-        aria-label={playing ? '暂停' : '播放'}
-      >
-        {playing ? (
-          <Pause strokeWidth={1.5} aria-hidden='true' className='h-6 w-6' />
-        ) : (
-          <Play
-            strokeWidth={1.5}
-            aria-hidden='true'
-            className='h-6 w-6 fill-current'
-          />
-        )}
-      </button>
+      {pausedByUser && !error && (
+        <div role='status' aria-label='已暂停' className='pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 bg-black/20 text-white'>
+          <div className='tv-pause-symbol flex items-center justify-center rounded-full border border-white/25 bg-black/65'>
+            <Pause aria-hidden='true' className='h-1/2 w-1/2 fill-current' strokeWidth={2} />
+          </div>
+          <span className='rounded-lg bg-black/65 px-5 py-2 text-2xl font-semibold'>已暂停</span>
+        </div>
+      )}
     </div>
   );
 }

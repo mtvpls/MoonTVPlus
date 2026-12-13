@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { continueOpenListRefresh } from '@/lib/openlist-refresh';
 import { requireFeaturePermission } from '@/lib/permissions';
 import { getScanTask } from '@/lib/scan-task';
 
@@ -28,10 +29,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: '缺少 taskId' }, { status: 400 });
     }
 
-    const task = getScanTask(taskId);
+    let task = await getScanTask(taskId);
 
     if (!task) {
       return NextResponse.json({ error: '任务不存在' }, { status: 404 });
+    }
+    if (task.status === 'running') {
+      await continueOpenListRefresh(taskId);
+      task = await getScanTask(taskId);
     }
 
     return NextResponse.json({

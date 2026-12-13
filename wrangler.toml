@@ -1,6 +1,7 @@
 name = "moontv-plus"
 compatibility_date = "2024-09-23"
-compatibility_flags = ["nodejs_compat"]
+# Enable standard no-store on outbound fetch without changing the entire runtime date.
+compatibility_flags = ["nodejs_compat", "cache_option_enabled"]
 main = "./cloudflare-worker.ts"
 minify = true
 

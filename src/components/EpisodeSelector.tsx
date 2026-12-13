@@ -11,6 +11,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTheme } from 'next-themes';
 import { createPortal } from 'react-dom';
 import React, {
   useCallback,
@@ -49,7 +50,6 @@ class UnsupportedLineError extends Error {
   }
 }
 
-import DanmakuPanel from '@/components/DanmakuPanel';
 import EpisodeFilterSettings from '@/components/EpisodeFilterSettings';
 import EpisodeTitleCorrectDialog from '@/components/EpisodeTitleCorrectDialog';
 import ProxyImage from '@/components/ProxyImage';
@@ -345,17 +345,16 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   backgroundSourcesLoading = false,
   onBridgeDetail,
   precomputedVideoInfo,
-  onDanmakuSelect,
-  currentDanmakuSelection,
-  onUploadDanmaku,
-  onDanmakuEpisodesLoaded,
-  isRoomMember = false,
-  useLightTextOnBackdrop = false,
+  useLightTextOnBackdrop: prefersLightTextOnBackdrop = false,
   episodeFilterConfig = null,
   onFilterConfigUpdate,
   onShowToast,
 }) => {
   const router = useRouter();
+  const { resolvedTheme } = useTheme();
+  const [themeMounted, setThemeMounted] = useState(false);
+  useEffect(() => setThemeMounted(true), []);
+  const useLightTextOnBackdrop = themeMounted && prefersLightTextOnBackdrop && resolvedTheme === 'dark';
   const mutedTextClass = useLightTextOnBackdrop
     ? 'text-white/80'
     : 'text-gray-600 dark:text-gray-300';
@@ -585,18 +584,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     setWatchedEpisodes(watched);
   }, [currentSource, currentId, episodeProgressContentKey, totalEpisodes, value]);
 
-  // 主要的 tab 状态：'danmaku' | 'episodes' | 'sources'
-  // 默认显示选集选项卡，但如果是房员则显示弹幕
-  const [activeTab, setActiveTab] = useState<'danmaku' | 'episodes' | 'sources'>(
-    isRoomMember ? 'danmaku' : 'episodes'
-  );
-
-  // 当房员状态变化时，自动切换到弹幕选项卡
-  useEffect(() => {
-    if (isRoomMember && (activeTab === 'episodes' || activeTab === 'sources')) {
-      setActiveTab('danmaku');
-    }
-  }, [isRoomMember, activeTab]);
+  const [activeTab, setActiveTab] = useState<'episodes' | 'sources'>('episodes');
 
   // 当前分组索引（0 开始）
   const initialPage = Math.max(
@@ -1483,14 +1471,14 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, [showEpisodeMenu]);
 
   return (
-    <div className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
+    <div className='fouru-source-panel md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
       {/* 主要的 Tab 切换 - 无缝融入设计 */}
       <div className='flex mb-1 -mx-6 flex-shrink-0'>
         {/* 选集选项卡 */}
         <div
-          onClick={() => !isRoomMember && setActiveTab('episodes')}
+          onClick={() => setActiveTab('episodes')}
           className={`flex-1 py-3 px-6 text-center transition-all duration-200 font-medium relative
-            ${isRoomMember ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
+            cursor-pointer
             ${activeTab === 'episodes'
               ? 'text-green-600 dark:text-green-400'
               : inactiveTabClass
@@ -1498,14 +1486,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           `.trim()}
         >
           选集
-          {isRoomMember && <span className="ml-1 text-xs">🔒</span>}
         </div>
 
         {/* 换源选项卡 */}
         <div
-          onClick={() => !isRoomMember && handleSourceTabClick()}
+          onClick={() => handleSourceTabClick()}
           className={`flex-1 py-3 px-6 text-center transition-all duration-200 font-medium relative
-            ${isRoomMember ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}
+            cursor-pointer
             ${activeTab === 'sources'
               ? 'text-green-600 dark:text-green-400'
               : inactiveTabClass
@@ -1513,36 +1500,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
           `.trim()}
         >
           换源
-          {isRoomMember && <span className="ml-1 text-xs">🔒</span>}
         </div>
 
-        {/* 弹幕选项卡 */}
-        <div
-          onClick={() => setActiveTab('danmaku')}
-          className={`flex-1 py-3 px-6 text-center cursor-pointer transition-all duration-200 font-medium
-            ${activeTab === 'danmaku'
-              ? 'text-green-600 dark:text-green-400'
-              : inactiveTabClass
-            }
-          `.trim()}
-        >
-          弹幕
-        </div>
       </div>
-
-      {/* 弹幕 Tab 内容 */}
-      {activeTab === 'danmaku' && onDanmakuSelect && (
-        <div className='flex-1 min-h-0 overflow-hidden'>
-          <DanmakuPanel
-            videoTitle={videoTitle || ''}
-            currentEpisodeIndex={value - 1}
-            onDanmakuSelect={onDanmakuSelect}
-            currentSelection={currentDanmakuSelection || null}
-            onUploadDanmaku={onUploadDanmaku}
-            onEpisodesLoaded={onDanmakuEpisodesLoaded}
-          />
-        </div>
-      )}
 
       {/* 选集 Tab 内容 */}
       {activeTab === 'episodes' && (
@@ -1844,7 +1804,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                           {/* 标题和分辨率 - 顶部 */}
                           <div className='flex items-start justify-between gap-3 h-6'>
                             <div className='flex-1 min-w-0 relative group/title'>
-                              <h3 className={`font-medium text-base truncate ${sourceTitleClass} leading-none`}>
+                              <h3 className={`fouru-source-title font-medium text-base truncate ${sourceTitleClass} leading-none`}>
                                 {source.title}
                               </h3>
                               {/* 标题级别的 tooltip - 第一个元素不显示 */}
@@ -1912,7 +1872,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
                           {/* 源名称和集数信息 - 垂直居中 */}
                           <div className='flex min-w-0 items-center justify-between gap-2'>
-                            <span title={source.source_name} className={`min-w-0 truncate text-xs px-2 py-1 border rounded ${sourcePillTextClass} ${
+                            <span title={source.source_name} className={`fouru-source-pill min-w-0 truncate text-xs px-2 py-1 border rounded ${sourcePillTextClass} ${
                               source.source === 'xiaoya' ? 'border-blue-500' : isNetdiskSource(source.source) ? 'border-purple-500' : source.source === 'openlist' || source.source === 'emby' || source.source?.startsWith('emby_')
                            ? 'border-yellow-500'
                                 : isTVBoxBridgeSource(source.source) ? 'border-cyan-500'

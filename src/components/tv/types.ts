@@ -2,6 +2,9 @@ export interface TVItem {
   id: string;
   title: string;
   poster?: string;
+  backdrop?: string;
+  overview?: string;
+  genres?: string[];
   rate?: string;
   year?: string;
   type?: 'movie' | 'tv';
@@ -18,4 +21,7 @@ export interface TVSection {
   subtitle?: string;
   href?: string;
   items: TVItem[];
+  category?: string;
+  nextPage?: number | null;
+  updatedAt?: number;
 }

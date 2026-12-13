@@ -52,7 +52,7 @@ const handle = app.getRequestHandler();
 async function getWatchRoomConfig() {
   // 观影室配置现在统一从环境变量读取
   const config = {
-    enabled: process.env.WATCH_ROOM_ENABLED === 'true',
+    enabled: false,
     serverType: (process.env.WATCH_ROOM_SERVER_TYPE || 'internal'),
     externalServerUrl: process.env.WATCH_ROOM_EXTERNAL_SERVER_URL,
     externalServerAuth: process.env.WATCH_ROOM_EXTERNAL_SERVER_AUTH,
@@ -896,7 +896,7 @@ prepareApp().then(async () => {
       console.error(err);
       process.exit(1);
     })
-    .listen(port, () => {
+    .listen(port, process.env.SAMTV_LOCAL_DEV === '1' ? '127.0.0.1' : hostname, () => {
       console.log(`> Ready on http://${hostname}:${port}`);
       if (io) {
         console.log(`> Socket.IO ready on ws://${hostname}:${port}`);

@@ -3,9 +3,10 @@
 'use client';
 
 import {
-  Bell,
   Check,
   ChevronDown,
+  ChevronRight,
+  KeyRound,
   ChevronUp,
   CircleHelp,
   Copy,
@@ -17,21 +18,16 @@ import {
   Globe,
   Home,
   LogOut,
-  MessageSquare,
   Monitor,
   MoveDown,
   MoveUp,
   Package,
-  Puzzle,
-  Router as RouterIcon,
-  Rss,
   Settings,
   Shield,
   Sliders,
   Smartphone,
   Star,
   Tablet,
-  User,
   X,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -46,70 +42,53 @@ import {
   LOCAL_SETTINGS_SYNC_LAST_PULL_KEY,
   type LocalSettingsPayload,
 } from '@/lib/local-settings-sync';
-import { clearBangumiImageFallbackCache } from '@/lib/utils';
-import { CURRENT_VERSION } from '@/lib/version';
-import { UpdateStatus } from '@/lib/version_check';
-import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
 
 import { DeviceManagementPanel } from './DeviceManagementPanel';
 import { DownloadManagementPanel } from './DownloadManagementPanel';
-import { EmailSettingsPanel } from './EmailSettingsPanel';
 import { FavoritesPanel } from './FavoritesPanel';
-import { NotificationPanel } from './NotificationPanel';
 import { OfflineDownloadPanel } from './OfflineDownloadPanel';
-import { PersonalCenterPanel } from './PersonalCenterPanel';
 import Toast, { ToastProps } from './Toast';
 import TVRemotePanel from './tv/TVRemotePanel';
-import { useVersionCheck } from './VersionCheckProvider';
-import { VersionPanel } from './VersionPanel';
 
 interface AuthInfo {
   username?: string;
   role?: 'owner' | 'admin' | 'user';
 }
 
-export const UserMenu: React.FC = () => {
+type SettingsTab = 'account' | 'playback' | 'general' | 'home' | 'download' | 'network';
+
+const settingsTabs = [
+  { id: 'account', label: '账户', icon: Shield },
+  { id: 'playback', label: '播放', icon: Gauge },
+  { id: 'general', label: '通用', icon: Sliders },
+  { id: 'home', label: '首页', icon: Home },
+  { id: 'download', label: '下载', icon: Download },
+  { id: 'network', label: '数据与网络', icon: Globe },
+] as const;
+
+export const UserMenu: React.FC<{ placement?: 'sidebar' | 'compact'; collapsed?: boolean }> = ({ placement = 'compact', collapsed = false }) => {
   const router = useRouter();
-  const { updateStatus, isChecking } = useVersionCheck();
-  const [isOpen, setIsOpen] = useState(false);
-  const [isProfileCenterOpen, setIsProfileCenterOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('account');
+  const settingsTriggerRef = useRef<HTMLButtonElement>(null);
+  const settingsCloseRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isSettingsOpen) settingsCloseRef.current?.focus();
+  }, [isSettingsOpen]);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isSubscribeOpen, setIsSubscribeOpen] = useState(false);
-  const [isVersionPanelOpen, setIsVersionPanelOpen] = useState(false);
   const [isOfflineDownloadPanelOpen, setIsOfflineDownloadPanelOpen] =
     useState(false);
-  const [isNotificationPanelOpen, setIsNotificationPanelOpen] = useState(false);
   const [isFavoritesPanelOpen, setIsFavoritesPanelOpen] = useState(false);
-  const [isEmailSettingsOpen, setIsEmailSettingsOpen] = useState(false);
   const [isDeviceManagementOpen, setIsDeviceManagementOpen] = useState(false);
-  const [isEcoAppsOpen, setIsEcoAppsOpen] = useState(false);
-  const [isReportOpen, setIsReportOpen] = useState(false);
   const [isDownloadManagementOpen, setIsDownloadManagementOpen] =
     useState(false);
   const [isTVRemoteOpen, setIsTVRemoteOpen] = useState(false);
   const [authInfo, setAuthInfo] = useState<AuthInfo | null>(null);
   const [storageType, setStorageType] = useState<string>('localstorage');
-  const [displayStorageType, setDisplayStorageType] =
-    useState<string>('localstorage');
   const [mounted, setMounted] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
 
-  // 订阅相关状态
-  const [subscribeEnabled, setSubscribeEnabled] = useState(false);
   const [tvModeEnabled, setTvModeEnabled] = useState(true);
-  const [subscribeUrl, setSubscribeUrl] = useState('');
-  const [copySuccess, setCopySuccess] = useState(false);
-  const [orionBaseUrlCopySuccess, setOrionBaseUrlCopySuccess] = useState(false);
-  const [tvboxToken, setTvboxToken] = useState('');
-  const [isResettingToken, setIsResettingToken] = useState(false);
-  const [isLoadingSubscribeUrl, setIsLoadingSubscribeUrl] = useState(false);
-  const [subscribeAdFilterEnabled, setSubscribeAdFilterEnabled] =
-    useState(false);
-  const [subscribeYellowFilterEnabled, setSubscribeYellowFilterEnabled] =
-    useState(false);
-  const [subscribeIncludeTVBoxEnabled, setSubscribeIncludeTVBoxEnabled] =
-    useState(false);
 
   // Web 电视扫码登录入口（手机摄像头扫描电视端二维码）
   const [isTvQrScannerOpen, setIsTvQrScannerOpen] = useState(false);
@@ -118,20 +97,15 @@ export const UserMenu: React.FC = () => {
   const tvQrVideoRef = useRef<HTMLVideoElement | null>(null);
   const tvQrStreamRef = useRef<MediaStream | null>(null);
   const tvQrScanStopRef = useRef(false);
-  const [tvAccessTab, setTvAccessTab] = useState<'tvbox' | 'orion' | 'web'>('tvbox');
 
   // Body 滚动锁定 - 使用 overflow 方式避免布局问题
   useEffect(() => {
     if (
-      isProfileCenterOpen ||
       isSettingsOpen ||
       isChangePasswordOpen ||
       isSubscribeOpen ||
       isOfflineDownloadPanelOpen ||
-      isEmailSettingsOpen ||
       isDeviceManagementOpen ||
-      isEcoAppsOpen ||
-      isReportOpen ||
       isDownloadManagementOpen ||
       isTvQrScannerOpen ||
       isTVRemoteOpen
@@ -154,15 +128,11 @@ export const UserMenu: React.FC = () => {
       };
     }
   }, [
-    isProfileCenterOpen,
     isSettingsOpen,
     isChangePasswordOpen,
     isSubscribeOpen,
     isOfflineDownloadPanelOpen,
-    isEmailSettingsOpen,
     isDeviceManagementOpen,
-    isEcoAppsOpen,
-    isReportOpen,
     isDownloadManagementOpen,
     isTvQrScannerOpen,
     isTVRemoteOpen,
@@ -187,17 +157,6 @@ export const UserMenu: React.FC = () => {
   );
   const [doubanDataSourceBackup, setDoubanDataSourceBackup] =
     useState('direct');
-  const [animeDataSource, setAnimeDataSource] = useState('direct');
-  const [animeDataSourceBackup, setAnimeDataSourceBackup] =
-    useState('server-proxy');
-  const [animeCustomBaseUrl, setAnimeCustomBaseUrl] = useState('');
-  const [animeImageBaseUrl, setAnimeImageBaseUrl] = useState('');
-  const {
-    preview: bangumiProxyScriptPreview,
-    handleToggle: handleBangumiProxyScriptToggle,
-    copyScript: copyBangumiProxyScript,
-    copyLabel: bangumiProxyScriptCopyLabel,
-  } = useBangumiProxyScript();
   const [doubanImageProxyType, setDoubanImageProxyType] = useState(
     'cmliussss-cdn-tencent'
   );
@@ -209,9 +168,6 @@ export const UserMenu: React.FC = () => {
     useState('');
   const [isDoubanDropdownOpen, setIsDoubanDropdownOpen] = useState(false);
   const [isDoubanBackupDropdownOpen, setIsDoubanBackupDropdownOpen] =
-    useState(false);
-  const [isAnimeDropdownOpen, setIsAnimeDropdownOpen] = useState(false);
-  const [isAnimeBackupDropdownOpen, setIsAnimeBackupDropdownOpen] =
     useState(false);
   const [isDoubanImageProxyDropdownOpen, setIsDoubanImageProxyDropdownOpen] =
     useState(false);
@@ -244,26 +200,6 @@ export const UserMenu: React.FC = () => {
   );
   const [filesystemSavePath, setFilesystemSavePath] = useState<string>('');
 
-  // 通知设置
-  const [userEmail, setUserEmail] = useState('');
-  const [emailNotifications, setEmailNotifications] = useState(false);
-  const [pushNotifications, setPushNotifications] = useState(false);
-  const [pushNotificationsConfigured, setPushNotificationsConfigured] = useState(false);
-  const [pushNotificationsSupported, setPushNotificationsSupported] = useState(false);
-  const [pushNotificationsBusy, setPushNotificationsBusy] = useState(false);
-  const [emailSettingsLoading, setEmailSettingsLoading] = useState(false);
-  const [emailSettingsSaving, setEmailSettingsSaving] = useState(false);
-  const [emailSettingsMessage, setEmailSettingsMessage] = useState('');
-  const [emailSettingsMessageType, setEmailSettingsMessageType] = useState<
-    'success' | 'error' | null
-  >(null);
-  const [telegramEnabled, setTelegramEnabled] = useState(false);
-  const [telegramBound, setTelegramBound] = useState(false);
-  const [telegramUsername, setTelegramUsername] = useState('');
-  const [telegramBindCode, setTelegramBindCode] = useState('');
-  const [telegramDeepLink, setTelegramDeepLink] = useState('');
-  const [telegramBindingBusy, setTelegramBindingBusy] = useState(false);
-
   // 设备管理状态
   const [devices, setDevices] = useState<any[]>([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
@@ -283,18 +219,7 @@ export const UserMenu: React.FC = () => {
   });
 
   // 折叠面板状态
-  const [isDoubanSectionOpen, setIsDoubanSectionOpen] = useState(false);
 
-  const defaultAnimeCustomBaseUrl =
-    typeof window !== 'undefined'
-      ? ((window as any).RUNTIME_CONFIG?.BANGUMI_CUSTOM_BASE_URL as string) ||
-        ''
-      : '';
-  const defaultAnimeImageBaseUrl =
-    typeof window !== 'undefined'
-      ? ((window as any).RUNTIME_CONFIG
-          ?.BANGUMI_CUSTOM_IMAGE_BASE_URL as string) || ''
-      : '';
 
   // TMDB 图片设置（默认取站点配置的 TMDB 图片默认地址，用户可本地覆盖）
   const [tmdbImageBaseUrl, setTmdbImageBaseUrl] = useState(
@@ -303,11 +228,7 @@ export const UserMenu: React.FC = () => {
         'https://image.tmdb.org'
       : 'https://image.tmdb.org'
   );
-  const [isUsageSectionOpen, setIsUsageSectionOpen] = useState(false);
-  const [isDownloadSectionOpen, setIsDownloadSectionOpen] = useState(false);
-  const [isBufferSectionOpen, setIsBufferSectionOpen] = useState(false);
   const [isDanmakuSectionOpen, setIsDanmakuSectionOpen] = useState(false);
-  const [isHomepageSectionOpen, setIsHomepageSectionOpen] = useState(false);
 
   // 本地设置云同步状态
   const [syncMode, setSyncMode] = useState<'off' | 'manual' | 'auto'>('off');
@@ -330,7 +251,6 @@ export const UserMenu: React.FC = () => {
   const defaultHomeModules: HomeModule[] = [
     { id: 'hotMovies', name: '热门电影', enabled: true, order: 0 },
     { id: 'hotDuanju', name: '热播短剧', enabled: true, order: 1 },
-    { id: 'bangumiCalendar', name: '新番放送', enabled: true, order: 2 },
     { id: 'hotTvShows', name: '热门剧集', enabled: true, order: 3 },
     { id: 'hotVarietyShows', name: '热门综艺', enabled: true, order: 4 },
     { id: 'upcomingContent', name: '即将上映', enabled: true, order: 5 },
@@ -364,13 +284,6 @@ export const UserMenu: React.FC = () => {
     },
     { value: 'cmliussss-cdn-ali', label: '豆瓣 CDN By CMLiussss（阿里云）' },
     { value: 'custom', label: '自定义代理' },
-  ];
-
-  const animeDataSourceOptions = [
-    { value: 'direct', label: '直连（浏览器直连 Bangumi）' },
-    { value: 'server-proxy', label: '服务器代理（由服务器访问 Bangumi）' },
-    { value: 'sakura', label: '镜像站（bgm.lat）' },
-    { value: 'custom-baseurl', label: '自定义 Base URL' },
   ];
 
   // 豆瓣图片代理选项
@@ -418,24 +331,6 @@ export const UserMenu: React.FC = () => {
     setMounted(true);
   }, []);
 
-  // 加载未读通知数量
-  const loadUnreadCount = async () => {
-    try {
-      const response = await fetch('/api/notifications');
-      if (response.ok) {
-        const data = await response.json();
-        const count = data.unreadCount || 0;
-        setUnreadCount(count);
-        // 同步到全局，让其他 UserMenu 实例也能获取
-        if (typeof window !== 'undefined') {
-          (window as any).__unreadNotificationCount = count;
-        }
-      }
-    } catch (error) {
-      console.error('加载未读通知数量失败:', error);
-    }
-  };
-
   const formatCacheSize = useCallback((size: number) => {
     if (size < 1024) return `${size} B`;
     if (size < 1024 * 1024) return `${(size / 1024).toFixed(2)} KB`;
@@ -452,39 +347,6 @@ export const UserMenu: React.FC = () => {
     }
   }, [formatCacheSize]);
 
-  // 首次加载时检查未读通知数量（使用全局标记避免多个实例重复请求）
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    // 检查是否已经有其他实例在加载
-    const globalWindow = window as any;
-    if (globalWindow.__loadingNotifications) {
-      // 如果正在加载，等待加载完成后获取结果
-      const checkInterval = setInterval(() => {
-        if (
-          !globalWindow.__loadingNotifications &&
-          globalWindow.__unreadNotificationCount !== undefined
-        ) {
-          setUnreadCount(globalWindow.__unreadNotificationCount);
-          clearInterval(checkInterval);
-        }
-      }, 100);
-      return () => clearInterval(checkInterval);
-    }
-
-    // 检查是否已经加载过
-    if (globalWindow.__unreadNotificationCount !== undefined) {
-      setUnreadCount(globalWindow.__unreadNotificationCount);
-      return;
-    }
-
-    // 标记正在加载
-    globalWindow.__loadingNotifications = true;
-    loadUnreadCount().finally(() => {
-      globalWindow.__loadingNotifications = false;
-    });
-  }, []);
-
   useEffect(() => {
     if (!mounted || !isSettingsOpen || !isDanmakuSectionOpen) return;
     void (async () => {
@@ -492,146 +354,9 @@ export const UserMenu: React.FC = () => {
     })();
   }, [loadDanmakuCacheUsage, mounted, isSettingsOpen, isDanmakuSectionOpen]);
 
-  // 监听通知更新事件
   useEffect(() => {
-    const handleNotificationsUpdated = () => {
-      // 清除缓存，强制重新加载
-      if (typeof window !== 'undefined') {
-        delete (window as any).__unreadNotificationCount;
-      }
-      loadUnreadCount();
-    };
-
-    window.addEventListener('notificationsUpdated', handleNotificationsUpdated);
-    return () => {
-      window.removeEventListener(
-        'notificationsUpdated',
-        handleNotificationsUpdated
-      );
-    };
+    setTvModeEnabled((window as any).RUNTIME_CONFIG?.ENABLE_TV_MODE !== false);
   }, []);
-
-  // 从运行时配置读取订阅是否启用
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const enabled =
-        (window as any).RUNTIME_CONFIG?.ENABLE_TVBOX_SUBSCRIBE || false;
-      setSubscribeEnabled(enabled);
-      setTvModeEnabled((window as any).RUNTIME_CONFIG?.ENABLE_TV_MODE !== false);
-    }
-  }, []);
-
-  // 懒加载订阅 URL - 只在打开订阅面板时请求
-  const fetchSubscribeUrl = async () => {
-    setIsLoadingSubscribeUrl(true);
-    try {
-      // 获取用户的 TVBox token
-      const response = await fetch('/api/user/tvbox-token');
-      if (response.ok) {
-        const data = await response.json();
-        const token = data.token;
-        setTvboxToken(token);
-
-        setSubscribeUrl(
-          buildSubscribeUrl(
-            token,
-            subscribeAdFilterEnabled,
-            subscribeYellowFilterEnabled,
-            subscribeIncludeTVBoxEnabled
-          )
-        );
-      }
-    } catch (error) {
-      console.error('获取订阅URL失败:', error);
-    } finally {
-      setIsLoadingSubscribeUrl(false);
-    }
-  };
-
-  // 重置 TVBox token
-  const handleResetToken = async () => {
-    setConfirmDialog({
-      isOpen: true,
-      title: '重置订阅Token',
-      message: '确定要重置订阅token吗？重置后旧的订阅链接将失效。',
-      onConfirm: async () => {
-        setConfirmDialog({ ...confirmDialog, isOpen: false });
-        setIsResettingToken(true);
-
-        try {
-          const response = await fetch('/api/user/tvbox-token/reset', {
-            method: 'POST',
-          });
-
-          const messageEl = document.getElementById('tvbox-token-message');
-          if (response.ok) {
-            const data = await response.json();
-            const token = data.token;
-            setTvboxToken(token);
-
-            setSubscribeUrl(
-              buildSubscribeUrl(
-                token,
-                subscribeAdFilterEnabled,
-                subscribeYellowFilterEnabled,
-                subscribeIncludeTVBoxEnabled
-              )
-            );
-
-            if (messageEl) {
-              messageEl.textContent = '订阅token已重置！';
-              messageEl.className =
-                'text-xs text-center text-green-600 dark:text-green-400 mt-2';
-              messageEl.classList.remove('hidden');
-              setTimeout(() => {
-                messageEl.classList.add('hidden');
-              }, 3000);
-            }
-          } else {
-            const data = await response.json();
-            if (messageEl) {
-              messageEl.textContent = data.error || '重置失败，请重试';
-              messageEl.className =
-                'text-xs text-center text-red-600 dark:text-red-400 mt-2';
-              messageEl.classList.remove('hidden');
-            }
-          }
-        } catch (error) {
-          console.error('重置token失败:', error);
-          const messageEl = document.getElementById('tvbox-token-message');
-          if (messageEl) {
-            messageEl.textContent = '重置失败，请重试';
-            messageEl.className =
-              'text-xs text-center text-red-600 dark:text-red-400 mt-2';
-            messageEl.classList.remove('hidden');
-          }
-        } finally {
-          setIsResettingToken(false);
-        }
-      },
-    });
-  };
-
-  const buildSubscribeUrl = (
-    token: string,
-    adFilter: boolean,
-    yellowFilter: boolean,
-    includeTVBox: boolean
-  ) => {
-    const currentOrigin = window.location.origin;
-    const url = new URL('/api/tvbox/subscribe', currentOrigin);
-    url.searchParams.set('token', token);
-    if (adFilter) {
-      url.searchParams.set('adFilter', 'true');
-    }
-    if (yellowFilter) {
-      url.searchParams.set('yellowFilter', 'true');
-    }
-    if (includeTVBox) {
-      url.searchParams.set('includeTVBox', 'true');
-    }
-    return url.toString();
-  };
 
   // 获取认证信息和存储类型
   useEffect(() => {
@@ -641,9 +366,7 @@ export const UserMenu: React.FC = () => {
 
       const runtimeConfig = (window as any).RUNTIME_CONFIG || {};
       const type = runtimeConfig.STORAGE_TYPE || 'localstorage';
-      const displayType = runtimeConfig.DISPLAY_STORAGE_TYPE || type;
       setStorageType(type);
-      setDisplayStorageType(displayType);
     }
   }, []);
 
@@ -700,22 +423,6 @@ export const UserMenu: React.FC = () => {
       );
       setDoubanProxyUrlBackup(savedDoubanProxyUrlBackup || '');
 
-      const savedAnimeDataSource = localStorage.getItem('animeDataSource');
-      const defaultAnimeDataSource =
-        (window as any).RUNTIME_CONFIG?.BANGUMI_DATA_SOURCE || 'direct';
-      setAnimeDataSource(savedAnimeDataSource || defaultAnimeDataSource);
-
-      const savedAnimeDataSourceBackup = localStorage.getItem(
-        'animeDataSourceBackup'
-      );
-      setAnimeDataSourceBackup(savedAnimeDataSourceBackup || 'server-proxy');
-
-      const savedAnimeCustomBaseUrl =
-        localStorage.getItem('animeCustomBaseUrl');
-      setAnimeCustomBaseUrl(savedAnimeCustomBaseUrl || '');
-
-      const savedAnimeImageBaseUrl = localStorage.getItem('animeImageBaseUrl');
-      setAnimeImageBaseUrl(savedAnimeImageBaseUrl || '');
 
       const savedDoubanImageProxyType = localStorage.getItem(
         'doubanImageProxyType'
@@ -895,7 +602,7 @@ export const UserMenu: React.FC = () => {
       const savedHomeModules = localStorage.getItem('homeModules');
       if (savedHomeModules !== null) {
         try {
-          setHomeModules(JSON.parse(savedHomeModules));
+          setHomeModules(JSON.parse(savedHomeModules).filter((module:{id:string})=>module.id!=='bangumiCalendar'));
         } catch (error) {
           console.error('解析首页模块配置失败:', error);
         }
@@ -972,283 +679,6 @@ export const UserMenu: React.FC = () => {
       }
     }
   }, []);
-
-  // 加载通知设置
-  const loadEmailSettings = async () => {
-    setEmailSettingsLoading(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const response = await fetch('/api/user/email-settings');
-      if (response.ok) {
-        const data = await response.json();
-        setUserEmail(data.email || '');
-        setEmailNotifications(data.emailNotifications || false);
-      }
-
-      const pushResponse = await fetch('/api/notifications/push');
-      if (pushResponse.ok) {
-        const pushData = await pushResponse.json();
-        setPushNotificationsConfigured(Boolean(pushData.configured && pushData.publicKey));
-        setPushNotificationsSupported(
-          Boolean(
-            pushData.configured &&
-            pushData.publicKey &&
-            pushData.hasDeviceToken &&
-            typeof window !== 'undefined' &&
-            'Notification' in window &&
-            'serviceWorker' in navigator &&
-            'PushManager' in window
-          )
-        );
-        setPushNotifications(Boolean(pushData.pushNotifications));
-      }
-
-      const telegramResponse = await fetch('/api/telegram/bind');
-      if (telegramResponse.ok) {
-        const telegramData = await telegramResponse.json();
-        setTelegramEnabled(Boolean(telegramData.enabled));
-        setTelegramBound(Boolean(telegramData.binding));
-        setTelegramUsername(telegramData.binding?.telegramUsername || '');
-      }
-    } catch (error) {
-      console.error('加载通知设置失败:', error);
-    } finally {
-      setEmailSettingsLoading(false);
-    }
-  };
-
-  const handleCreateTelegramBindCode = async () => {
-    setTelegramBindingBusy(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const response = await fetch('/api/telegram/bind', { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || '生成 Telegram 绑定码失败');
-      }
-      setTelegramBindCode(data.code || '');
-      setTelegramDeepLink(data.deepLink || '');
-      setEmailSettingsMessage('Telegram 绑定码已生成，请在 10 分钟内完成绑定');
-      setEmailSettingsMessageType('success');
-    } catch (error) {
-      setEmailSettingsMessage(error instanceof Error ? error.message : '生成 Telegram 绑定码失败');
-      setEmailSettingsMessageType('error');
-    } finally {
-      setTelegramBindingBusy(false);
-    }
-  };
-
-  const urlBase64ToUint8Array = (base64String: string) => {
-    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-    const base64 = (base64String + padding)
-      .replace(/-/g, '+')
-      .replace(/_/g, '/');
-    const rawData = window.atob(base64);
-    const outputArray = new Uint8Array(rawData.length);
-    for (let i = 0; i < rawData.length; i++) {
-      outputArray[i] = rawData.charCodeAt(i);
-    }
-    return outputArray;
-  };
-
-  const arrayBufferToBase64Url = (buffer: ArrayBuffer | null) => {
-    if (!buffer) return '';
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.byteLength; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return window
-      .btoa(binary)
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/g, '');
-  };
-
-  const isSubscriptionUsingPublicKey = (
-    subscription: PushSubscription,
-    publicKey: string
-  ) => {
-    const subscriptionKey = arrayBufferToBase64Url(
-      subscription.options?.applicationServerKey || null
-    );
-    return subscriptionKey === publicKey;
-  };
-
-  const waitForServiceWorkerActivation = async (
-    registration: ServiceWorkerRegistration
-  ) => {
-    let pendingWorker = registration.installing || registration.waiting;
-
-    if (!pendingWorker) {
-      await registration.update();
-      pendingWorker = registration.installing || registration.waiting;
-    }
-
-    // 没有新的 installing/waiting worker 时，说明当前 active registration 可直接使用。
-    if (!pendingWorker) {
-      if (registration.active) return registration;
-      throw new Error('Service Worker 注册失败，请刷新页面后重试');
-    }
-
-    const activatingWorker = pendingWorker;
-    if (activatingWorker.state === 'activated') return registration;
-
-    await new Promise<void>((resolve, reject) => {
-      const handleStateChange = () => {
-        if (activatingWorker.state === 'activated') {
-          activatingWorker.removeEventListener('statechange', handleStateChange);
-          resolve();
-        } else if (activatingWorker.state === 'redundant') {
-          activatingWorker.removeEventListener('statechange', handleStateChange);
-          reject(new Error('Service Worker 激活失败，请刷新页面后重试'));
-        }
-      };
-
-      activatingWorker.addEventListener('statechange', handleStateChange);
-      handleStateChange();
-    });
-
-    return registration;
-  };
-
-  const getReadyServiceWorkerRegistration = async () => {
-    if (!('serviceWorker' in navigator)) {
-      throw new Error('当前浏览器不支持 Service Worker');
-    }
-
-    // 开启系统通知时明确使用带 push 事件处理器的 Service Worker。
-    // 如果浏览器里已有旧 /sw.js 注册，重新注册同一 scope 的 /push-sw.js 会更新该注册；
-    // push-sw.js 内部会 skipWaiting + clients.claim，激活后再订阅，确保 Push 到达能展示通知。
-    const registration = await navigator.serviceWorker.register('/push-sw.js', {
-      scope: '/',
-      updateViaCache: 'none',
-    });
-
-    return waitForServiceWorkerActivation(registration);
-  };
-
-  const handlePushNotificationsChange = async (enabled: boolean) => {
-    if (!enabled) {
-      setPushNotificationsBusy(true);
-      try {
-        const registration =
-          'serviceWorker' in navigator
-            ? await navigator.serviceWorker.getRegistration()
-            : undefined;
-        const subscription = await registration?.pushManager.getSubscription();
-        const endpoint = subscription?.endpoint;
-        await subscription?.unsubscribe();
-        await fetch('/api/notifications/push', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ endpoint }),
-        });
-        setPushNotifications(false);
-      } catch (error) {
-        console.error('关闭浏览器通知失败:', error);
-        setEmailSettingsMessage('关闭浏览器通知失败，请重试');
-        setEmailSettingsMessageType('error');
-      } finally {
-        setPushNotificationsBusy(false);
-      }
-      return;
-    }
-
-    setPushNotificationsBusy(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const statusResponse = await fetch('/api/notifications/push');
-      const status = statusResponse.ok ? await statusResponse.json() : null;
-      if (!status?.configured || !status?.publicKey) {
-        throw new Error('管理员尚未配置 Web Push VAPID 密钥');
-      }
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        throw new Error('浏览器通知权限未授权');
-      }
-
-      const registration = await getReadyServiceWorkerRegistration();
-
-      let subscription = await registration.pushManager.getSubscription();
-      if (subscription && !isSubscriptionUsingPublicKey(subscription, status.publicKey)) {
-        await subscription.unsubscribe();
-        subscription = null;
-      }
-
-      if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(status.publicKey),
-        });
-      }
-
-      const response = await fetch('/api/notifications/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          enabled: true,
-          subscription: subscription.toJSON(),
-        }),
-      });
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || '保存浏览器通知订阅失败');
-      }
-
-      setPushNotifications(true);
-      setEmailSettingsMessage('浏览器系统通知已开启');
-      setEmailSettingsMessageType('success');
-    } catch (error) {
-      console.error('开启浏览器通知失败:', error);
-      setPushNotifications(false);
-      setEmailSettingsMessage(error instanceof Error ? error.message : '开启浏览器通知失败');
-      setEmailSettingsMessageType('error');
-    } finally {
-      setPushNotificationsBusy(false);
-    }
-  };
-
-  // 保存通知设置
-  const handleSaveEmailSettings = async () => {
-    setEmailSettingsSaving(true);
-    setEmailSettingsMessage('');
-    setEmailSettingsMessageType(null);
-    try {
-      const response = await fetch('/api/user/email-settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: userEmail,
-          emailNotifications,
-        }),
-      });
-
-      if (response.ok) {
-        setEmailSettingsMessage('保存成功！');
-        setEmailSettingsMessageType('success');
-        setTimeout(() => {
-          setEmailSettingsMessage('');
-          setEmailSettingsMessageType(null);
-        }, 3000);
-      } else {
-        const data = await response.json();
-        setEmailSettingsMessage(data.error || '保存失败');
-        setEmailSettingsMessageType('error');
-      }
-    } catch (error) {
-      console.error('保存通知设置失败:', error);
-      setEmailSettingsMessage('保存失败，请重试');
-      setEmailSettingsMessageType('error');
-    } finally {
-      setEmailSettingsSaving(false);
-    }
-  };
 
   // 加载设备列表
   const loadDevices = async () => {
@@ -1382,39 +812,6 @@ export const UserMenu: React.FC = () => {
     }
   }, [isDoubanBackupDropdownOpen]);
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (isAnimeDropdownOpen) {
-        const target = event.target as Element;
-        if (!target.closest('[data-dropdown="anime-datasource"]')) {
-          setIsAnimeDropdownOpen(false);
-        }
-      }
-    };
-
-    if (isAnimeDropdownOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () =>
-        document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [isAnimeDropdownOpen]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (isAnimeBackupDropdownOpen) {
-        const target = event.target as Element;
-        if (!target.closest('[data-dropdown="anime-datasource-backup"]')) {
-          setIsAnimeBackupDropdownOpen(false);
-        }
-      }
-    };
-
-    if (isAnimeBackupDropdownOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () =>
-        document.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [isAnimeBackupDropdownOpen]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1467,14 +864,6 @@ export const UserMenu: React.FC = () => {
     }
   }, [isCloudBackupDropdownOpen]);
 
-  const handleMenuClick = () => {
-    setIsOpen(!isOpen);
-  };
-
-  const handleCloseMenu = () => {
-    setIsOpen(false);
-  };
-
   const handleLogout = async () => {
     try {
       await fetch('/api/logout', {
@@ -1492,7 +881,7 @@ export const UserMenu: React.FC = () => {
   };
 
   const handleChangePassword = () => {
-    setIsOpen(false);
+    setIsSettingsOpen(false);
     setIsChangePasswordOpen(true);
     setNewPassword('');
     setConfirmPassword('');
@@ -1619,66 +1008,14 @@ export const UserMenu: React.FC = () => {
     return () => stopTvQrScanner();
   }, [stopTvQrScanner]);
 
-  const handleSubscribe = async () => {
-    setIsOpen(false);
+  const handleSubscribe = () => {
+    setIsSettingsOpen(false);
     setIsSubscribeOpen(true);
-    setCopySuccess(false);
-    setOrionBaseUrlCopySuccess(false);
-    // 懒加载: TVBox 订阅启用时才请求订阅 URL
-    if (subscribeEnabled) {
-      await fetchSubscribeUrl();
-    } else {
-      setIsLoadingSubscribeUrl(false);
-    }
   };
 
   const handleCloseSubscribe = () => {
     setIsSubscribeOpen(false);
-    setCopySuccess(false);
-    setOrionBaseUrlCopySuccess(false);
   };
-
-  const handleCopySubscribeUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(subscribeUrl);
-      setCopySuccess(true);
-      setTimeout(() => {
-        setCopySuccess(false);
-      }, 2000);
-    } catch (error) {
-      console.error('复制失败:', error);
-    }
-  };
-
-  const handleCopyOrionBaseUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      setOrionBaseUrlCopySuccess(true);
-      setTimeout(() => {
-        setOrionBaseUrlCopySuccess(false);
-      }, 2000);
-    } catch (error) {
-      console.error('复制OrionTV Base URL失败:', error);
-    }
-  };
-
-  useEffect(() => {
-    if (!tvboxToken || !isSubscribeOpen) return;
-    setSubscribeUrl(
-      buildSubscribeUrl(
-        tvboxToken,
-        subscribeAdFilterEnabled,
-        subscribeYellowFilterEnabled,
-        subscribeIncludeTVBoxEnabled
-      )
-    );
-  }, [
-    tvboxToken,
-    subscribeAdFilterEnabled,
-    subscribeYellowFilterEnabled,
-    subscribeIncludeTVBoxEnabled,
-    isSubscribeOpen,
-  ]);
 
   const handleSubmitChangePassword = async () => {
     setPasswordError('');
@@ -1725,7 +1062,7 @@ export const UserMenu: React.FC = () => {
   };
 
   const handleSettings = () => {
-    setIsOpen(false);
+    setSettingsTab('account');
     setIsSettingsOpen(true);
     setIsCloudBackupDropdownOpen(false);
   };
@@ -1733,6 +1070,7 @@ export const UserMenu: React.FC = () => {
   const handleCloseSettings = () => {
     setIsSettingsOpen(false);
     setIsCloudBackupDropdownOpen(false);
+    settingsTriggerRef.current?.focus();
   };
 
   // 设置相关的处理函数
@@ -1962,46 +1300,6 @@ export const UserMenu: React.FC = () => {
     setDoubanDataSourceBackup(value);
     if (typeof window !== 'undefined') {
       localStorage.setItem('doubanDataSourceBackup', value);
-    }
-  };
-
-  const handleAnimeDataSourceChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeDataSource(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeDataSource', value);
-    }
-  };
-
-  const handleAnimeDataSourceBackupChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeDataSourceBackup(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeDataSourceBackup', value);
-    }
-  };
-
-  const handleAnimeCustomBaseUrlChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeCustomBaseUrl(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeCustomBaseUrl', value);
-    }
-  };
-
-  const handleAnimeImageBaseUrlChange = (value: string) => {
-    clearBangumiImageFallbackCache();
-    setAnimeImageBaseUrl(value);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('animeImageBaseUrl', value);
-    }
-  };
-
-  const handleCopyBangumiProxyScript = async () => {
-    try {
-      await copyBangumiProxyScript();
-    } catch (error) {
-      console.error('复制 Bangumi Workers 脚本失败:', error);
     }
   };
 
@@ -2247,10 +1545,6 @@ export const UserMenu: React.FC = () => {
       (window as any).RUNTIME_CONFIG?.DOUBAN_IMAGE_PROXY || '';
     const defaultFluidSearch =
       (window as any).RUNTIME_CONFIG?.FLUID_SEARCH !== false;
-    const defaultAnimeDataSource =
-      (window as any).RUNTIME_CONFIG?.BANGUMI_DATA_SOURCE || 'direct';
-    const defaultAnimeBaseUrl = '';
-    const defaultAnimeImageBaseUrl = '';
 
     setDefaultAggregateSearch(true);
     setSaveLivePlayRecords(false);
@@ -2265,10 +1559,6 @@ export const UserMenu: React.FC = () => {
     setDoubanDataSource(defaultDoubanProxyType);
     setDoubanDataSourceBackup('direct');
     setDoubanProxyUrlBackup('');
-    setAnimeDataSource(defaultAnimeDataSource);
-    setAnimeDataSourceBackup('server-proxy');
-    setAnimeCustomBaseUrl(defaultAnimeBaseUrl);
-    setAnimeImageBaseUrl(defaultAnimeImageBaseUrl);
     setDoubanImageProxyType(defaultDoubanImageProxyType);
     setDoubanImageProxyUrl(defaultDoubanImageProxyUrl);
     setDoubanImageProxyTypeBackup('server');
@@ -2306,10 +1596,6 @@ export const UserMenu: React.FC = () => {
       localStorage.setItem('doubanDataSource', defaultDoubanProxyType);
       localStorage.setItem('doubanDataSourceBackup', 'direct');
       localStorage.setItem('doubanProxyUrlBackup', '');
-      localStorage.setItem('animeDataSource', defaultAnimeDataSource);
-      localStorage.setItem('animeDataSourceBackup', 'server-proxy');
-      localStorage.setItem('animeCustomBaseUrl', defaultAnimeBaseUrl);
-      localStorage.setItem('animeImageBaseUrl', defaultAnimeImageBaseUrl);
       localStorage.setItem('doubanImageProxyType', defaultDoubanImageProxyType);
       localStorage.setItem('doubanImageProxyUrl', defaultDoubanImageProxyUrl);
       localStorage.setItem('doubanImageProxyTypeBackup', 'server');
@@ -2463,20 +1749,6 @@ export const UserMenu: React.FC = () => {
       case 'doubanProxyUrlBackup':
         setDoubanProxyUrlBackup('');
         break;
-      case 'animeDataSource':
-        setAnimeDataSource(
-          (window as any).RUNTIME_CONFIG?.BANGUMI_DATA_SOURCE || 'direct'
-        );
-        break;
-      case 'animeDataSourceBackup':
-        setAnimeDataSourceBackup('server-proxy');
-        break;
-      case 'animeCustomBaseUrl':
-        setAnimeCustomBaseUrl('');
-        break;
-      case 'animeImageBaseUrl':
-        setAnimeImageBaseUrl('');
-        break;
       case 'doubanImageProxyType':
         setDoubanImageProxyType(
           (window as any).RUNTIME_CONFIG?.DOUBAN_IMAGE_PROXY_TYPE ||
@@ -2627,18 +1899,6 @@ export const UserMenu: React.FC = () => {
         case 'doubanProxyUrlBackup':
           setDoubanProxyUrlBackup(value);
           break;
-        case 'animeDataSource':
-          setAnimeDataSource(value);
-          break;
-        case 'animeDataSourceBackup':
-          setAnimeDataSourceBackup(value);
-          break;
-        case 'animeCustomBaseUrl':
-          setAnimeCustomBaseUrl(value);
-          break;
-        case 'animeImageBaseUrl':
-          setAnimeImageBaseUrl(value);
-          break;
         case 'doubanImageProxyType':
           setDoubanImageProxyType(value);
           break;
@@ -2693,7 +1953,7 @@ export const UserMenu: React.FC = () => {
         case 'homeModules':
           try {
             const parsed = JSON.parse(value);
-            if (Array.isArray(parsed)) setHomeModules(parsed);
+            if (Array.isArray(parsed)) setHomeModules(parsed.filter((module:{id:string})=>module.id!=='bangumiCalendar'));
           } catch {
             // 忽略解析失败
           }
@@ -2972,199 +2232,7 @@ export const UserMenu: React.FC = () => {
   const currentUsername = authInfo?.username || 'default';
   const currentRole = authInfo?.role || 'user';
   const currentRoleText = getRoleText(currentRole);
-  const shouldShowRoleBadge = currentRole !== 'user';
   const avatarText = currentUsername.trim().charAt(0).toUpperCase() || 'D';
-
-  const roleBadgeClassName =
-    currentRole === 'owner'
-      ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300'
-      : currentRole === 'admin'
-      ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300'
-      : 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300';
-
-  const handleOpenProfileCenter = () => {
-    setIsOpen(false);
-    setIsProfileCenterOpen(true);
-  };
-
-  // 菜单面板内容
-  const menuPanel = (
-    <>
-      {/* 背景遮罩 - 普通菜单无需模糊 */}
-      <div
-        className='fixed inset-0 bg-transparent z-[1000]'
-        onClick={handleCloseMenu}
-      />
-
-      {/* 菜单面板 */}
-      <div className='fixed top-14 right-4 w-56 bg-white dark:bg-gray-900 rounded-lg shadow-xl z-[1001] border border-gray-200/50 dark:border-gray-700/50 overflow-hidden select-none'>
-        {/* 用户信息区域 */}
-        <div className='px-3 py-1 border-b border-gray-200 dark:border-gray-700 bg-gradient-to-r from-gray-50 to-gray-100/50 dark:from-gray-800 dark:to-gray-800/50'>
-          <div className='flex items-start justify-between gap-3'>
-            <button
-              onClick={handleOpenProfileCenter}
-              className='flex items-center gap-3 rounded-xl px-2 py-1 text-left hover:bg-white/70 dark:hover:bg-gray-700/40 transition-colors'
-            >
-              <div className='relative flex h-11 w-11 items-center justify-center rounded-full bg-blue-500 text-lg font-semibold text-white shadow-sm'>
-                <span>{avatarText}</span>
-                {shouldShowRoleBadge && (
-                  <span
-                    className={`absolute left-1/2 top-[calc(100%-6px)] z-10 -translate-x-1/2 inline-flex min-w-[26px] items-center justify-center whitespace-nowrap rounded-full px-1.5 py-[2px] text-[8px] leading-none font-medium shadow-sm ${roleBadgeClassName}`}
-                  >
-                    {currentRoleText}
-                  </span>
-                )}
-              </div>
-              <div className='min-w-0'>
-                <span className='block max-w-[84px] truncate text-sm font-semibold text-gray-900 dark:text-gray-100 leading-none'>
-                  {currentUsername}
-                </span>
-              </div>
-            </button>
-
-            <div className='pt-1 text-right'>
-              <div className='text-[10px] text-gray-400 dark:text-gray-500'>
-                <div>数据存储</div>
-                <div className='mt-0.5'>
-                  {displayStorageType === 'localstorage'
-                    ? '本地'
-                    : displayStorageType}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 菜单项 */}
-        <div className='py-1'>
-          {/* 通知按钮 */}
-          <button
-            onClick={() => {
-              setIsOpen(false);
-              setIsNotificationPanelOpen(true);
-            }}
-            className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm relative'
-          >
-            <Bell className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-            <span className='font-medium'>通知中心</span>
-            {unreadCount > 0 && (
-              <span className='ml-auto px-2 py-0.5 text-xs font-medium bg-red-500 text-white rounded-full'>
-                {unreadCount > 99 ? '99+' : unreadCount}
-              </span>
-            )}
-          </button>
-
-          {/* 我的收藏按钮 */}
-          <button
-            onClick={() => {
-              setIsOpen(false);
-              setIsFavoritesPanelOpen(true);
-            }}
-            className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm relative'
-          >
-            <Star className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-            <span className='font-medium'>我的收藏</span>
-          </button>
-
-          {/* 设置按钮 */}
-          <button
-            onClick={handleSettings}
-            className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm'
-          >
-            <Settings className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-            <span className='font-medium'>设置</span>
-          </button>
-
-          {/* 管理面板按钮 */}
-          {showAdminPanel && (
-            <button
-              onClick={handleAdminPanel}
-              className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm'
-            >
-              <Shield className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-              <span className='font-medium'>管理面板</span>
-            </button>
-          )}
-
-          {/* 离线下载按钮 */}
-          {showOfflineDownload && (
-            <button
-              onClick={() => {
-                setIsOfflineDownloadPanelOpen(true);
-                setIsOpen(false);
-              }}
-              className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm'
-            >
-              <Download className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-              <span className='font-medium'>离线下载</span>
-            </button>
-          )}
-
-          {/* 电视访问按钮 */}
-          <button
-            onClick={handleSubscribe}
-            className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm'
-          >
-            <Monitor className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-            <span className='font-medium'>电视访问</span>
-          </button>
-
-          {/* 生态应用按钮 */}
-          <button
-            onClick={() => {
-              setIsOpen(false);
-              setIsEcoAppsOpen(true);
-            }}
-            className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-sm'
-          >
-            <Package className='w-4 h-4 text-gray-500 dark:text-gray-400' />
-            <span className='font-medium'>生态应用</span>
-          </button>
-
-          {/* 分割线 */}
-          <div className='my-1 border-t border-gray-200 dark:border-gray-700'></div>
-
-          {/* 登出按钮 */}
-          <button
-            onClick={handleLogout}
-            className='w-full px-3 py-2 text-left flex items-center gap-2.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors text-sm'
-          >
-            <LogOut className='w-4 h-4' />
-            <span className='font-medium'>登出</span>
-          </button>
-
-          {/* 分割线 */}
-          <div className='my-1 border-t border-gray-200 dark:border-gray-700'></div>
-
-          {/* 版本信息 */}
-          <button
-            onClick={() => {
-              setIsVersionPanelOpen(true);
-              handleCloseMenu();
-            }}
-            className='w-full px-3 py-2 text-center flex items-center justify-center text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors text-xs'
-          >
-            <div className='flex items-center gap-1'>
-              <span className='font-mono'>v{CURRENT_VERSION}</span>
-              {!isChecking &&
-                updateStatus &&
-                updateStatus !== UpdateStatus.FETCH_FAILED && (
-                  <div
-                    className={`w-2 h-2 rounded-full -translate-y-2 ${
-                      updateStatus === UpdateStatus.HAS_UPDATE
-                        ? 'bg-yellow-500'
-                        : updateStatus === UpdateStatus.NO_UPDATE
-                        ? 'bg-green-400'
-                        : ''
-                    }`}
-                  ></div>
-                )}
-            </div>
-          </button>
-        </div>
-      </div>
-    </>
-  );
 
   // 设置面板内容
   const settingsPanel = (
@@ -3187,10 +2255,27 @@ export const UserMenu: React.FC = () => {
       />
 
       {/* 设置面板 */}
-      <div className='fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-xl max-h-[90vh] bg-white dark:bg-gray-900 rounded-xl shadow-xl z-[1001] flex flex-col'>
+      <div className='samtv-settings-dialog' role='dialog' aria-modal='true' aria-labelledby='samtv-settings-title' onKeyDown={(event) => {
+        if (confirmDialog.isOpen) return;
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          handleCloseSettings();
+        } else if (event.key === 'Tab') {
+          const targets = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'
+          )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+          const first = targets[0];
+          const last = targets[targets.length - 1];
+          if (event.shiftKey && document.activeElement === first && last) {
+            event.preventDefault(); last.focus();
+          } else if (!event.shiftKey && document.activeElement === last && first) {
+            event.preventDefault(); first.focus();
+          }
+        }
+      }}>
         {/* 内容容器 - 独立的滚动区域 */}
         <div
-          className='flex-1 px-4 py-6 md:p-6 overflow-y-auto'
+          className='samtv-settings-inner'
           data-panel-content
           style={{
             touchAction: 'pan-y', // 只允许垂直滚动
@@ -3198,11 +2283,9 @@ export const UserMenu: React.FC = () => {
           }}
         >
           {/* 标题栏 */}
-          <div className='flex items-center justify-between mb-6'>
-            <div className='flex items-center gap-3'>
-              <h3 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                本地设置
-              </h3>
+          <div className='samtv-settings-header'>
+            <div className='flex min-w-0 flex-wrap items-center gap-3'>
+              <h2 id='samtv-settings-title' className='samtv-settings-title'>设置</h2>
               <button
                 onClick={handleResetSettings}
                 className='px-2 py-1 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 border border-red-200 hover:border-red-300 dark:border-red-800 dark:hover:border-red-700 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors'
@@ -3256,35 +2339,72 @@ export const UserMenu: React.FC = () => {
               )}
             </div>
             <button
+              ref={settingsCloseRef}
               onClick={handleCloseSettings}
-              className='w-8 h-8 p-1 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors'
-              aria-label='Close'
+              className='samtv-settings-close'
+              aria-label='关闭设置'
             >
               <X className='w-full h-full' />
             </button>
           </div>
 
-          {/* 设置项 */}
-          <div className='space-y-3 md:space-y-4'>
+          <div className='samtv-settings-layout'>
+            <nav aria-label='设置分类' className='samtv-settings-categories'>
+              {settingsTabs.map(({ id, label, icon: Icon }) => (
+                <button key={id} type='button' aria-pressed={settingsTab === id}
+                  className='samtv-settings-category' onClick={() => setSettingsTab(id)}>
+                  <Icon aria-hidden='true' />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+            <div className='samtv-settings-content' key={settingsTab}>
+              {settingsTab === 'account' && (
+                <section aria-label='账户' className='space-y-5'>
+                  <div className='samtv-settings-account'>
+                    <div aria-hidden='true' className='samtv-settings-avatar'>{avatarText}</div>
+                    <div className='min-w-0'>
+                      <h3 className='break-all text-2xl font-semibold'>{currentUsername}</h3>
+                      <p className='mt-1 text-sm text-gray-400'>{currentRoleText}</p>
+                    </div>
+                  </div>
+                  <div className='samtv-settings-actions'>
+                    {storageType !== 'localstorage' && (
+                      <button type='button' className='samtv-settings-action' onClick={() => {
+                        setIsSettingsOpen(false); setIsDeviceManagementOpen(true); void loadDevices();
+                      }}><Monitor /><span>设备管理</span><ChevronRight /></button>
+                    )}
+                    {showChangePassword && (
+                      <button type='button' className='samtv-settings-action' onClick={handleChangePassword}>
+                        <KeyRound /><span>修改密码</span><ChevronRight />
+                      </button>
+                    )}
+                    <button type='button' className='samtv-settings-action' onClick={() => {
+                      setIsSettingsOpen(false); setIsFavoritesPanelOpen(true);
+                    }}><Star /><span>我的收藏</span><ChevronRight /></button>
+                    {showAdminPanel && (
+                      <button type='button' className='samtv-settings-action' onClick={() => {
+                        setIsSettingsOpen(false); handleAdminPanel();
+                      }}><Shield /><span>管理面板</span><ChevronRight /></button>
+                    )}
+                    {showOfflineDownload && (
+                      <button type='button' className='samtv-settings-action' onClick={() => {
+                        setIsSettingsOpen(false); setIsOfflineDownloadPanelOpen(true);
+                      }}><Download /><span>离线下载</span><ChevronRight /></button>
+                    )}
+                    <button type='button' className='samtv-settings-action' onClick={handleSubscribe}>
+                      <Monitor /><span>电视访问</span><ChevronRight />
+                    </button>
+                  </div>
+                  <button type='button' className='samtv-settings-action samtv-settings-logout' onClick={handleLogout}>
+                    <LogOut /><span>退出登录</span><ChevronRight />
+                  </button>
+                </section>
+              )}
             {/* 豆瓣设置 */}
-            <div className='border border-gray-200 dark:border-gray-700 rounded-lg overflow-visible'>
-              <button
-                onClick={() => setIsDoubanSectionOpen(!isDoubanSectionOpen)}
-                className='w-full px-3 py-2.5 md:px-4 md:py-3 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-750 transition-colors flex items-center justify-between'
-              >
-                <div className='flex items-center gap-2'>
-                  <Globe className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                  <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    数据源设置
-                  </h3>
-                </div>
-                {isDoubanSectionOpen ? (
-                  <ChevronUp className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                ) : (
-                  <ChevronDown className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                )}
-              </button>
-              {isDoubanSectionOpen && (
+            <section className='samtv-settings-section' hidden={settingsTab !== 'network'}>
+              <h3 className='samtv-settings-section-title'>数据与网络（高级）</h3>
+              {settingsTab === 'network' && (
                 <div className='p-3 md:p-4 space-y-4 md:space-y-6'>
                   {/* 豆瓣数据源选择 */}
                   <div className='space-y-3'>
@@ -3730,255 +2850,13 @@ export const UserMenu: React.FC = () => {
                     />
                   </div>
 
-                  {/* 分割线 */}
-                  <div className='border-t border-gray-200 dark:border-gray-700'></div>
-
-                  {/* 动漫数据源设置 */}
-                  <div className='space-y-4'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        动漫数据源
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        用于 Bangumi
-                        新番放送和番剧详情；默认主源直连，备用源服务器代理。
-                      </p>
-                    </div>
-
-                    <div className='grid gap-3 md:grid-cols-2'>
-                      <div className='space-y-2'>
-                        <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                          主数据源
-                        </label>
-                        <div
-                          className='relative'
-                          data-dropdown='anime-datasource'
-                        >
-                          <button
-                            type='button'
-                            onClick={() =>
-                              setIsAnimeDropdownOpen(!isAnimeDropdownOpen)
-                            }
-                            className='w-full px-3 py-2.5 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 shadow-sm hover:border-gray-400 dark:hover:border-gray-500 text-left'
-                          >
-                            {
-                              animeDataSourceOptions.find(
-                                (option) => option.value === animeDataSource
-                              )?.label
-                            }
-                          </button>
-                          <div className='absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none'>
-                            <ChevronDown
-                              className={`w-4 h-4 text-gray-400 dark:text-gray-500 transition-transform duration-200 ${
-                                isAnimeDropdownOpen ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </div>
-                          {isAnimeDropdownOpen && (
-                            <div className='absolute z-50 w-full mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg shadow-lg max-h-60 overflow-auto'>
-                              {animeDataSourceOptions.map((option) => (
-                                <button
-                                  key={option.value}
-                                  type='button'
-                                  onClick={() => {
-                                    handleAnimeDataSourceChange(option.value);
-                                    setIsAnimeDropdownOpen(false);
-                                  }}
-                                  className={`w-full px-3 py-2.5 text-left text-sm transition-colors duration-150 flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                                    animeDataSource === option.value
-                                      ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400'
-                                      : 'text-gray-900 dark:text-gray-100'
-                                  }`}
-                                >
-                                  <span className='truncate'>
-                                    {option.label}
-                                  </span>
-                                  {animeDataSource === option.value && (
-                                    <Check className='w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0 ml-2' />
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className='space-y-2'>
-                        <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                          备用数据源
-                        </label>
-                        <div
-                          className='relative'
-                          data-dropdown='anime-datasource-backup'
-                        >
-                          <button
-                            type='button'
-                            onClick={() =>
-                              setIsAnimeBackupDropdownOpen(
-                                !isAnimeBackupDropdownOpen
-                              )
-                            }
-                            className='w-full px-3 py-2.5 pr-10 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 shadow-sm hover:border-gray-400 dark:hover:border-gray-500 text-left'
-                          >
-                            {
-                              animeDataSourceOptions.find(
-                                (option) =>
-                                  option.value === animeDataSourceBackup
-                              )?.label
-                            }
-                          </button>
-                          <div className='absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none'>
-                            <ChevronDown
-                              className={`w-4 h-4 text-gray-400 dark:text-gray-500 transition-transform duration-200 ${
-                                isAnimeBackupDropdownOpen ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </div>
-                          {isAnimeBackupDropdownOpen && (
-                            <div className='absolute z-50 w-full mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg shadow-lg max-h-60 overflow-auto'>
-                              {animeDataSourceOptions.map((option) => (
-                                <button
-                                  key={option.value}
-                                  type='button'
-                                  onClick={() => {
-                                    handleAnimeDataSourceBackupChange(
-                                      option.value
-                                    );
-                                    setIsAnimeBackupDropdownOpen(false);
-                                  }}
-                                  className={`w-full px-3 py-2.5 text-left text-sm transition-colors duration-150 flex items-center justify-between hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                                    animeDataSourceBackup === option.value
-                                      ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400'
-                                      : 'text-gray-900 dark:text-gray-100'
-                                  }`}
-                                >
-                                  <span className='truncate'>
-                                    {option.label}
-                                  </span>
-                                  {animeDataSourceBackup === option.value && (
-                                    <Check className='w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0 ml-2' />
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {(animeDataSource === 'custom-baseurl' ||
-                      animeDataSourceBackup === 'custom-baseurl') && (
-                      <div className='space-y-2'>
-                        <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                          动漫自定义 Base URL
-                        </label>
-                        <input
-                          type='text'
-                          className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                          placeholder={
-                            defaultAnimeCustomBaseUrl ||
-                            '例如: https://api.bgm.tv 或 https://bangumi-proxy.example.com'
-                          }
-                          value={animeCustomBaseUrl}
-                          onChange={(e) =>
-                            handleAnimeCustomBaseUrlChange(e.target.value)
-                          }
-                        />
-                        {!animeCustomBaseUrl.trim() && (
-                          <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-                            {defaultAnimeCustomBaseUrl
-                              ? `未填写时使用站点默认地址：${defaultAnimeCustomBaseUrl}`
-                              : '未填写时自定义 Base URL 会自动按 Bangumi 官方直连处理。'}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    <div className='space-y-2'>
-                      <label className='text-xs font-medium text-gray-600 dark:text-gray-400'>
-                        动漫图片 Base URL
-                      </label>
-                      <input
-                        type='text'
-                        className='w-full px-3 py-2.5 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 placeholder-gray-500 dark:placeholder-gray-400 shadow-sm hover:border-gray-400 dark:hover:border-gray-500'
-                        placeholder={
-                          defaultAnimeImageBaseUrl ||
-                          '例如: https://proxy.example.com'
-                        }
-                        value={animeImageBaseUrl}
-                        onChange={(e) =>
-                          handleAnimeImageBaseUrlChange(e.target.value)
-                        }
-                      />
-                      {!animeImageBaseUrl.trim() && (
-                        <p className='text-xs text-amber-600 dark:text-amber-400 mt-1'>
-                          {defaultAnimeImageBaseUrl
-                            ? `未填写时使用站点默认图片地址：${defaultAnimeImageBaseUrl}`
-                            : '未填写时使用原始图片地址。'}
-                        </p>
-                      )}
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        用于替换 Bangumi
-                        图片域名。只需填写基础部分，不需要填写完整图片路径。
-                      </p>
-                    </div>
-
-                    <details
-                      onToggle={handleBangumiProxyScriptToggle}
-                      className='group rounded-lg border border-green-200 bg-green-50/60 p-3 dark:border-green-900/50 dark:bg-green-900/10'
-                    >
-                      <summary className='flex cursor-pointer list-none items-center justify-between gap-2'>
-                        <div className='min-w-0'>
-                          <label className='text-xs font-medium text-gray-700 dark:text-gray-300'>
-                            Bangumi Cloudflare Workers 代理脚本
-                          </label>
-                          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-                            复制后粘贴到 Cloudflare Workers，部署地址可填入上方
-                            Base URL。
-                          </p>
-                        </div>
-                        <div className='flex shrink-0 items-center gap-2'>
-                          <button
-                            type='button'
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              handleCopyBangumiProxyScript();
-                            }}
-                            className='inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-green-700'
-                          >
-                            <Copy className='h-3.5 w-3.5' />
-                            {bangumiProxyScriptCopyLabel}
-                          </button>
-                          <ChevronDown className='h-4 w-4 text-green-600 transition-transform group-open:rotate-180 dark:text-green-400' />
-                        </div>
-                      </summary>
-                      <pre className='mt-3 max-h-40 overflow-auto rounded-lg border border-gray-200 bg-white p-3 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-300'>
-                        <code>{bangumiProxyScriptPreview}</code>
-                      </pre>
-                    </details>
-                  </div>
                 </div>
               )}
-            </div>
+            </section>
 
-            <div className='border border-gray-200 dark:border-gray-700 rounded-lg overflow-visible'>
-              <button
-                onClick={() => setIsUsageSectionOpen(!isUsageSectionOpen)}
-                className='w-full px-3 py-2.5 md:px-4 md:py-3 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-750 transition-colors flex items-center justify-between'
-              >
-                <div className='flex items-center gap-2'>
-                  <Sliders className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                  <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    通用设置
-                  </h3>
-                </div>
-                {isUsageSectionOpen ? (
-                  <ChevronUp className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                ) : (
-                  <ChevronDown className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                )}
-              </button>
-              {isUsageSectionOpen && (
+            <section className='samtv-settings-section' hidden={settingsTab !== 'general'}>
+              <h3 className='samtv-settings-section-title'>通用设置</h3>
+              {settingsTab === 'general' && (
                 <div className='p-3 md:p-4 space-y-4 md:space-y-6'>
                   {/* 默认聚合搜索结果 */}
                   <div className='flex items-center justify-between'>
@@ -4400,27 +3278,12 @@ export const UserMenu: React.FC = () => {
 
                 </div>
               )}
-            </div>
+            </section>
 
             {/* 下载设置 */}
-            <div className='border border-gray-200 dark:border-gray-700 rounded-lg overflow-visible'>
-              <button
-                onClick={() => setIsDownloadSectionOpen(!isDownloadSectionOpen)}
-                className='w-full px-3 py-2.5 md:px-4 md:py-3 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-750 transition-colors flex items-center justify-between'
-              >
-                <div className='flex items-center gap-2'>
-                  <Download className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                  <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    下载设置
-                  </h3>
-                </div>
-                {isDownloadSectionOpen ? (
-                  <ChevronUp className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                ) : (
-                  <ChevronDown className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                )}
-              </button>
-              {isDownloadSectionOpen && (
+            <section className='samtv-settings-section' hidden={settingsTab !== 'download'}>
+              <h3 className='samtv-settings-section-title'>下载设置</h3>
+              {settingsTab === 'download' && (
                 <div className='p-3 md:p-4 space-y-4 md:space-y-6'>
                   {/* 最大同时下载限制 */}
                   <div className='space-y-2'>
@@ -4708,7 +3571,7 @@ export const UserMenu: React.FC = () => {
                   {/* 下载文件管理 */}
                   <div className='space-y-2'>
                     <button
-                      onClick={() => setIsDownloadManagementOpen(true)}
+                      onClick={() => { setIsSettingsOpen(false); setIsDownloadManagementOpen(true); }}
                       className='w-full px-4 py-2 text-sm bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors flex items-center justify-center gap-2'
                     >
                       <Package className='w-4 h-4' />
@@ -4717,27 +3580,12 @@ export const UserMenu: React.FC = () => {
                   </div>
                 </div>
               )}
-            </div>
+            </section>
 
             {/* 播放设置 */}
-            <div className='border border-gray-200 dark:border-gray-700 rounded-lg overflow-visible'>
-              <button
-                onClick={() => setIsBufferSectionOpen(!isBufferSectionOpen)}
-                className='w-full px-3 py-2.5 md:px-4 md:py-3 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-750 transition-colors flex items-center justify-between'
-              >
-                <div className='flex items-center gap-2'>
-                  <Gauge className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                  <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    播放设置
-                  </h3>
-                </div>
-                {isBufferSectionOpen ? (
-                  <ChevronUp className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                ) : (
-                  <ChevronDown className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                )}
-              </button>
-              {isBufferSectionOpen && (
+            <section className='samtv-settings-section' hidden={settingsTab !== 'playback'}>
+              <h3 className='samtv-settings-section-title'>播放设置</h3>
+              {settingsTab === 'playback' && (
                 <div className='p-3 md:p-4 space-y-4 md:space-y-6'>
                   <div>
                     <p className='text-xs text-gray-500 dark:text-gray-400'>
@@ -4942,301 +3790,12 @@ export const UserMenu: React.FC = () => {
                   </div>
                 </div>
               )}
-            </div>
-
-            {/* 弹幕设置 */}
-            <div className='border border-gray-200 dark:border-gray-700 rounded-lg overflow-visible'>
-              <button
-                onClick={() => setIsDanmakuSectionOpen(!isDanmakuSectionOpen)}
-                className='w-full px-3 py-2.5 md:px-4 md:py-3 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-750 transition-colors flex items-center justify-between'
-              >
-                <div className='flex items-center gap-2'>
-                  <MessageSquare className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                  <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    弹幕设置
-                  </h3>
-                </div>
-                {isDanmakuSectionOpen ? (
-                  <ChevronUp className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                ) : (
-                  <ChevronDown className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                )}
-              </button>
-              {isDanmakuSectionOpen && (
-                <div className='p-3 md:p-4 space-y-4 md:space-y-6'>
-                  {/* 禁用自动装填弹幕 */}
-                  <div className='flex items-center justify-between'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        禁用自动装填弹幕
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        开启后，播放页面不会自动匹配弹幕，只能手动匹配
-                      </p>
-                    </div>
-                    <label className='flex items-center cursor-pointer'>
-                      <div className='relative'>
-                        <input
-                          type='checkbox'
-                          className='sr-only peer'
-                          checked={disableAutoLoadDanmaku}
-                          onChange={(e) =>
-                            handleDisableAutoLoadDanmakuToggle(e.target.checked)
-                          }
-                        />
-                        <div className='w-11 h-6 bg-gray-300 rounded-full peer-checked:bg-green-500 transition-colors dark:bg-gray-600'></div>
-                        <div className='absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5'></div>
-                      </div>
-                    </label>
-                  </div>
-
-                  {/* 下集弹幕预加载 */}
-                  <div className='flex items-center justify-between'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        下集弹幕预加载
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        播放进度达到90%时，自动预加载下一集弹幕
-                      </p>
-                    </div>
-                    <label className='flex items-center cursor-pointer'>
-                      <div className='relative'>
-                        <input
-                          type='checkbox'
-                          className='sr-only peer'
-                          checked={nextEpisodeDanmakuPreload}
-                          onChange={(e) =>
-                            handleNextEpisodeDanmakuPreloadToggle(
-                              e.target.checked
-                            )
-                          }
-                        />
-                        <div className='w-11 h-6 bg-gray-300 rounded-full peer-checked:bg-green-500 transition-colors dark:bg-gray-600'></div>
-                        <div className='absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5'></div>
-                      </div>
-                    </label>
-                  </div>
-
-                  {/* 禁用弹幕热力图 */}
-                  <div className='flex items-center justify-between'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        禁用弹幕热力图
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        开启后不显示弹幕热力图和热力图开关
-                      </p>
-                    </div>
-                    <label className='flex items-center cursor-pointer'>
-                      <div className='relative'>
-                        <input
-                          type='checkbox'
-                          className='sr-only peer'
-                          checked={danmakuHeatmapDisabled}
-                          onChange={(e) =>
-                            handleDanmakuHeatmapDisabledToggle(e.target.checked)
-                          }
-                        />
-                        <div className='w-11 h-6 bg-gray-300 rounded-full peer-checked:bg-green-500 transition-colors dark:bg-gray-600'></div>
-                        <div className='absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5'></div>
-                      </div>
-                    </label>
-                  </div>
-
-                  {/* 弹幕繁简转换 */}
-                  <div className='flex items-center justify-between'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        弹幕繁简转换
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        开启后，拉取弹幕时自动将繁体中文转换为简体中文
-                      </p>
-                    </div>
-                    <label className='flex items-center cursor-pointer'>
-                      <div className='relative'>
-                        <input
-                          type='checkbox'
-                          className='sr-only peer'
-                          checked={danmakuTraditionalToSimplified}
-                          onChange={(e) =>
-                            handleDanmakuTraditionalToSimplifiedToggle(
-                              e.target.checked
-                            )
-                          }
-                        />
-                        <div className='w-11 h-6 bg-gray-300 rounded-full peer-checked:bg-green-500 transition-colors dark:bg-gray-600'></div>
-                        <div className='absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5'></div>
-                      </div>
-                    </label>
-                  </div>
-
-                  {/* 弹幕加载上限 */}
-                  <div className='space-y-2'>
-                    <div className='flex items-center justify-between'>
-                      <span className='text-xs text-gray-600 dark:text-gray-400'>
-                        弹幕加载上限
-                      </span>
-                      <span className='text-xs font-medium text-gray-700 dark:text-gray-300'>
-                        {danmakuMaxCount === 0
-                          ? '无上限'
-                          : `${danmakuMaxCount} 条`}
-                      </span>
-                    </div>
-                    <div className='flex items-center gap-2'>
-                      <input
-                        type='range'
-                        min='0'
-                        max='10000'
-                        step='100'
-                        value={danmakuMaxCount}
-                        onChange={(e) =>
-                          handleDanmakuMaxCountChange(parseInt(e.target.value))
-                        }
-                        className='flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer dark:bg-gray-700'
-                        style={{
-                          background: `linear-gradient(to right, #10b981 0%, #10b981 ${
-                            (danmakuMaxCount / 10000) * 100
-                          }%, #e5e7eb ${
-                            (danmakuMaxCount / 10000) * 100
-                          }%, #e5e7eb 100%)`,
-                        }}
-                      />
-                    </div>
-                    <div
-                      className='relative text-xs text-gray-500 dark:text-gray-400'
-                      style={{ height: '24px' }}
-                    >
-                      <button
-                        onClick={() => handleDanmakuMaxCountChange(0)}
-                        className={`absolute px-2 py-0.5 rounded ${
-                          danmakuMaxCount === 0
-                            ? 'bg-green-500 text-white'
-                            : 'hover:bg-gray-200 dark:hover:bg-gray-700'
-                        }`}
-                        style={{ left: '0%', transform: 'translateX(0%)' }}
-                      >
-                        无上限
-                      </button>
-                      <button
-                        onClick={() => handleDanmakuMaxCountChange(3000)}
-                        className={`absolute px-2 py-0.5 rounded ${
-                          danmakuMaxCount === 3000
-                            ? 'bg-green-500 text-white'
-                            : 'hover:bg-gray-200 dark:hover:bg-gray-700'
-                        }`}
-                        style={{ left: '30%', transform: 'translateX(-50%)' }}
-                      >
-                        3000
-                      </button>
-                      <button
-                        onClick={() => handleDanmakuMaxCountChange(5000)}
-                        className={`absolute px-2 py-0.5 rounded ${
-                          danmakuMaxCount === 5000
-                            ? 'bg-green-500 text-white'
-                            : 'hover:bg-gray-200 dark:hover:bg-gray-700'
-                        }`}
-                        style={{ left: '50%', transform: 'translateX(-50%)' }}
-                      >
-                        5000
-                      </button>
-                      <button
-                        onClick={() => handleDanmakuMaxCountChange(10000)}
-                        className={`absolute px-2 py-0.5 rounded ${
-                          danmakuMaxCount === 10000
-                            ? 'bg-green-500 text-white'
-                            : 'hover:bg-gray-200 dark:hover:bg-gray-700'
-                        }`}
-                        style={{ left: '100%', transform: 'translateX(-100%)' }}
-                      >
-                        10000
-                      </button>
-                    </div>
-                    <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                      限制加载的弹幕数量，减少性能消耗
-                    </p>
-                  </div>
-
-                  {/* 清除弹幕缓存 */}
-                  <div className='space-y-3'>
-                    <div>
-                      <h4 className='text-sm font-medium text-gray-700 dark:text-gray-300'>
-                        弹幕缓存管理
-                      </h4>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        弹幕缓存空间占用：{danmakuCacheUsage}
-                      </p>
-                      <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-                        清除所有已缓存的弹幕数据
-                      </p>
-                    </div>
-                    <button
-                      onClick={handleClearDanmakuCache}
-                      disabled={isClearingCache}
-                      className='w-full px-4 py-2.5 bg-red-500 hover:bg-red-600 disabled:bg-red-400 dark:bg-red-600 dark:hover:bg-red-700 dark:disabled:bg-red-500 text-white text-sm font-medium rounded-lg transition-colors duration-200 shadow-sm hover:shadow-md disabled:cursor-not-allowed flex items-center justify-center gap-2'
-                    >
-                      {isClearingCache ? (
-                        <>
-                          <div className='w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin'></div>
-                          <span>清除中...</span>
-                        </>
-                      ) : (
-                        <>
-                          <svg
-                            className='w-4 h-4'
-                            fill='none'
-                            stroke='currentColor'
-                            viewBox='0 0 24 24'
-                          >
-                            <path
-                              strokeLinecap='round'
-                              strokeLinejoin='round'
-                              strokeWidth={2}
-                              d='M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16'
-                            />
-                          </svg>
-                          <span>清除弹幕缓存</span>
-                        </>
-                      )}
-                    </button>
-
-                    {/* 成功/失败提示 */}
-                    {clearCacheMessage && (
-                      <div
-                        className={`text-sm p-3 rounded-lg border ${
-                          clearCacheMessage.includes('成功')
-                            ? 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-700 dark:text-green-300'
-                            : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-                        }`}
-                      >
-                        {clearCacheMessage}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+            </section>
 
             {/* 首页设置 */}
-            <div className='border border-gray-200 dark:border-gray-700 rounded-lg overflow-visible'>
-              <button
-                onClick={() => setIsHomepageSectionOpen(!isHomepageSectionOpen)}
-                className='w-full px-3 py-2.5 md:px-4 md:py-3 bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-750 transition-colors flex items-center justify-between'
-              >
-                <div className='flex items-center gap-2'>
-                  <Home className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                  <h3 className='text-base font-semibold text-gray-800 dark:text-gray-200'>
-                    首页设置
-                  </h3>
-                </div>
-                {isHomepageSectionOpen ? (
-                  <ChevronUp className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                ) : (
-                  <ChevronDown className='w-5 h-5 text-gray-600 dark:text-gray-400' />
-                )}
-              </button>
-              {isHomepageSectionOpen && (
+            <section className='samtv-settings-section' hidden={settingsTab !== 'home'}>
+              <h3 className='samtv-settings-section-title'>首页设置</h3>
+              {settingsTab === 'home' && (
                 <div className='p-3 md:p-4 space-y-4 md:space-y-6'>
                   <div>
                     <p className='text-xs text-gray-500 dark:text-gray-400 mb-3'>
@@ -5454,14 +4013,8 @@ export const UserMenu: React.FC = () => {
                   </div>
                 </div>
               )}
+            </section>
             </div>
-          </div>
-
-          {/* 底部说明 */}
-          <div className='mt-6 pt-4 border-t border-gray-200 dark:border-gray-700'>
-            <p className='text-xs text-gray-500 dark:text-gray-400 text-center'>
-              这些设置保存在本地浏览器中
-            </p>
           </div>
         </div>
       </div>
@@ -5562,223 +4115,6 @@ export const UserMenu: React.FC = () => {
             </button>
           </div>
 
-          <div className='mb-5 grid grid-cols-3 rounded-2xl bg-slate-100 p-1 dark:bg-white/10'>
-            {[
-              { key: 'tvbox' as const, label: 'TVBox 订阅', icon: Rss },
-              { key: 'orion' as const, label: 'OrionTV', icon: Download },
-              { key: 'web' as const, label: 'Web 电视', icon: Monitor },
-            ].map((item) => {
-              const Icon = item.icon;
-              const active = tvAccessTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type='button'
-                  onClick={() => {
-                    setTvAccessTab(item.key);
-                    if (item.key !== 'web') closeTvQrScanner();
-                  }}
-                  className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl px-3 py-3 text-sm font-black transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500/70 ${
-                    active
-                      ? 'bg-white text-slate-950 shadow-sm dark:bg-slate-950 dark:text-white'
-                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  <Icon className='h-4 w-4' />
-                  <span className='hidden sm:inline'>{item.label}</span>
-                  <span className='sm:hidden'>{item.key === 'tvbox' ? 'TVBox' : item.key === 'orion' ? 'Orion' : 'Web'}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {tvAccessTab === 'tvbox' && (
-            <section className='rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-white/10 dark:bg-white/[0.04]'>
-              <div className='flex items-center justify-between gap-3'>
-                <div className='flex items-center gap-3'>
-                  <div className='flex h-11 w-11 items-center justify-center rounded-2xl bg-green-500 text-white shadow-lg shadow-green-500/25'>
-                    <Rss className='h-5 w-5' />
-                  </div>
-                  <div>
-                    <h4 className='text-lg font-black text-slate-900 dark:text-slate-100'>
-                      TVBox 订阅
-                    </h4>
-                    <p className='mt-1 text-sm text-slate-600 dark:text-slate-400'>
-                      复制订阅链接到 TVBox 使用
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                    subscribeEnabled
-                      ? 'bg-green-500/10 text-green-600 dark:text-green-400'
-                      : 'bg-slate-200 text-slate-500 dark:bg-white/10 dark:text-slate-400'
-                  }`}
-                >
-                  {subscribeEnabled ? '已启用' : '未启用'}
-                </span>
-              </div>
-
-              {!subscribeEnabled ? (
-                <div className='mt-5 rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-3 text-sm font-semibold text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-slate-400'>
-                  TVBox 订阅功能未启用
-                </div>
-              ) : isLoadingSubscribeUrl ? (
-                <div className='mt-5 space-y-3'>
-                  <div className='h-14 animate-pulse rounded-xl bg-slate-200 dark:bg-white/10' />
-                  <div className='h-14 animate-pulse rounded-xl bg-slate-200 dark:bg-white/10' />
-                  <div className='h-10 animate-pulse rounded-xl bg-slate-200 dark:bg-white/10' />
-                </div>
-              ) : (
-                <div className='mt-5 space-y-4'>
-                  <div className='grid gap-3 sm:grid-cols-2'>
-                    <button
-                      type='button'
-                      onClick={() => setSubscribeAdFilterEnabled((prev) => !prev)}
-                      className='flex w-full cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-green-400 dark:border-white/10 dark:bg-slate-900/70'
-                    >
-                      <div>
-                        <div className='text-sm font-bold text-slate-800 dark:text-slate-200'>去广告</div>
-                        <div className='mt-1 text-xs text-slate-500 dark:text-slate-400'>开启后通过代理处理播放链接</div>
-                      </div>
-                      <span className={`h-5 w-9 rounded-full p-0.5 transition ${subscribeAdFilterEnabled ? 'bg-green-500' : 'bg-slate-300 dark:bg-slate-700'}`}>
-                        <span className={`block h-4 w-4 rounded-full bg-white transition ${subscribeAdFilterEnabled ? 'translate-x-4' : ''}`} />
-                      </span>
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => setSubscribeYellowFilterEnabled((prev) => !prev)}
-                      className='flex w-full cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-yellow-400 dark:border-white/10 dark:bg-slate-900/70'
-                    >
-                      <div>
-                        <div className='text-sm font-bold text-slate-800 dark:text-slate-200'>黄色过滤</div>
-                        <div className='mt-1 text-xs text-slate-500 dark:text-slate-400'>过滤代理搜索中的黄色内容</div>
-                      </div>
-                      <span className={`h-5 w-9 rounded-full p-0.5 transition ${subscribeYellowFilterEnabled ? 'bg-yellow-500' : 'bg-slate-300 dark:bg-slate-700'}`}>
-                        <span className={`block h-4 w-4 rounded-full bg-white transition ${subscribeYellowFilterEnabled ? 'translate-x-4' : ''}`} />
-                      </span>
-                    </button>
-                    <button
-                      type='button'
-                      role='switch'
-                      aria-checked={subscribeIncludeTVBoxEnabled}
-                      onClick={() => {
-                        setSubscribeIncludeTVBoxEnabled((prev) => !prev);
-                        setCopySuccess(false);
-                      }}
-                      className='flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-green-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-500 dark:border-white/10 dark:bg-slate-900/70 sm:col-span-2'
-                    >
-                      <div>
-                        <div className='text-sm font-bold text-slate-800 dark:text-slate-200'>加入 TVBox 源</div>
-                        <div className='mt-1 text-xs text-slate-500 dark:text-slate-400'>开启后返回原有源与 TVBox 桥接源的多仓订阅</div>
-                      </div>
-                      <span aria-hidden='true' className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${subscribeIncludeTVBoxEnabled ? 'bg-green-500' : 'bg-slate-300 dark:bg-slate-700'}`}>
-                        <span className={`block h-4 w-4 rounded-full bg-white transition ${subscribeIncludeTVBoxEnabled ? 'translate-x-4' : ''}`} />
-                      </span>
-                    </button>
-                  </div>
-
-                  <div>
-                    <h4 className='mb-2 text-sm font-medium text-slate-700 dark:text-slate-300'>
-                      订阅链接
-                    </h4>
-                    <div className='flex gap-2'>
-                      <input
-                        type='text'
-                        className='min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:ring-2 focus:ring-green-500 dark:border-white/10 dark:bg-slate-900 dark:text-slate-200'
-                        value={subscribeUrl}
-                        readOnly
-                      />
-                      <button
-                        onClick={handleCopySubscribeUrl}
-                        className='inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-green-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-green-700'
-                      >
-                        <Copy className='h-4 w-4' />
-                        {copySuccess ? '已复制' : '复制'}
-                      </button>
-                    </div>
-                    {(subscribeAdFilterEnabled || subscribeYellowFilterEnabled) && (
-                      <p className='mt-2 rounded-xl border border-yellow-400/25 bg-yellow-400/10 px-3 py-2 text-xs font-semibold text-yellow-700 dark:text-yellow-300'>
-                        💡 代理模式已开启，某些源可能因为区域或兼容问题无法播放
-                      </p>
-                    )}
-                  </div>
-
-                  <div className='pt-1'>
-                    <button
-                      onClick={handleResetToken}
-                      disabled={isResettingToken}
-                      className='w-full cursor-pointer rounded-xl bg-red-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60'
-                    >
-                      {isResettingToken ? '重置中...' : '重置订阅Token'}
-                    </button>
-                    <p className='mt-2 text-center text-xs text-slate-500 dark:text-slate-400'>
-                      ⚠️ 重置后旧链接将失效
-                    </p>
-                    <p id='tvbox-token-message' className='hidden text-center text-xs'></p>
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
-
-          {tvAccessTab === 'orion' && (
-            <section className='rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-white/10 dark:bg-white/[0.04]'>
-              <div className='flex items-center gap-3'>
-                <img
-                  src='/icons/OrionTV.png'
-                  alt='OrionTV'
-                  className='h-11 w-11 rounded-2xl object-cover shadow-lg shadow-indigo-500/20'
-                />
-                <div>
-                  <h4 className='text-lg font-black text-slate-900 dark:text-slate-100'>
-                    OrionTV
-                  </h4>
-                  <p className='mt-1 text-sm text-slate-600 dark:text-slate-400'>
-                    Android TV 专用客户端
-                  </p>
-                </div>
-              </div>
-              <p className='mt-5 text-sm leading-6 text-slate-600 dark:text-slate-400'>
-                可直接作为 MoonTV Plus 电视端使用，适合安装到 Android TV / 电视盒子。
-              </p>
-              <div className='mt-5'>
-                <h5 className='mb-2 text-sm font-bold text-slate-700 dark:text-slate-300'>
-                  Base URL
-                </h5>
-                <div className='flex gap-2'>
-                  <input
-                    type='text'
-                    readOnly
-                    value={typeof window !== 'undefined' ? window.location.origin : ''}
-                    className='min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-200'
-                  />
-                  <button
-                    type='button'
-                    onClick={handleCopyOrionBaseUrl}
-                    className='inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-black text-white transition hover:bg-indigo-700'
-                  >
-                    <Copy className='h-4 w-4' />
-                    {orionBaseUrlCopySuccess ? '已复制' : '复制'}
-                  </button>
-                </div>
-                <p className='mt-2 text-xs text-slate-500 dark:text-slate-400'>
-                  在 OrionTV 中填写该地址作为后端服务地址。
-                </p>
-              </div>
-              <a
-                href='https://github.com/mtvpls/OrionTV_Build/tags'
-                target='_blank'
-                rel='noopener noreferrer'
-                className='mt-5 inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-black text-white transition hover:bg-indigo-700'
-              >
-                下载 OrionTV
-                <ExternalLink className='h-4 w-4' />
-              </a>
-            </section>
-          )}
-
-          {tvAccessTab === 'web' && (
             <section className='rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-white/10 dark:bg-white/[0.04]'>
               <div className='flex items-center gap-3'>
                 <div className='flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-500 text-white shadow-lg shadow-rose-500/25'>
@@ -5829,7 +4165,6 @@ export const UserMenu: React.FC = () => {
               </div>
 
             </section>
-          )}
             </>
           )}
         </div>
@@ -5954,378 +4289,14 @@ export const UserMenu: React.FC = () => {
     </>
   );
 
-  // 举报信息弹窗
-  const reportPanel = (
-    <>
-      {/* 背景遮罩 */}
-      <div
-        className='fixed inset-0 bg-black/50 backdrop-blur-sm z-[1002]'
-        onClick={() => setIsReportOpen(false)}
-        onTouchMove={(e) => {
-          e.preventDefault();
-        }}
-        onWheel={(e) => {
-          e.preventDefault();
-        }}
-        style={{
-          touchAction: 'none',
-        }}
-      />
-
-      {/* 举报信息面板 */}
-      <div className='fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg bg-white dark:bg-gray-900 rounded-xl shadow-xl z-[1003] overflow-hidden'>
-        <div
-          className='h-full max-h-[70vh] flex flex-col'
-          data-panel-content
-          onTouchMove={(e) => {
-            e.stopPropagation();
-          }}
-          style={{
-            touchAction: 'auto',
-          }}
-        >
-          {/* 标题栏 */}
-          <div className='flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700'>
-            <h3 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-              耻辱柱
-            </h3>
-            <button
-              onClick={() => setIsReportOpen(false)}
-              className='w-8 h-8 p-1 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors'
-              aria-label='Close'
-            >
-              <X className='w-full h-full' />
-            </button>
-          </div>
-
-          {/* 内容区域 */}
-          <div className='flex-1 overflow-y-auto p-6'>
-            <div className='bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4'>
-              <p className='text-gray-800 dark:text-gray-200 leading-relaxed'>
-                抄袭狗
-                <span className='font-bold text-red-600 dark:text-red-400'>
-                  SzeMeng76
-                </span>
-                毫无廉耻，盯着本项目的commit区，疯狂抄袭。警告亦全当看不见，实为开源界耻辱。
-              </p>
-              <p className='text-gray-800 dark:text-gray-200 leading-relaxed mt-3'>
-                超分，观影室，豆瓣反爬，精确搜索等等等等，直接抄袭，最不要脸的就是，刚更新一版，几小时后直接抄走。
-              </p>
-              <p className='text-gray-800 dark:text-gray-200 leading-relaxed mt-3'>
-                <span className='font-semibold text-red-600 dark:text-red-400'>
-                  2026-02-25：
-                </span>
-                抄袭emby功能
-              </p>
-            </div>
-          </div>
-
-          {/* 底部按钮 */}
-          <div className='p-6 border-t border-gray-200 dark:border-gray-700'>
-            <button
-              onClick={() => setIsReportOpen(false)}
-              className='w-full px-4 py-2.5 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-200 font-medium rounded-lg transition-colors'
-            >
-              我知道了
-            </button>
-          </div>
-        </div>
-      </div>
-    </>
-  );
-
-  // 生态应用面板内容
-  const ecoAppsPanel = (
-    <>
-      {/* 背景遮罩 */}
-      <div
-        className='fixed inset-0 bg-black/50 backdrop-blur-sm z-[1000]'
-        onClick={() => setIsEcoAppsOpen(false)}
-        onTouchMove={(e) => {
-          e.preventDefault();
-        }}
-        onWheel={(e) => {
-          e.preventDefault();
-        }}
-        style={{
-          touchAction: 'none',
-        }}
-      />
-
-      {/* 生态应用面板 */}
-      <div className='fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-2xl bg-white dark:bg-gray-900 rounded-xl shadow-xl z-[1001] overflow-hidden'>
-        <div
-          className='h-full max-h-[85vh] flex flex-col'
-          data-panel-content
-          onTouchMove={(e) => {
-            e.stopPropagation();
-          }}
-          style={{
-            touchAction: 'auto',
-          }}
-        >
-          {/* 标题栏 */}
-          <div className='flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700'>
-            <h3 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-              生态应用
-            </h3>
-            <div className='flex items-center gap-2'>
-              {/* 举报按钮 */}
-              <button
-                onClick={() => setIsReportOpen(true)}
-                className='w-8 h-8 p-1 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors text-lg'
-                aria-label='Report'
-                title='举报抄袭'
-              >
-                🐶
-              </button>
-              {/* 关闭按钮 */}
-              <button
-                onClick={() => setIsEcoAppsOpen(false)}
-                className='w-8 h-8 p-1 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors'
-                aria-label='Close'
-              >
-                <X className='w-full h-full' />
-              </button>
-            </div>
-          </div>
-
-          {/* 应用列表 */}
-          <div className='flex-1 overflow-y-auto p-6'>
-            <div className='grid gap-6 md:grid-cols-1'>
-              {/* MoonTVPlus-PC 客户端 */}
-              <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
-                <div className='flex items-start gap-4'>
-                  <div className='flex-shrink-0 relative'>
-                    <img
-                      src='/logo.png'
-                      alt='MoonTVPlus-PC'
-                      className='w-16 h-16 rounded-xl object-cover'
-                    />
-                    <div className='absolute -bottom-1 -right-1 w-6 h-6 bg-blue-500 rounded-full flex items-center justify-center shadow-lg'>
-                      <Monitor className='w-3.5 h-3.5 text-white' />
-                    </div>
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h4 className='text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2'>
-                      MoonTVPlus-PC客户端
-                    </h4>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mb-3'>
-                      专为Windows开发的客户端，完美支持私人影库mkv视频
-                    </p>
-                    <a
-                      href='https://github.com/mtvpls/MoonTVPlus-PC/releases'
-                      target='_blank'
-                      rel='noopener noreferrer'
-                      className='inline-flex items-center gap-2 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium rounded-lg transition-colors'
-                    >
-                      <Download className='w-4 h-4' />
-                      下载
-                      <ExternalLink className='w-3 h-3' />
-                    </a>
-                  </div>
-                </div>
-              </div>
-
-              {/* Selene 跨平台客户端 */}
-              <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
-                <div className='flex items-start gap-4'>
-                  <div className='flex-shrink-0 relative'>
-                    <img
-                      src='/icons/Selene.png'
-                      alt='Selene'
-                      className='w-16 h-16 rounded-xl object-cover'
-                    />
-                    <span className='absolute -top-1 -right-1 px-1.5 py-0.5 bg-orange-500 text-white text-[10px] font-bold rounded'>
-                      二开
-                    </span>
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h4 className='text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2'>
-                      Selene 跨平台客户端
-                    </h4>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mb-3'>
-                      多平台客户端
-                    </p>
-                    <div className='flex flex-wrap gap-2'>
-                      <a
-                        href='https://github.com/mtvpls/Selene-Build/releases'
-                        target='_blank'
-                        rel='noopener noreferrer'
-                        className='inline-flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white text-sm font-medium rounded-lg transition-colors'
-                      >
-                        <Download className='w-4 h-4' />
-                        下载
-                        <ExternalLink className='w-3 h-3' />
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* OrionTV TV专用客户端 */}
-              <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
-                <div className='flex items-start gap-4'>
-                  <div className='flex-shrink-0 relative'>
-                    <img
-                      src='/icons/OrionTV.png'
-                      alt='OrionTV'
-                      className='w-16 h-16 rounded-xl object-cover'
-                    />
-                    <span className='absolute -top-1 -right-1 px-1.5 py-0.5 bg-orange-500 text-white text-[10px] font-bold rounded'>
-                      二开
-                    </span>
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h4 className='text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2'>
-                      OrionTV TV专用客户端
-                    </h4>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mb-3'>
-                      tv专用
-                    </p>
-                    <a
-                      href='https://github.com/mtvpls/OrionTV_Build/tags'
-                      target='_blank'
-                      rel='noopener noreferrer'
-                      className='inline-flex items-center gap-2 px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-medium rounded-lg transition-colors'
-                    >
-                      <Download className='w-4 h-4' />
-                      下载
-                      <ExternalLink className='w-3 h-3' />
-                    </a>
-                  </div>
-                </div>
-              </div>
-
-              {/* 私人影库转码器 */}
-              <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
-                <div className='flex items-start gap-4'>
-                  <div className='flex-shrink-0 relative'>
-                    <div className='w-16 h-16 rounded-xl bg-amber-500 flex items-center justify-center shadow-sm'>
-                      <RouterIcon className='w-8 h-8 text-white' />
-                    </div>
-                    <span className='absolute -top-1 -right-1 px-1.5 py-0.5 bg-red-500 text-white text-[10px] font-bold rounded'>
-                      MKV转码
-                    </span>
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h4 className='text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2'>
-                      私人影库转码器
-                    </h4>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mb-3'>
-                      为私人影库中的 MKV
-                      视频提供转码播放能力，可解析内封字幕并解决部分视频无音频问题，但通常需要较高的本机性能配置。
-                    </p>
-                    <a
-                      href='https://github.com/mtvpls/moontvplus-transcoder/tags'
-                      target='_blank'
-                      rel='noopener noreferrer'
-                      className='inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium rounded-lg transition-colors'
-                    >
-                      <Download className='w-4 h-4' />
-                      下载
-                      <ExternalLink className='w-3 h-3' />
-                    </a>
-                  </div>
-                </div>
-              </div>
-
-              {/* MoonTVPlus 插件 */}
-              <div className='bg-gray-50 dark:bg-gray-800 rounded-lg p-5 border border-gray-200 dark:border-gray-700'>
-                <div className='flex items-start gap-4'>
-                  <div className='flex-shrink-0 relative'>
-                    <div className='w-16 h-16 rounded-xl bg-purple-500 flex items-center justify-center shadow-sm'>
-                      <Puzzle className='w-8 h-8 text-white' />
-                    </div>
-                    <span className='absolute -top-1 -right-1 px-1.5 py-0.5 bg-purple-600 text-white text-[10px] font-bold rounded'>
-                      插件
-                    </span>
-                  </div>
-                  <div className='flex-1 min-w-0'>
-                    <h4 className='text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2'>
-                      MoonTVPlus 插件
-                    </h4>
-                    <p className='text-sm text-gray-600 dark:text-gray-400 mb-3'>
-                      为 MoonTVPlus
-                      提供增强性功能，目前拥有解决私人影库超分跨域能力
-                    </p>
-                    <a
-                      href='https://github.com/mtvpls/moontvplus-extension/releases'
-                      target='_blank'
-                      rel='noopener noreferrer'
-                      className='inline-flex items-center gap-2 px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors'
-                    >
-                      <Download className='w-4 h-4' />
-                      下载
-                      <ExternalLink className='w-3 h-3' />
-                    </a>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 底部说明 */}
-          <div className='p-6 pt-4 border-t border-gray-200 dark:border-gray-700'>
-            <p className='text-xs text-gray-500 dark:text-gray-400 text-center'>
-              选择适合您设备的客户端下载使用
-            </p>
-          </div>
-        </div>
-      </div>
-    </>
-  );
-
   return (
     <>
-      <div className='relative'>
-        <button
-          onClick={handleMenuClick}
-          className='w-10 h-10 p-2 rounded-full flex items-center justify-center text-gray-600 hover:bg-gray-200/50 dark:text-gray-300 dark:hover:bg-gray-700/50 transition-colors'
-          aria-label='User Menu'
-        >
-          <User className='w-full h-full' />
-        </button>
-        {/* 版本更新红点 */}
-        {updateStatus === UpdateStatus.HAS_UPDATE && (
-          <div className='absolute top-[2px] right-[2px] w-2 h-2 bg-yellow-500 rounded-full'></div>
-        )}
-        {/* 未读通知红点 */}
-        {unreadCount > 0 && (
-          <div className='absolute top-[2px] right-[2px] w-2 h-2 bg-red-500 rounded-full'></div>
-        )}
-      </div>
-
-      {/* 使用 Portal 将菜单面板渲染到 document.body */}
-      {isOpen && mounted && createPortal(menuPanel, document.body)}
-
-      <PersonalCenterPanel
-        isOpen={isProfileCenterOpen}
-        mounted={mounted}
-        onClose={() => setIsProfileCenterOpen(false)}
-        username={currentUsername}
-        roleText={currentRoleText}
-        showRoleBadge={shouldShowRoleBadge}
-        avatarText={avatarText}
-        roleBadgeClassName={roleBadgeClassName}
-        showDeviceManagement={storageType !== 'localstorage'}
-        showChangePassword={showChangePassword}
-        onOpenEmailSettings={() => {
-          setIsProfileCenterOpen(false);
-          setIsEmailSettingsOpen(true);
-          loadEmailSettings();
-        }}
-        onOpenDeviceManagement={() => {
-          setIsProfileCenterOpen(false);
-          setIsDeviceManagementOpen(true);
-          loadDevices();
-        }}
-        onOpenChangePassword={() => {
-          setIsProfileCenterOpen(false);
-          handleChangePassword();
-        }}
-      />
-
+      <button ref={settingsTriggerRef} type='button' onClick={handleSettings}
+        className={`samtv-settings-trigger ${placement === 'sidebar' ? 'samtv-settings-trigger-rail' : 'samtv-settings-trigger-compact'} ${collapsed ? 'is-collapsed' : ''}`}
+        aria-label='设置' aria-haspopup='dialog' aria-expanded={isSettingsOpen} title='设置'>
+        <Settings aria-hidden='true' />
+        {!collapsed && <span>设置</span>}
+      </button>
       {/* 使用 Portal 将设置面板渲染到 document.body */}
       {isSettingsOpen && mounted && createPortal(settingsPanel, document.body)}
 
@@ -6342,36 +4313,11 @@ export const UserMenu: React.FC = () => {
         mounted &&
         createPortal(subscribePanel, document.body)}
 
-      {/* 版本面板 */}
-      <VersionPanel
-        isOpen={isVersionPanelOpen}
-        onClose={() => setIsVersionPanelOpen(false)}
-      />
-
       {/* 离线下载面板 */}
       <OfflineDownloadPanel
         isOpen={isOfflineDownloadPanelOpen}
         onClose={() => setIsOfflineDownloadPanelOpen(false)}
       />
-
-      {/* 使用 Portal 将通知面板渲染到 document.body */}
-      {isNotificationPanelOpen &&
-        mounted &&
-        createPortal(
-          <NotificationPanel
-            isOpen={isNotificationPanelOpen}
-            onOpenNotificationSettings={() => {
-              setIsNotificationPanelOpen(false);
-              setIsEmailSettingsOpen(true);
-              void loadEmailSettings();
-            }}
-            onClose={() => {
-              setIsNotificationPanelOpen(false);
-              // 不需要在这里刷新，NotificationPanel 内部会触发事件
-            }}
-          />,
-          document.body
-        )}
 
       {/* 使用 Portal 将收藏面板渲染到 document.body */}
       {isFavoritesPanelOpen &&
@@ -6395,33 +4341,6 @@ export const UserMenu: React.FC = () => {
           document.body
         )}
 
-      <EmailSettingsPanel
-        isOpen={isEmailSettingsOpen}
-        mounted={mounted}
-        onClose={() => setIsEmailSettingsOpen(false)}
-        userEmail={userEmail}
-        onUserEmailChange={setUserEmail}
-        emailNotifications={emailNotifications}
-        onEmailNotificationsChange={setEmailNotifications}
-        pushNotifications={pushNotifications}
-        onPushNotificationsChange={handlePushNotificationsChange}
-        pushNotificationsSupported={pushNotificationsSupported}
-        pushNotificationsConfigured={pushNotificationsConfigured}
-        pushNotificationsBusy={pushNotificationsBusy}
-        telegramEnabled={telegramEnabled}
-        telegramBound={telegramBound}
-        telegramUsername={telegramUsername}
-        telegramBindCode={telegramBindCode}
-        telegramDeepLink={telegramDeepLink}
-        telegramBindingBusy={telegramBindingBusy}
-        onCreateTelegramBindCode={handleCreateTelegramBindCode}
-        emailSettingsLoading={emailSettingsLoading}
-        emailSettingsSaving={emailSettingsSaving}
-        onSave={handleSaveEmailSettings}
-        statusMessage={emailSettingsMessage}
-        statusType={emailSettingsMessageType}
-      />
-
       <DeviceManagementPanel
         isOpen={isDeviceManagementOpen}
         mounted={mounted}
@@ -6439,12 +4358,6 @@ export const UserMenu: React.FC = () => {
         mounted={mounted}
         onClose={() => setIsTVRemoteOpen(false)}
       />
-
-      {/* 使用 Portal 将生态应用面板渲染到 document.body */}
-      {isEcoAppsOpen && mounted && createPortal(ecoAppsPanel, document.body)}
-
-      {/* 使用 Portal 将举报信息面板渲染到 document.body */}
-      {isReportOpen && mounted && createPortal(reportPanel, document.body)}
 
       {/* 确认对话框 */}
       {confirmDialog.isOpen &&
