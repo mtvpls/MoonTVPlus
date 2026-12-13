@@ -2,7 +2,7 @@
 
 import TVCinemaHero from '@/components/tv/TVCinemaHero';
 import { loadCinemaSections } from '@/lib/tv-cinema.client';
-import { HOME_CINEMA_KEYS } from '@/lib/tv-cinema-catalogue';
+import { HOME_CINEMA_KEYS, cinemaCatalogue } from '@/lib/tv-cinema-catalogue';
 
 import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -144,6 +144,7 @@ export default function TVHomeClient() {
     );
     let refreshing = false;
     const cached = readHomeCache();
+    let memoryRows = cached;
     if (cached.length) {
       setSections(cached);
       setLoading(false);
@@ -151,10 +152,15 @@ export default function TVHomeClient() {
     async function load() {
       if (refreshing) return;
       refreshing = true;
+      const prior = memoryRows.filter(row => typeof row.updatedAt === 'number' && Date.now() - row.updatedAt < 7 * 86400000);
+      const due = HOME_CINEMA_KEYS.filter(key => {
+        const row = prior.find(s => s.category === key);
+        return !row || Date.now() - (row.updatedAt || 0) >= (cinemaCatalogue(key)?.ttl || 3600) * 1000;
+      });
       const [records, favorites, recommendations] = await Promise.all([
         getAllPlayRecords().catch(() => ({})),
         getAllFavorites().catch(() => ({})),
-        loadCinemaSections(HOME_CINEMA_KEYS),
+        loadCinemaSections(due),
       ]);
       if (!alive) return;
 
@@ -169,13 +175,19 @@ export default function TVHomeClient() {
         { title: '我的收藏', items: favoriteItems },
       ].filter(section => section.items.length > 0);
       // Merge by category, retaining original data timestamps on failures.
-      const prior = readHomeCache();
       const publicSections = HOME_CINEMA_KEYS.flatMap(key => {
         const row = recommendations.find(s => s.category === key) || prior.find(s => s.category === key);
         return row ? [row] : [];
       });
-      setSections([...next, ...publicSections]);
-      setCatalogueUnavailable(recommendations.length === 0);
+      memoryRows = publicSections;
+      const focusedCategory = document.activeElement?.closest('[data-tv-cinema-category]')?.getAttribute('data-tv-cinema-category');
+      setSections(current => [
+        ...next,
+        ...publicSections.map(row => row.category === focusedCategory
+          ? current.find(old => old.category === row.category) || row
+          : row),
+      ]);
+      setCatalogueUnavailable(publicSections.length === 0);
       try {
         if (publicSections.length) localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
           at: Date.now(), sections: publicSections
