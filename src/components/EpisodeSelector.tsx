@@ -350,12 +350,14 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   onUploadDanmaku,
   onDanmakuEpisodesLoaded,
   isRoomMember = false,
-  useLightTextOnBackdrop = false,
+  useLightTextOnBackdrop: prefersLightTextOnBackdrop = false,
   episodeFilterConfig = null,
   onFilterConfigUpdate,
   onShowToast,
 }) => {
   const router = useRouter();
+  const { resolvedTheme } = useTheme();
+  const useLightTextOnBackdrop = prefersLightTextOnBackdrop && resolvedTheme === 'dark';
   const mutedTextClass = useLightTextOnBackdrop
     ? 'text-white/80'
     : 'text-gray-600 dark:text-gray-300';
@@ -1483,7 +1485,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   }, [showEpisodeMenu]);
 
   return (
-    <div className='md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
+    <div className='fouru-source-panel md:ml-2 px-4 py-0 h-full rounded-xl bg-black/10 dark:bg-white/5 flex flex-col border border-white/0 dark:border-white/30 overflow-hidden'>
       {/* 主要的 Tab 切换 - 无缝融入设计 */}
       <div className='flex mb-1 -mx-6 flex-shrink-0'>
         {/* 选集选项卡 */}
@@ -1844,7 +1846,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                           {/* 标题和分辨率 - 顶部 */}
                           <div className='flex items-start justify-between gap-3 h-6'>
                             <div className='flex-1 min-w-0 relative group/title'>
-                              <h3 className={`font-medium text-base truncate ${sourceTitleClass} leading-none`}>
+                              <h3 className={`fouru-source-title font-medium text-base truncate ${sourceTitleClass} leading-none`}>
                                 {source.title}
                               </h3>
                               {/* 标题级别的 tooltip - 第一个元素不显示 */}
@@ -1912,7 +1914,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
                           {/* 源名称和集数信息 - 垂直居中 */}
                           <div className='flex min-w-0 items-center justify-between gap-2'>
-                            <span title={source.source_name} className={`min-w-0 truncate text-xs px-2 py-1 border rounded ${sourcePillTextClass} ${
+                            <span title={source.source_name} className={`fouru-source-pill min-w-0 truncate text-xs px-2 py-1 border rounded ${sourcePillTextClass} ${
                               source.source === 'xiaoya' ? 'border-blue-500' : isNetdiskSource(source.source) ? 'border-purple-500' : source.source === 'openlist' || source.source === 'emby' || source.source?.startsWith('emby_')
                            ? 'border-yellow-500'
                                 : isTVBoxBridgeSource(source.source) ? 'border-cyan-500'
