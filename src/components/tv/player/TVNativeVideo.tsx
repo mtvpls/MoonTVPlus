@@ -1,6 +1,7 @@
 'use client';
 
-import { Pause, Play } from 'lucide-react';
+import { Pause } from 'lucide-react';
+import { getTVMediaAction } from '@/lib/tv-remote-core';
 import BrandLoader from '@/components/BrandLoader';
 import { getCompatibleNativeHlsUrl, getTVHlsJsPlaybackUrl } from '@/lib/native-hls-compat';
 import { useEffect, useRef, useState } from 'react';
@@ -80,7 +81,9 @@ export default function TVNativeVideo({
   const bufferingStateRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [buffering, setBuffering] = useState(false);
-  const [playing, setPlaying] = useState(false);
+  const [pausedByUser, setPausedByUser] = useState(false);
+  const userPauseRef = useRef(false);
+  const lastCommandRef = useRef(command);
   const [error, setError] = useState('');
 
   // 后台配的自定义去广告代码（和 /play、/duanju/play 共用同一份缓存）
@@ -130,7 +133,8 @@ export default function TVNativeVideo({
     setBuffering(false);
     onBufferingChangeRef.current?.(false);
     setError('');
-    setPlaying(false);
+    userPauseRef.current = false;
+    setPausedByUser(false);
 
     const cleanup = () => {
       if (videoEl.hls) {
@@ -146,6 +150,7 @@ export default function TVNativeVideo({
     };
 
     const playSafely = () => {
+      if (userPauseRef.current) return;
       videoEl.play().catch(() => {
         // 浏览器阻止自动播放时，等待用户按 OK/点击播放
       });
@@ -224,7 +229,7 @@ export default function TVNativeVideo({
       clearStartupTimer();
       clearBuffering();
       setLoading(false);
-      setPlaying(false);
+      setPausedByUser(userPauseRef.current);
       setError(message);
       // Stop any pending media loads after reporting the terminal failure.
       cleanup();
@@ -389,18 +394,20 @@ export default function TVNativeVideo({
     };
     const onPlay = () => {
       if (terminalFailure || switchingEngine) return;
-      setPlaying(true);
+      userPauseRef.current = false;
+      setPausedByUser(false);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
     };
     const onPlaying = () => {
       if (terminalFailure || switchingEngine) return;
-      setPlaying(true);
+      userPauseRef.current = false;
+      setPausedByUser(false);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
     };
     const onPause = () => {
-      setPlaying(false);
+      setPausedByUser(userPauseRef.current && !videoEl.ended);
       clearBuffering();
       onPlayingChangeRef.current?.(false);
     };
@@ -457,17 +464,49 @@ export default function TVNativeVideo({
     if (video) video.playbackRate = playbackRate;
   }, [playbackRate]);
 
-  const toggle = () => {
+  const mediaAction = (action: 'play' | 'pause' | 'toggle') => {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) video.play().catch(() => undefined);
-    else video.pause();
+    const pause = action === 'pause' || (action === 'toggle' && !video.paused);
+    if (pause) {
+      userPauseRef.current = true;
+      video.pause();
+      setPausedByUser(true);
+    } else {
+      userPauseRef.current = false;
+      setPausedByUser(false);
+      video.play().catch(() => {
+        if (video.paused && !video.ended) {
+          userPauseRef.current = true;
+          setPausedByUser(true);
+        }
+      });
+    }
   };
+  const toggle = () => mediaAction('toggle');
 
   useEffect(() => {
-    if (command) toggle();
+    if (command === lastCommandRef.current) return;
+    lastCommandRef.current = command;
+    if (command !== undefined) toggle();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [command]);
+
+  useEffect(() => {
+    const onMediaKey = (event: KeyboardEvent) => {
+      const action = getTVMediaAction(event);
+      if (!action || event.defaultPrevented) return;
+      if (!videoRef.current?.closest('[data-tv-player-root]')) return;
+      if (document.querySelector('[data-tv-player-alert]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) mediaAction(action);
+    };
+    window.addEventListener('keydown', onMediaKey, true);
+    return () => window.removeEventListener('keydown', onMediaKey, true);
+    // mediaAction uses only the stable video ref and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className={`relative h-full w-full bg-black ${className}`}>
@@ -481,7 +520,7 @@ export default function TVNativeVideo({
         onClick={toggle}
         aria-label={title || 'TV 视频播放器'}
       />
-      {(loading || buffering) && (
+      {!pausedByUser && (loading || buffering) && (
         <div
           className='pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-white'
         >
@@ -496,23 +535,14 @@ export default function TVNativeVideo({
           {error}
         </div>
       )}
-      <button
-        data-tv-player-control
-        type='button'
-        onClick={toggle}
-        className='tv-focusable absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-2xl bg-[#19191b]/80 text-white opacity-0 outline-none transition-opacity duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none hover:opacity-100 focus:opacity-100'
-        aria-label={playing ? '暂停' : '播放'}
-      >
-        {playing ? (
-          <Pause strokeWidth={1.5} aria-hidden='true' className='h-6 w-6' />
-        ) : (
-          <Play
-            strokeWidth={1.5}
-            aria-hidden='true'
-            className='h-6 w-6 fill-current'
-          />
-        )}
-      </button>
+      {pausedByUser && !error && (
+        <div role='status' aria-label='已暂停' className='pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 bg-black/20 text-white'>
+          <div className='tv-pause-symbol flex items-center justify-center rounded-full border border-white/25 bg-black/65'>
+            <Pause aria-hidden='true' className='h-1/2 w-1/2 fill-current' strokeWidth={2} />
+          </div>
+          <span className='rounded-lg bg-black/65 px-5 py-2 text-2xl font-semibold'>已暂停</span>
+        </div>
+      )}
     </div>
   );
 }
