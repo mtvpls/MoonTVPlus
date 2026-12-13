@@ -1332,3 +1332,7 @@ html.fourutv-ten-foot .tv-pause-symbol { width: clamp(88px, 12vh, 144px); height
 @media (prefers-reduced-motion: reduce) {
   html.fourutv-ten-foot .cinema-nav-icon { transition: none; }
 }
+
+html.fourutv-ten-foot [data-tv-player-control] button > svg,
+html.fourutv-ten-foot button[data-tv-player-control] > svg,
+html.fourutv-ten-foot [data-tv-live-control] button > svg { min-width: 24px; min-height: 24px; }
