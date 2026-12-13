@@ -19,7 +19,6 @@ import {
 import { TVCardMenuHandler } from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
 import TVRecordMenu from '@/components/tv/TVRecordMenu';
-import TVHistoryCleanup from '@/components/tv/TVHistoryCleanup';
 import TVRow from '@/components/tv/TVRow';
 import { TVItem, TVSection } from '@/components/tv/types';
 
@@ -120,19 +119,46 @@ export default function TVHomeClient() {
   }, []);
   useEffect(() => () => { if (previewTimer.current !== null) window.clearTimeout(previewTimer.current); }, []);
   const lastRefresh = useRef(0);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const historyTrigger = useRef<HTMLButtonElement | null>(null);
-  const openHistory = useCallback((trigger: HTMLButtonElement) => {
-    historyTrigger.current = trigger;
-    setHistoryOpen(true);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const clearingHistoryRef = useRef(false);
+  const [historyNotice, setHistoryNotice] = useState('');
+  const historyNoticeTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (historyNoticeTimer.current !== null) window.clearTimeout(historyNoticeTimer.current);
   }, []);
-  const closeHistory = useCallback(() => {
-    setHistoryOpen(false);
-    window.requestAnimationFrame(() => {
-      const target = historyTrigger.current?.isConnected ? historyTrigger.current : document.querySelector<HTMLElement>('[data-tv-focus-id="cinema-clean-history"]');
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
-    });
+
+  const clearRecentHistory = useCallback(async (trigger: HTMLButtonElement) => {
+    if (clearingHistoryRef.current) return;
+    clearingHistoryRef.current = true;
+    setClearingHistory(true);
+    let notice = '';
+    try {
+      const records = await getAllPlayRecords();
+      const keys = Object.entries(records)
+        .sort((a, b) => (b[1].save_time || 0) - (a[1].save_time || 0))
+        .slice(0, 20)
+        .map(([id]) => id);
+      if (keys.length) {
+        await deletePlayRecords(keys);
+        notice = '已清理 ' + keys.length + ' 条最近播放记录';
+      } else {
+        notice = '没有需要清理的播放记录';
+      }
+    } catch {
+      notice = '清理失败，请稍后重试';
+    } finally {
+      clearingHistoryRef.current = false;
+      setClearingHistory(false);
+      setHistoryNotice(notice);
+      if (historyNoticeTimer.current !== null) window.clearTimeout(historyNoticeTimer.current);
+      historyNoticeTimer.current = window.setTimeout(() => setHistoryNotice(''), 3500);
+      window.requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body && document.activeElement !== trigger) return;
+        const target = trigger.isConnected ? trigger : document.querySelector<HTMLElement>('[data-tv-focus-id="cinema-clean-history"]');
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+      });
+    }
   }, []);
   const [recordMenu, setRecordMenu] = useState<{
     item: TVItem;
@@ -297,7 +323,7 @@ export default function TVHomeClient() {
   const featured = preview || sections.find(s => s.category)?.items.find(item => item.backdrop);
   return (
     <TVLayout>
-      <TVCinemaHero item={featured} onCleanHistory={openHistory} />
+      <TVCinemaHero item={featured} onCleanHistory={clearRecentHistory} clearingHistory={clearingHistory} />
       {catalogueUnavailable && <p role='status' className='mt-4 text-sm text-neutral-400'>TMDB 暂时不可用，请检查后台 TMDB API 配置；如有缓存则继续显示。</p>}
       {loading ? (
         <div
@@ -324,7 +350,8 @@ export default function TVHomeClient() {
             key={section.title}
             section={section}
             onPreview={onPreview}
-            onCleanHistory={section.title === '继续观看' ? openHistory : undefined}
+            onCleanHistory={section.title === '继续观看' ? clearRecentHistory : undefined}
+            clearingHistory={clearingHistory}
             onItemMenu={
               section.title === '继续观看' ? openRecordMenu : undefined
             }
@@ -332,7 +359,7 @@ export default function TVHomeClient() {
         ))
       )}
       <p className='mt-12 text-sm text-neutral-400'>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
-      {historyOpen && <TVHistoryCleanup onClose={closeHistory} />}
+      {historyNotice && <div role='status' className='pointer-events-none fixed bottom-8 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-white/15 bg-[#202731]/95 px-6 py-3 text-xl font-medium text-white shadow-xl'>{historyNotice}</div>}
       {recordMenu && (
         <TVRecordMenu
           key={recordMenu.item.id}
