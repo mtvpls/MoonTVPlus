@@ -2,6 +2,7 @@
 
 import { Pause, Play } from 'lucide-react';
 import BrandLoader from '@/components/BrandLoader';
+import { getCompatibleNativeHlsUrl } from '@/lib/native-hls-compat';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -176,6 +177,13 @@ export default function TVNativeVideo({
     // VOD manifest on the existing server endpoint, without proxying media.
     // Preserve private library, bridge, live and existing full-proxy paths.
     function nativePlaybackUrl() {
+      if (!live && getSourceType(url, sourceType) === 'm3u8') {
+        const compatibleUrl = getCompatibleNativeHlsUrl(
+          url, adFilterSource, window.location.origin, adFilterEnabled,
+          process.env.NEXT_PUBLIC_PROXY_M3U8_TOKEN || ''
+        );
+        if (compatibleUrl) return compatibleUrl;
+      }
       if (adFilterEnabled && !live && url.startsWith('/api/proxy/vod/m3u8?')) {
         return `${url}&adblock=true`;
       }
@@ -295,7 +303,14 @@ export default function TVNativeVideo({
     const onError = () => {
       setLoading(false);
       clearBuffering();
-      setError('视频加载失败，请尝试切换线路或频道');
+      const compatibleUrl = !live && getCompatibleNativeHlsUrl(
+        url, adFilterSource, window.location.origin, adFilterEnabled
+      );
+      const code = videoEl.error?.code;
+      if (compatibleUrl) console.warn('[TVNativeVideo] HLS playback error', { code, message: videoEl.error?.message });
+      setError(compatibleUrl && code
+        ? `视频加载失败 (MEDIA_ERR ${code})，请尝试切换线路`
+        : '视频加载失败，请尝试切换线路或频道');
       onPlaybackErrorRef.current?.();
     };
     const onTimeUpdate = () => {
