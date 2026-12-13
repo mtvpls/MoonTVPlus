@@ -3,6 +3,25 @@ import { hasTVStorage,tvStorageKind,readTVState,writeTVState,type Snapshot,type 
 
 const API='https://open-api-drive.quark.cn';
 const BROKER='https://api.extscreen.com/quarkdrive/token';
+// Public interoperability profile documented by OpenList QuarkTV and OpenList-Worker.
+// These application-level protocol parameters are not user credentials.
+// Account access still requires explicit QR authorization; no device limits are bypassed.
+// See docs/quark-tv.md for the source references and compatibility limitations.
+const TV_COMPAT={clientId:"d3194e61504e493eb6222857bccfed94",signKey:"kw2dvtd7p4t3pjl2d9ed9yc8yej8kw2d",appVer:"1.8.2.2",channel:"GENERAL"};
+function isCompatibilityProfile(state:TVState){
+  return state.clientId===TV_COMPAT.clientId&&state.signKey===TV_COMPAT.signKey;
+}
+function deviceQuery(state:TVState):Record<string,string>{
+  const base={device_id:state.deviceId,platform:'tv'};
+  if(!isCompatibilityProfile(state))return base;
+  return {...base,app_ver:TV_COMPAT.appVer,channel:TV_COMPAT.channel,device_brand:'Xiaomi',device_name:'M2004J7AC',device_model:'M2004J7AC',build_device:'M2004J7AC',build_product:'M2004J7AC',device_gpu:'Adreno (TM) 550',activity_rect:'{}'};
+}
+function requestId(state:TVState,tm:string){
+  return isCompatibilityProfile(state)?createHash('md5').update(state.deviceId+tm).digest('hex'):randomUUID();
+}
+function compatibilityState():TVState{
+  return {enabled:false,clientId:TV_COMPAT.clientId,signKey:TV_COMPAT.signKey,deviceId:randomUUID().replace(/-/g,'')};
+}
 const VIDEO = /\.(mp4|mkv|avi|m3u8|flv|ts|mov|wmv|webm|m4v|rmvb|mpg|mpeg|3gp|m2ts|vob)$/i;
 type TVResponse={status?:number;errno?:number;data?:unknown;qr_data?:string;query_token?:string;code?:string};
 function legacy():TVState{
@@ -12,7 +31,8 @@ async function current(){const stored=await readTVState();return {stored,state:s
 export async function quarkTVStatus(){
   const {state}=await current();
   const configured=Boolean(state.clientId&&state.signKey&&state.deviceId);
-  return {enabled:state.enabled,configured:configured&&Boolean(state.accessToken||state.refreshToken),clientConfigured:configured,authorized:Boolean(state.accessToken||state.refreshToken),pending:Boolean(state.queryToken&&(state.pendingUntil||0)>Date.now()),storageAvailable:hasTVStorage(),storageKind:tvStorageKind(),deviceId:state.deviceId||'',missing:[] as string[]};
+  const compatibilityAvailable=!state.clientId&&!state.signKey;
+  return {enabled:state.enabled,configured:configured&&Boolean(state.accessToken||state.refreshToken),clientConfigured:configured,compatibilityAvailable,profile:configured?(isCompatibilityProfile(state)?'compatibility':'custom'):compatibilityAvailable?'compatibility':'custom',authorized:Boolean(state.accessToken||state.refreshToken),pending:Boolean(state.queryToken&&(state.pendingUntil||0)>Date.now()),storageAvailable:hasTVStorage(),storageKind:tvStorageKind(),deviceId:state.deviceId||'',missing:[] as string[]};
 }
 function validInput(s:unknown,max:number):s is string{return typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/[\x00-\x1f\x7f]/.test(s);}
 export async function configureTV(clientId:unknown,signKey:unknown){
@@ -39,8 +59,8 @@ async function signedRequest(state:TVState,path:string,query:Record<string,strin
   if(!state.clientId||!state.signKey||!state.deviceId)throw Error('TV_MODE_NOT_CONFIGURED');
   const tm=String(Date.now());
   const sign=createHash('sha256').update('GET&'+path+'&'+tm+'&'+state.signKey).digest('hex');
-  const qs=new URLSearchParams({...query,req_id:randomUUID(),access_token:state.accessToken||'',device_id:state.deviceId,platform:'tv'});
-  const data=await json(API+path+'?'+qs.toString(),{headers:{Accept:'application/json','x-pan-tm':tm,'x-pan-token':sign,'x-pan-client-id':state.clientId}}) as TVResponse;
+  const qs=new URLSearchParams({...query,req_id:requestId(state,tm),access_token:state.accessToken||'',...deviceQuery(state)});
+  const data=await json(API+path+'?'+qs.toString(),{headers:{Accept:'application/json','x-pan-tm':tm,'x-pan-token':sign,'x-pan-client-id':state.clientId,...(isCompatibilityProfile(state)?{'User-Agent':'Mozilla/5.0 (Linux; U; Android 13; zh-cn; M2004J7AC Build/UKQ1.231108.001) AppleWebKit/533.1 (KHTML, like Gecko) Mobile Safari/533.1'}:{})}}) as TVResponse;
   if(!pending){
     if(data.errno===10001||data.errno===11001)throw Error('TV_AUTH_REJECTED');
     if((data.errno!==undefined&&data.errno!==0)||(data.status!==undefined&&data.status>=400))throw Error('TV_API_FAILED');
@@ -49,7 +69,7 @@ async function signedRequest(state:TVState,path:string,query:Record<string,strin
 }
 async function exchange(state:TVState,value:string,refresh:boolean){
   // Use only HTTPS, reject redirects; never forward account tokens over plaintext.
-  const body={req_id:randomUUID(),client_id:state.clientId,device_id:state.deviceId,platform:'tv',...(refresh?{refresh_token:value}:{code:value})};
+  const body={req_id:requestId(state,String(Date.now())),...deviceQuery(state),...(!isCompatibilityProfile(state)?{client_id:state.clientId}:{}),...(refresh?{refresh_token:value}:{code:value})};
   const result=await json(BROKER,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}) as {code?:number;data?:{access_token?:string;refresh_token?:string;expires_in?:number}};
   const data=result.data;
   if(result.code!==200||!data||!validInput(data.access_token,8192))throw Error('TV_AUTH_REJECTED');
@@ -59,7 +79,16 @@ async function exchange(state:TVState,value:string,refresh:boolean){
   return {...state,accessToken:data.access_token,refreshToken,expiresAt:Number.isFinite(seconds)&&seconds>0?Date.now()+seconds*1000:undefined,queryToken:undefined,pendingUntil:undefined,refreshLockUntil:undefined};
 }
 export async function beginTVAuthorization(){
-  const old=await readTVState();if(!old)throw Error('TV_MODE_NOT_CONFIGURED');
+  let old=await readTVState();
+  if(!old){
+    const env=legacy();
+    if(env.clientId||env.signKey){
+      if(!env.clientId||!env.signKey)throw Error('TV_MODE_NOT_CONFIGURED');
+      old=await writeTVState(null,{...env,deviceId:env.deviceId||randomUUID().replace(/-/g,'')});
+    }else old=await writeTVState(null,compatibilityState());
+  }else if(!old.state.clientId&&!old.state.signKey){
+    old=await writeTVState(old,{...compatibilityState(),deviceId:old.state.deviceId||randomUUID().replace(/-/g,'')});
+  }
   if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
   const response=await signedRequest({...old.state,accessToken:undefined},'/oauth/authorize',{auth_type:'code',client_id:old.state.clientId,scope:'netdisk',qrcode:'1',qr_width:'460',qr_height:'460'});
   const qr=response.qr_data,query=response.query_token;
@@ -129,7 +158,7 @@ function validLink(value:unknown):value is string {
   try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}
 }
 export async function getQuarkTVLinks(id:string) {
-  const base={group_by:'source',fid:id,resolution:'low,normal,high,super,2k,4k'};
+  const base={group_by:'source',fid:id,resolution:'low,normal,high,super,2k,4k',support:'dolby_vision'};
   const candidates:Array<{url:string;mediaType:'file'|'hls';label:string}>=[];
   let authError=false;
   try{

@@ -3652,7 +3652,7 @@ const LocalAlistSettings = () => {
 };
 
 const QuarkTVStatusPanel = () => {
-  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;storageKind?:string;deviceId:string};
+  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;storageKind?:string;deviceId:string;compatibilityAvailable?:boolean;profile?:string};
   const [status,setStatus]=useState<Status|null>(null);
   const [clientId,setClientId]=useState('');
   const [signKey,setSignKey]=useState('');
@@ -3680,18 +3680,19 @@ const QuarkTVStatusPanel = () => {
   const button='rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50';
   return <section className='rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-3'>
     <h3 className='font-semibold'>QuarkTV · 原生私人影库（实验）</h3>
-    <p className='text-sm'>HTTPS 扫码授权 · 固定设备 ID · 自动刷新 · 视频不经服务器代理。</p>
+    <p className='text-sm'>HTTPS 扫码授权 · 独立设备 ID · 自动刷新 · 视频不经服务器代理。</p>
     {status&&<p className='text-sm'>{status.enabled?'TV 模式已启用':'TV 模式关闭，使用本地 AList'} · {status.authorized?'已有账户授权':'未授权'}{status.deviceId?' · 设备 '+status.deviceId.slice(0,8):''}</p>}
     {status?.storageAvailable&&<p className='text-sm'>授权存储：{status.storageKind||'现有数据库'} · 加密保存</p>}
     {status?.storageAvailable===false&&<p className='text-sm text-amber-500'>未检测到可用的 D1 或 Upstash Redis 存储，请检查现有数据库配置。</p>}
-    <details className='space-y-2'><summary className='cursor-pointer text-sm'>独立客户端配置{status?.clientConfigured?'（已配置）':''}</summary>
+    <p className='text-sm'>客户端：{status?.profile==='custom'?'自定义授权参数':'TV 协议兼容模式（Xiaomi 设备配置）'}。扫码会使用你自己的夸克账户并可能占用一个 TV 设备名额。令牌通过 HTTPS 与 api.extscreen.com 交换；如不信任该服务，请使用本地 AList。</p>
+    <details className='space-y-2'><summary className='cursor-pointer text-sm'>高级：自定义客户端{status?.profile==='custom'?'（已配置）':''}</summary>
       <p className='text-sm'>输入服务商分配给本应用的 Client ID 和签名密钥，不会回显或写入公开代码。</p>
       <input aria-label='Client ID' value={clientId} onChange={e=>setClientId(e.target.value)} placeholder='Client ID' className='w-full rounded border p-2 bg-transparent'/>
       <input aria-label='Sign Key' type='password' value={signKey} onChange={e=>setSignKey(e.target.value)} placeholder='Sign Key' className='w-full rounded border p-2 bg-transparent'/>
       <button type='button' className={button} disabled={busy||!clientId||!signKey||!status?.storageAvailable} onClick={()=>void action('configure')}>保存客户端</button>
     </details>
     <div className='flex flex-wrap gap-2'>
-      <button type='button' className={button} disabled={busy||!status?.clientConfigured||!status?.storageAvailable} onClick={()=>void action('start')}>手机扫码授权</button>
+      <button type='button' className={button} disabled={busy||(!status?.clientConfigured&&!status?.compatibilityAvailable)||!status?.storageAvailable} onClick={()=>void action('start')}>手机扫码授权</button>
       {status?.authorized&&<button type='button' className={button} disabled={busy} onClick={()=>void action(status.enabled?'disable':'enable')}>{status.enabled?'停用 TV 模式':'启用 TV 模式'}</button>}
       {status?.authorized&&<button type='button' className='rounded-lg border px-4 py-2' disabled={busy} onClick={()=>void action('disconnect')}>清除本地授权</button>}
       <a className='self-center text-blue-500' href='/tv/private/quark'>打开私人影库</a>
