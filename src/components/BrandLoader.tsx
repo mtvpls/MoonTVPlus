@@ -13,7 +13,7 @@ export default function BrandLoader({ message, onDark = false }: BrandLoaderProp
         <span className='fouru-loader-track' />
         <span className='fouru-loader-ring' />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src='/icons/4utv.svg' alt='' className='fouru-loader-logo' width={56} height={56} />
+        <img src='/icons/4utv-192.png' alt='' className='fouru-loader-logo' width={56} height={56} />
       </div>
       <span className='fouru-loader-wordmark' aria-hidden='true'>4U<span>TV</span></span>
       <span className='fouru-loader-message'>{message}</span>
