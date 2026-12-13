@@ -1153,7 +1153,14 @@ function TVPlayClient() {
           command={toggleCommand}
           startTime={startTime}
           onError={(message) => {
-            setError(message || '');
+            if (detail.source === 'quark-personal' && playback?.alternatives?.length) {
+              const [next, ...remaining] = playback.alternatives;
+              setPlayback(current => current?.url === playback.url ? { ...next, alternatives: remaining } : current);
+              setError('');
+              setPlaybackError(false);
+              return;
+            }
+            setError(detail.source === 'quark-personal' ? '夸克直链及可用转码线路均无法播放。可能需要额外授权请求头，或视频格式不兼容。未启用 Cloudflare 视频中转。' : message || '');
             setPlaybackError(true);
             setShowEpisodes(false);
           }}

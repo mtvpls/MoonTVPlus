@@ -23,9 +23,9 @@ export async function GET(request:NextRequest){
     if(q.get('action')==='play'){
       if(id==='0')return NextResponse.json({error:'请选择视频文件'},{status:400});
       const urls=await getQuarkPlayUrls(quark.Cookie,id,'direct_first');
-      const selected=urls.find(x=>x.name==='原画' && /^https:\/\//i.test(x.url))||urls.find(x=>/^https:\/\//i.test(x.url));
-      if(!selected)return NextResponse.json({error:'未获取 HTTPS 播放地址'},{status:502});
-      return NextResponse.json({url:selected.url,mediaType:selected.name==='原画'?'file':selected.url.includes('.m3u8')?'hls':'file'},{headers});
+      const candidates=urls.filter(x=>/^https:\/\//i.test(x.url)).map(x=>({url:x.url,mediaType:x.name==='原画'?'file':/\.m3u8(?:[?#]|$)/i.test(x.url)?'hls':'file',label:x.name}));
+      if(!candidates.length)return NextResponse.json({error:'未获取 HTTPS 播放地址'},{status:502});
+      return NextResponse.json({...candidates[0],alternatives:candidates.slice(1)},{headers});
     }
     const page=Number(q.get('page')||'1');
     if(!Number.isInteger(page)||page<1||page>200)return NextResponse.json({error:'无效页码'},{status:400});

@@ -16,6 +16,7 @@ export type TVEpisodePlayback = {
   url: string;
   sourceType?: 'm3u8' | 'flv' | 'native';
   live?: boolean;
+  alternatives?: { url: string; sourceType: 'native' | 'm3u8' }[];
 };
 
 type SearchCachePayload = {
@@ -230,6 +231,7 @@ export async function resolveTVEpisodePlayback(
   let url = rawUrl;
   let mediaType: string | undefined;
   let live = false;
+  let alternatives: TVEpisodePlayback['alternatives'];
   const isBridgeUrl = url.startsWith('/api/tvbox-bridge/play');
   const lazyPrefixes = [
     '/api/xiaoya/play',
@@ -260,6 +262,9 @@ export async function resolveTVEpisodePlayback(
     }
     url = data.url;
     mediaType = data.mediaType;
+    if (source === 'quark-personal' && Array.isArray(data.alternatives)) {
+      alternatives = data.alternatives.filter((item: any) => typeof item?.url === 'string' && /^https:\/\//i.test(item.url)).map((item: any) => ({url:item.url,sourceType:item.mediaType === 'hls' ? 'm3u8' : 'native'}));
+    }
   }
 
   const sourceType: TVEpisodePlayback['sourceType'] =
@@ -286,7 +291,7 @@ export async function resolveTVEpisodePlayback(
       url
     )}&source=${encodeURIComponent(source)}`;
   }
-  return { url, sourceType, live };
+  return { url, sourceType, live, alternatives };
 }
 
 export async function resolveTVEpisodeUrl(
