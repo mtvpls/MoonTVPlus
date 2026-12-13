@@ -52,7 +52,7 @@ const handle = app.getRequestHandler();
 async function getWatchRoomConfig() {
   // 观影室配置现在统一从环境变量读取
   const config = {
-    enabled: process.env.WATCH_ROOM_ENABLED === 'true',
+    enabled: false,
     serverType: (process.env.WATCH_ROOM_SERVER_TYPE || 'internal'),
     externalServerUrl: process.env.WATCH_ROOM_EXTERNAL_SERVER_URL,
     externalServerAuth: process.env.WATCH_ROOM_EXTERNAL_SERVER_AUTH,
