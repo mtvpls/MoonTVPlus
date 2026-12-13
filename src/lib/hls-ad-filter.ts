@@ -1,6 +1,7 @@
 /* Shared conservative HLS VOD ad-segment filter. */
 type MediaPart = { line: number; uri: string; seconds: number; directory: string };
-type MediaGroup = { start: number; end: number; parts: MediaPart[] };
+type MediaGroup = { start: number; end: number; parts: MediaPart[]; ppvod?: boolean };
+const PPVOD_MARKER = '# ppvod-ad-injected v1';
 
 function mediaDirectory(uri: string): string {
   // Compare path directories, not CDN hostnames (which may be mirrors).
@@ -23,10 +24,18 @@ function markRepeatedForeignGroups(tags: string[], remove: Set<number>): void {
       ended = true;
       continue;
     }
+    if (tag === PPVOD_MARKER) {
+      // The observed PPVOD marker belongs to the immediately following splice.
+      // Unknown comments/tags still fail closed.
+      if (!current.parts.length || tags[i + 1] !== '#EXT-X-DISCONTINUITY') return;
+      continue;
+    }
     if (tag === '#EXT-X-DISCONTINUITY') {
       if (!current.parts.length) return;
-      current.end = i;
-      groups.push({ start: i, end: 0, parts: [] });
+      const ppvod = tags[i - 1] === PPVOD_MARKER;
+      const start = ppvod ? i - 1 : i;
+      current.end = start;
+      groups.push({ start, end: 0, parts: [], ppvod });
       continue;
     }
     if (tag === '#EXT-X-KEY:METHOD=NONE') continue;
@@ -52,7 +61,7 @@ function markRepeatedForeignGroups(tags: string[], remove: Set<number>): void {
     }
   }
   const main = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0];
-  if (!main || !main[0] || main[1] < 20 || main[1] / total < 0.8) return;
+  if (!main || main[1] < 20 || main[1] / total < 0.8) return;
   const mainDirectory = main[0];
   const isMain = (g: MediaGroup) => g.parts.every(p => p.directory === mainDirectory);
   const candidates = new Map<string, { group: MediaGroup; interior: boolean }[]>();
@@ -63,14 +72,18 @@ function markRepeatedForeignGroups(tags: string[], remove: Set<number>): void {
     const interior = i < groups.length - 1;
     if (g.parts.length < 2 || g.parts.length > 32 ||
         duration < 5 || duration > 90 || !directory ||
+        // A bare-filename movie directory is only accepted for explicitly
+        // marked PPVOD groups, never as new evidence for unmarked ads.
+        (!mainDirectory && !g.ppvod) ||
         directory === mainDirectory ||
         directory.split('/').filter(Boolean).length < 2 ||
         !g.parts.every(p => p.directory === directory) ||
         !isMain(groups[i - 1]) ||
         (interior && !isMain(groups[i + 1]))) continue;
+    // Keep marked and unmarked groups separate when matching repeats.
     // The full ordered URI and duration sequence must recur, not merely
     // similar file names or durations. Query strings remain part of identity.
-    const fingerprint = JSON.stringify(g.parts.map(p => [p.uri, p.seconds]));
+    const fingerprint = JSON.stringify([!!g.ppvod, g.parts.map(p => [p.uri, p.seconds])]);
     const hits = candidates.get(fingerprint) || [];
     hits.push({ group: g, interior });
     candidates.set(fingerprint, hits);
