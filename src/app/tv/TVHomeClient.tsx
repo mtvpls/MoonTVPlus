@@ -1,7 +1,7 @@
 'use client';
 
 import { Loader2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   deletePlayRecords,
@@ -99,9 +99,23 @@ function favoriteToItem([key, favorite]: [string, Favorite]): TVItem {
   };
 }
 
+// Public recommendations only. Continue-watching and favorites are fetched
+// using the active account and never persisted in this shared cache.
+const HOME_CACHE_KEY = '4utv_tv_public_home_v1';
+const PUBLIC_TITLES = ['热门电影', '热门剧集', '动漫推荐', '综艺推荐'];
+function readHomeCache(): TVSection[] {
+  try {
+    const cached = JSON.parse(localStorage.getItem(HOME_CACHE_KEY) || 'null');
+    if (!cached || Date.now() - cached.at > 7 * 86400000 || !Array.isArray(cached.sections)) return [];
+    return cached.sections.filter((section: TVSection) =>
+      PUBLIC_TITLES.includes(section.title) && Array.isArray(section.items));
+  } catch { return []; }
+}
+
 export default function TVHomeClient() {
   const [sections, setSections] = useState<TVSection[]>([]);
   const [loading, setLoading] = useState(true);
+  const lastRefresh = useRef(0);
   const [recordMenu, setRecordMenu] = useState<{
     item: TVItem;
     trigger: HTMLButtonElement;
@@ -129,8 +143,15 @@ export default function TVHomeClient() {
         );
       }
     );
+    let refreshing = false;
+    const cached = readHomeCache();
+    if (cached.length) {
+      setSections(cached);
+      setLoading(false);
+    }
     async function load() {
-      setLoading(true);
+      if (refreshing) return;
+      refreshing = true;
       const [records, favorites, hotMovies, hotSeries, anime, variety] =
         await Promise.all([
           getAllPlayRecords().catch(() => ({})),
@@ -177,12 +198,34 @@ export default function TVHomeClient() {
         },
       ].filter((section) => section.items.length > 0);
 
-      setSections(next);
+      // Preserve cached recommendation rows if the corresponding request
+      // temporarily fails; refresh account-specific rows from the active user.
+      setSections((current) => {
+        const previousPublic = current.filter(s => PUBLIC_TITLES.includes(s.title));
+        const merged = [...next, ...previousPublic.filter(s => !next.some(n => n.title === s.title))];
+        return merged;
+      });
+      try {
+        const publicSections = [...next.filter(s => PUBLIC_TITLES.includes(s.title)),
+          ...cached.filter(s => !next.some(n => n.title === s.title))];
+        if (publicSections.length) localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+          at: Date.now(), sections: publicSections
+        }));
+      } catch { /* storage unavailable */ }
       setLoading(false);
+      lastRefresh.current = Date.now();
+      refreshing = false;
     }
-    load();
+    const refresh = () => {
+      if (!document.hidden && Date.now() - lastRefresh.current >= 5 * 60000) void load();
+    };
+    void load();
+    window.addEventListener('4utv:foreground', refresh);
+    const interval = window.setInterval(refresh, 5 * 60000);
     return () => {
       alive = false;
+      window.removeEventListener('4utv:foreground', refresh);
+      window.clearInterval(interval);
       unsubscribe();
     };
   }, []);
