@@ -57,7 +57,7 @@ export default function TVRow({
     }
   };
   return (
-    <section className='mt-8 first:mt-0'>
+    <section data-tv-cinema-category={section.category} className='mt-8 first:mt-0'>
       <div className='mb-2 flex items-end justify-between gap-4'>
         <div>
           <h2 className='text-2xl font-medium leading-8 text-[#ededed] lg:text-3xl lg:leading-10'>
