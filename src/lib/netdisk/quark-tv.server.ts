@@ -30,6 +30,24 @@ function numericStatus(value:unknown):number|undefined{
   const n=typeof value==='string'&&/^-?\d{1,9}$/.test(value)?Number(value):value;
   return typeof n==='number'&&Number.isSafeInteger(n)&&Math.abs(n)<=999999999?n:undefined;
 }
+// Only return fixed diagnostic labels, never provider text or credentials.
+function providerHint(payload:unknown):string{
+  if(!payload||typeof payload!=='object')return 'NO_MESSAGE';
+  const p=payload as Record<string,unknown>;
+  const nested=p.data&&typeof p.data==='object'?p.data as Record<string,unknown>:{};
+  const parts=[p.error_info,p.message,p.msg,p.error_description,nested.error_info,nested.message,nested.msg].filter((x):x is string=>typeof x==='string'&&x.length>0).map(x=>x.slice(0,512));
+  if(!parts.length)return 'NO_MESSAGE';
+  const m=parts.join(' ');
+  if(/\bip\b|地域|地区限制|网络环境|region|geo.?restrict/i.test(m))return 'NETWORK_POLICY';
+  if(/风控|风险|risk|security|安全|blocked|forbidden|禁止|拒绝/i.test(m))return 'SECURITY_POLICY';
+  if(/签名|signature|sign_key|x-pan-token|时间戳|timestamp/i.test(m))return 'SIGNATURE';
+  if(/设备|device|client.?id|客户端|platform|平台/i.test(m))return 'CLIENT_DEVICE';
+  if(/权限|permission|scope|授权范围/i.test(m))return 'PERMISSION';
+  if(/token|令牌|登录|login|认证|credential/i.test(m))return 'TOKEN_AUTH';
+  if(/参数|parameter|argument|格式|format/i.test(m))return 'PARAMETER';
+  if(/频繁|频率|rate.limit|too many/i.test(m))return 'RATE_LIMIT';
+  return 'OTHER_MESSAGE';
+}
 function recoveryFailure(phase:'TOKEN'|'USER',error:unknown){
   const code=error instanceof Error?error.message:'';
   const safe=/^TV_(?:TOKEN(?:_HTTP)?|USER)_(?:NETWORK|TIMEOUT|INVALID_RESPONSE|REJECTED|PAYLOAD_REJECTED(?:_-?\d{1,9})?|HTTP_\d{3}(?:_(?:JSON|HTML|TEXT|OTHER)(?:_CODE_-?\d{1,9})?)?|RESPONSE_-?\d{1,9})$/.test(code)||code==='TV_AUTH_REJECTED';
@@ -92,6 +110,7 @@ async function json(url:string,init:RequestInit){
             const parsed=JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const code=[parsed?.errno,parsed?.code,parsed?.error_code,parsed?.data?.errno,parsed?.data?.code,parsed?.status].map(v=>typeof v==='string'&&/^-?\d{1,9}$/.test(v)?Number(v):v).find(v=>typeof v==='number'&&Number.isSafeInteger(v)&&Math.abs(v)<=999999999&&v!==0);
             if(code!==undefined)suffix='_CODE_'+code;
+            if(stage==='USER'&&code===32009)suffix+='_HINT_'+providerHint(parsed);
           }catch{/* Keep the format even if the body is invalid or too large. */}finally{try{await reader.cancel();}catch{}reader.releaseLock();}
         }else{try{await res.body?.cancel();}catch{}}
         throw Error('TV_'+stage+'_HTTP_'+res.status+'_'+format+suffix);
@@ -184,10 +203,10 @@ export async function finishTVAuthorization(){
     }catch(error){
       // A newly exchanged access token may be unusable. Try one standard
       // refresh using the issued refresh token, never replay the QR code.
-      // 32009 is an observed validation failure, not a confirmed expiry code.
+      // Repeated online 32009 persisted after refresh; do not retry that denial.
       const message=error instanceof Error?error.message:'';
       if(!next.refreshToken||next.lastBrokerProtocol!=='https'||
-        !['TV_AUTH_REJECTED','TV_USER_HTTP_400_JSON_CODE_32009','TV_USER_RESPONSE_32009'].includes(message))throw error;
+        message!=='TV_AUTH_REJECTED')throw error;
       // Keep recovery on HTTPS; never downgrade account credentials.
       let refreshed:Awaited<ReturnType<typeof exchange>>;
       try{refreshed=await exchange({...next,allowHttpBroker:false},next.refreshToken,true);}

@@ -18,7 +18,7 @@ permissions:
 jobs:
   deploy:
     # One-time authorized release; all other deployments remain manual.
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Deploy Quark authorization type fix once (2026-12-14)'
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Deploy Quark provider error classification once (2026-12-14)'
     runs-on: ubuntu-latest
     name: Deploy to Cloudflare Pages
 

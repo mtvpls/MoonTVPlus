@@ -43,11 +43,15 @@ export async function POST(request:NextRequest){
     };
     const payload=/^TV_TOKEN_PAYLOAD_REJECTED(?:_(-?\d{1,9}))?$/.exec(code);
     const recovery=/^TV_RECOVERY_(TOKEN|USER)_(TV_(?:(?:TOKEN(?:_HTTP)?|USER)_(?:NETWORK|TIMEOUT|INVALID_RESPONSE|REJECTED|PAYLOAD_REJECTED(?:_-?\d{1,9})?|HTTP_\d{3}(?:_(?:JSON|HTML|TEXT|OTHER)(?:_CODE_-?\d{1,9})?)?|RESPONSE_-?\d{1,9})|AUTH_REJECTED|UNKNOWN))$/.exec(code);
+    const provider=/^TV_USER_HTTP_(\d{3})_JSON_CODE_32009_HINT_(NETWORK_POLICY|SECURITY_POLICY|SIGNATURE|CLIENT_DEVICE|PERMISSION|TOKEN_AUTH|PARAMETER|RATE_LIMIT|NO_MESSAGE|OTHER_MESSAGE)$/.exec(code);
     const authHttp=/^TV_(CONFIRM|USER)_HTTP_(\d{3})_(JSON|HTML|TEXT|OTHER)(?:_CODE_(-?\d{1,9}))?$/.exec(code);
     const match=/^TV_(QR|TOKEN_HTTP|TOKEN|CONFIRM|API|USER)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
     const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',TOKEN_HTTP:'HTTP 备用令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克接口',USER:'扫码后账户校验（令牌交换已完成）'};
     let detail='';
-    if(payload){
+    if(provider){
+      const hints:Record<string,string>={NETWORK_POLICY:'网络或地区相关提示',SECURITY_POLICY:'安全策略相关提示',SIGNATURE:'签名或时间戳相关提示',CLIENT_DEVICE:'客户端或设备相关提示',PERMISSION:'权限相关提示',TOKEN_AUTH:'令牌或认证相关提示',PARAMETER:'请求参数相关提示',RATE_LIMIT:'请求频率相关提示',NO_MESSAGE:'服务未返回可分类的错误说明',OTHER_MESSAGE:'服务返回其他错误说明，尚不能分类'};
+      detail='扫码后账户校验失败：HTTP '+provider[1]+' · 32009 · '+hints[provider[2]]+'（服务端提示分类，非已确认根因）';
+    }else if(payload){
       detail='令牌交换返回内层业务错误'+(payload[1]?' · 服务代码 '+payload[1]:'');
     }else if(recovery){
       detail='初次账户校验失败，'+(recovery[1]==='TOKEN'?'HTTPS 令牌刷新失败':'HTTPS 令牌刷新已完成，二次账户校验失败')+' · '+recovery[2];
