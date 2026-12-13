@@ -1,5 +1,7 @@
 'use client';
 
+import { navigateTVBack } from '@/lib/tv-navigation';
+
 import {
   ArrowLeft,
   Check,
@@ -632,7 +634,7 @@ function TVDetailClient() {
         <header className='absolute left-6 top-6 z-20 md:left-12 md:top-8 lg:left-[5.5vw]'>
           <button
             type='button'
-            onClick={() => router.back()}
+            onClick={() => navigateTVBack(router)}
             onFocus={(event) =>
               event.currentTarget.scrollIntoView({
                 block: 'start',
