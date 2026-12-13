@@ -125,11 +125,6 @@ export default async function RootLayout({
   let enableOIDCRegistration = false;
   let oidcButtonText = '';
   let customAdFilterVersion = 0;
-  let analyticsEnabled = false;
-  let analyticsProvider: 'umami' | 'google' | 'clarity' | 'custom' = 'umami';
-  let analyticsScriptUrl = '';
-  let analyticsWebsiteId = '';
-  let analyticsCustomScript = '';
   let suwayomiEnabled = !!(
     process.env.SUWAYOMI_ENABLED === 'true' &&
     (process.env.SUWAYOMI_URL || process.env.NEXT_PUBLIC_SUWAYOMI_URL)
@@ -173,7 +168,7 @@ export default async function RootLayout({
       query: category.query,
     }));
     fluidSearch = config.SiteConfig.FluidSearch;
-    enableComments = config.SiteConfig.EnableComments;
+
     recommendationDataSource =
       config.SiteConfig.RecommendationDataSource || 'Mixed';
     tmdbApiKey = config.SiteConfig.TMDBApiKey || '';
@@ -188,44 +183,8 @@ export default async function RootLayout({
     bangumiApiBaseUrl =
       config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv';
     bangumiImageBaseUrl = config.SiteConfig.BangumiImageBaseUrl || '';
-    loginBackgroundImage = config.ThemeConfig?.loginBackgroundImage || '';
-    registerBackgroundImage = config.ThemeConfig?.registerBackgroundImage || '';
-    homeBackgroundImage = config.ThemeConfig?.homeBackgroundImage || '';
-    progressThumbType = config.ThemeConfig?.progressThumbType || 'default';
-    progressThumbPresetId = config.ThemeConfig?.progressThumbPresetId || '';
-    progressThumbCustomUrl = config.ThemeConfig?.progressThumbCustomUrl || '';
-    // 白名单兜底：值异常时回落到魔法阵（现行默认），避免三种款式都不显示
-    loadingStyle =
-      config.ThemeConfig?.loadingStyle === 'classic' ||
-      config.ThemeConfig?.loadingStyle === 'grid' ||
-      config.ThemeConfig?.loadingStyle === 'talisman'
-        ? config.ThemeConfig.loadingStyle
-        : 'talisman';
-    // 白名单兜底：值异常时回落到默认锦旗徽章
-    rateBadgeStyle =
-      config.ThemeConfig?.rateBadgeStyle === 'default' ||
-      config.ThemeConfig?.rateBadgeStyle === 'flag' ||
-      config.ThemeConfig?.rateBadgeStyle === 'medal'
-        ? config.ThemeConfig.rateBadgeStyle
-        : 'flag';
-    enableRegistration = config.SiteConfig.EnableRegistration || false;
-    requireRegistrationInviteCode =
-      config.SiteConfig.RequireRegistrationInviteCode || false;
-    loginRequireTurnstile = config.SiteConfig.LoginRequireTurnstile || false;
-    registrationRequireTurnstile =
-      config.SiteConfig.RegistrationRequireTurnstile || false;
-    turnstileSiteKey = config.SiteConfig.TurnstileSiteKey || '';
-    enableOIDCLogin = config.SiteConfig.EnableOIDCLogin || false;
-    enableOIDCRegistration = config.SiteConfig.EnableOIDCRegistration || false;
-    oidcButtonText = config.SiteConfig.OIDCButtonText || '';
     // 自定义去广告代码版本号
     customAdFilterVersion = config.SiteConfig?.CustomAdFilterVersion || 0;
-    // 流量统计配置
-    analyticsEnabled = config.SiteConfig?.AnalyticsEnabled || false;
-    analyticsProvider = config.SiteConfig?.AnalyticsProvider || 'umami';
-    analyticsScriptUrl = config.SiteConfig?.AnalyticsScriptUrl || '';
-    analyticsWebsiteId = config.SiteConfig?.AnalyticsWebsiteId || '';
-    analyticsCustomScript = config.SiteConfig?.AnalyticsCustomScript || '';
     // 漫画功能配置
     suwayomiEnabled = !!(
       config.SuwayomiConfig?.Enabled && config.SuwayomiConfig?.ServerURL
@@ -330,7 +289,7 @@ export default async function RootLayout({
     SUWAYOMI_ENABLED: suwayomiEnabled && userFeatureAccess.manga,
     BOOKS_ENABLED: false,
     NETDISK_SEARCH_ENABLED: false,
-    MAGNET_SEARCH_ENABLED: userFeatureAccess.magnet_search,
+    MAGNET_SEARCH_ENABLED: false,
     MAGNET_SAVE_PRIVATE_LIBRARY_ENABLED: false,
     NETDISK_TRANSFER_ENABLED: false,
     NETDISK_TEMP_PLAY_ENABLED: false,
@@ -354,8 +313,6 @@ export default async function RootLayout({
           content='width=device-width, initial-scale=1.0, viewport-fit=cover'
         />
         <link rel='apple-touch-icon' href='/icons/4utv-192.png' />
-        {/* 主题CSS */}
-        <link rel='stylesheet' href='/api/theme/css' />
         {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
         <script
@@ -363,52 +320,15 @@ export default async function RootLayout({
             __html: `window.RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)};`,
           }}
         />
-        {/* 流量统计脚本 */}
-        {analyticsEnabled && analyticsProvider === 'umami' && analyticsScriptUrl && (
-          <>
-            {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-            <script
-              async
-              defer
-              data-website-id={analyticsWebsiteId}
-              src={analyticsScriptUrl}
-            />
-          </>
-        )}
-        {analyticsEnabled && analyticsProvider === 'google' && analyticsWebsiteId && (
-          <>
-            {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-            <script
-              async
-              src={`https://www.googletagmanager.com/gtag/js?id=${analyticsWebsiteId}`}
-            />
-            <script
-              dangerouslySetInnerHTML={{
-                __html: `window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', '${analyticsWebsiteId}');`,
-              }}
-            />
-          </>
-        )}
-        {analyticsEnabled && analyticsProvider === 'clarity' && analyticsWebsiteId && (
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${analyticsWebsiteId}");`,
-            }}
-          />
-        )}
-        {analyticsEnabled && analyticsProvider === 'custom' && analyticsCustomScript && (
-          <script
-            dangerouslySetInnerHTML={{ __html: analyticsCustomScript }}
-          />
-        )}
       </head>
       <body
         className={`${inter.className} min-h-screen bg-white text-gray-900 dark:bg-black dark:text-gray-200`}
       >
         <ThemeProvider
           attribute='class'
-          defaultTheme='system'
-          enableSystem
+          defaultTheme='dark'
+          forcedTheme='dark'
+          enableSystem={false}
           disableTransitionOnChange
         >
           <TopProgressBar />

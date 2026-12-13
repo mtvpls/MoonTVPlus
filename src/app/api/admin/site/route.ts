@@ -3,10 +3,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import type { AdminConfig } from '@/lib/admin.types';
-import {
-  isAnimeScheduleDataSourceSetting,
-  resolveAnimeScheduleDataSourceSetting,
-} from '@/lib/anime-schedule-source';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
@@ -54,52 +50,12 @@ export async function POST(request: NextRequest) {
       TMDBProxy,
       TMDBReverseProxy,
       TMDBImageBaseUrl,
-      BangumiDataSource,
-      BangumiCustomBaseUrl,
-      BangumiCustomImageBaseUrl,
-      BangumiApiBaseUrl,
-      BangumiImageBaseUrl,
-      BangumiProxy,
-      AnimeScheduleDataSource,
       LiveChartProxy,
       BannerDataSource,
       RecommendationDataSource,
       LocalSettingsSyncMode,
-      PansouApiUrl,
-      PansouUsername,
-      PansouPassword,
-      PansouKeywordBlocklist,
-      MagnetProxy,
-      MagnetMikanReverseProxy,
-      MagnetDmhyReverseProxy,
-      MagnetAcgripReverseProxy,
-      MagnetNyaaReverseProxy,
-      EnableComments,
       CustomAdFilterCode,
       CustomAdFilterVersion,
-      EnableRegistration,
-      RequireRegistrationInviteCode,
-      RegistrationInviteCode,
-      RegistrationRequireTurnstile,
-      LoginRequireTurnstile,
-      TurnstileSiteKey,
-      TurnstileSecretKey,
-      DefaultUserTags,
-      EnableOIDCLogin,
-      EnableOIDCRegistration,
-      OIDCIssuer,
-      OIDCAuthorizationEndpoint,
-      OIDCTokenEndpoint,
-      OIDCUserInfoEndpoint,
-      OIDCClientId,
-      OIDCClientSecret,
-      OIDCButtonText,
-      OIDCMinTrustLevel,
-      AnalyticsEnabled,
-      AnalyticsProvider,
-      AnalyticsScriptUrl,
-      AnalyticsWebsiteId,
-      AnalyticsCustomScript,
     } = body as {
       SiteName: string;
       Announcement: string;
@@ -120,56 +76,12 @@ export async function POST(request: NextRequest) {
       TMDBProxy?: string;
       TMDBReverseProxy?: string;
       TMDBImageBaseUrl?: string;
-      BangumiDataSource?:
-        | 'direct'
-        | 'server-proxy'
-        | 'custom-baseurl'
-        | 'sakura';
-      BangumiCustomBaseUrl?: string;
-      BangumiCustomImageBaseUrl?: string;
-      BangumiApiBaseUrl?: string;
-      BangumiImageBaseUrl?: string;
-      BangumiProxy?: string;
-      AnimeScheduleDataSource?: AdminConfig['SiteConfig']['AnimeScheduleDataSource'];
       LiveChartProxy?: string;
       BannerDataSource?: string;
       RecommendationDataSource?: string;
       LocalSettingsSyncMode?: 'off' | 'manual' | 'auto';
-      PansouApiUrl?: string;
-      PansouUsername?: string;
-      PansouPassword?: string;
-      PansouKeywordBlocklist?: string;
-      MagnetProxy?: string;
-      MagnetMikanReverseProxy?: string;
-      MagnetDmhyReverseProxy?: string;
-      MagnetAcgripReverseProxy?: string;
-      MagnetNyaaReverseProxy?: string;
-      EnableComments: boolean;
       CustomAdFilterCode?: string;
       CustomAdFilterVersion?: number;
-      EnableRegistration?: boolean;
-      RequireRegistrationInviteCode?: boolean;
-      RegistrationInviteCode?: string;
-      RegistrationRequireTurnstile?: boolean;
-      LoginRequireTurnstile?: boolean;
-      TurnstileSiteKey?: string;
-      TurnstileSecretKey?: string;
-      DefaultUserTags?: string[];
-      EnableOIDCLogin?: boolean;
-      EnableOIDCRegistration?: boolean;
-      OIDCIssuer?: string;
-      OIDCAuthorizationEndpoint?: string;
-      OIDCTokenEndpoint?: string;
-      OIDCUserInfoEndpoint?: string;
-      OIDCClientId?: string;
-      OIDCClientSecret?: string;
-      OIDCButtonText?: string;
-      OIDCMinTrustLevel?: number;
-      AnalyticsEnabled?: boolean;
-      AnalyticsProvider?: 'umami' | 'google' | 'clarity' | 'custom';
-      AnalyticsScriptUrl?: string;
-      AnalyticsWebsiteId?: string;
-      AnalyticsCustomScript?: string;
     };
 
     // 参数校验
@@ -200,22 +112,6 @@ export async function POST(request: NextRequest) {
         typeof TMDBReverseProxy !== 'string') ||
       (TMDBImageBaseUrl !== undefined &&
         typeof TMDBImageBaseUrl !== 'string') ||
-      (BangumiDataSource !== undefined &&
-        BangumiDataSource !== 'direct' &&
-        BangumiDataSource !== 'server-proxy' &&
-        BangumiDataSource !== 'custom-baseurl' &&
-        BangumiDataSource !== 'sakura') ||
-      (BangumiCustomBaseUrl !== undefined &&
-        typeof BangumiCustomBaseUrl !== 'string') ||
-      (BangumiCustomImageBaseUrl !== undefined &&
-        typeof BangumiCustomImageBaseUrl !== 'string') ||
-      (BangumiApiBaseUrl !== undefined &&
-        typeof BangumiApiBaseUrl !== 'string') ||
-      (BangumiImageBaseUrl !== undefined &&
-        typeof BangumiImageBaseUrl !== 'string') ||
-      (BangumiProxy !== undefined && typeof BangumiProxy !== 'string') ||
-      (AnimeScheduleDataSource !== undefined &&
-        !isAnimeScheduleDataSourceSetting(AnimeScheduleDataSource)) ||
       (LiveChartProxy !== undefined && typeof LiveChartProxy !== 'string') ||
       (BannerDataSource !== undefined &&
         typeof BannerDataSource !== 'string') ||
@@ -225,61 +121,12 @@ export async function POST(request: NextRequest) {
         LocalSettingsSyncMode !== 'off' &&
         LocalSettingsSyncMode !== 'manual' &&
         LocalSettingsSyncMode !== 'auto') ||
-      (PansouKeywordBlocklist !== undefined &&
-        typeof PansouKeywordBlocklist !== 'string') ||
-      (MagnetProxy !== undefined && typeof MagnetProxy !== 'string') ||
-      (MagnetMikanReverseProxy !== undefined &&
-        typeof MagnetMikanReverseProxy !== 'string') ||
-      (MagnetDmhyReverseProxy !== undefined &&
-        typeof MagnetDmhyReverseProxy !== 'string') ||
-      (MagnetAcgripReverseProxy !== undefined &&
-        typeof MagnetAcgripReverseProxy !== 'string') ||
-      (MagnetNyaaReverseProxy !== undefined &&
-        typeof MagnetNyaaReverseProxy !== 'string') ||
-      typeof EnableComments !== 'boolean' ||
       (CustomAdFilterCode !== undefined &&
         typeof CustomAdFilterCode !== 'string') ||
       (CustomAdFilterVersion !== undefined &&
-        typeof CustomAdFilterVersion !== 'number') ||
+        typeof CustomAdFilterVersion !== 'number')
       (EnableRegistration !== undefined &&
         typeof EnableRegistration !== 'boolean') ||
-      (RequireRegistrationInviteCode !== undefined &&
-        typeof RequireRegistrationInviteCode !== 'boolean') ||
-      (RegistrationInviteCode !== undefined &&
-        typeof RegistrationInviteCode !== 'string') ||
-      (RegistrationRequireTurnstile !== undefined &&
-        typeof RegistrationRequireTurnstile !== 'boolean') ||
-      (LoginRequireTurnstile !== undefined &&
-        typeof LoginRequireTurnstile !== 'boolean') ||
-      (TurnstileSiteKey !== undefined &&
-        typeof TurnstileSiteKey !== 'string') ||
-      (TurnstileSecretKey !== undefined &&
-        typeof TurnstileSecretKey !== 'string') ||
-      (DefaultUserTags !== undefined && !Array.isArray(DefaultUserTags)) ||
-      (EnableOIDCLogin !== undefined && typeof EnableOIDCLogin !== 'boolean') ||
-      (EnableOIDCRegistration !== undefined &&
-        typeof EnableOIDCRegistration !== 'boolean') ||
-      (OIDCIssuer !== undefined && typeof OIDCIssuer !== 'string') ||
-      (OIDCAuthorizationEndpoint !== undefined &&
-        typeof OIDCAuthorizationEndpoint !== 'string') ||
-      (OIDCTokenEndpoint !== undefined &&
-        typeof OIDCTokenEndpoint !== 'string') ||
-      (OIDCUserInfoEndpoint !== undefined &&
-        typeof OIDCUserInfoEndpoint !== 'string') ||
-      (OIDCClientId !== undefined && typeof OIDCClientId !== 'string') ||
-      (OIDCClientSecret !== undefined &&
-        typeof OIDCClientSecret !== 'string') ||
-      (OIDCButtonText !== undefined && typeof OIDCButtonText !== 'string') ||
-      (OIDCMinTrustLevel !== undefined && typeof OIDCMinTrustLevel !== 'number') ||
-      (AnalyticsEnabled !== undefined && typeof AnalyticsEnabled !== 'boolean') ||
-      (AnalyticsProvider !== undefined &&
-        AnalyticsProvider !== 'umami' &&
-        AnalyticsProvider !== 'google' &&
-        AnalyticsProvider !== 'clarity' &&
-        AnalyticsProvider !== 'custom') ||
-      (AnalyticsScriptUrl !== undefined && typeof AnalyticsScriptUrl !== 'string') ||
-      (AnalyticsWebsiteId !== undefined && typeof AnalyticsWebsiteId !== 'string') ||
-      (AnalyticsCustomScript !== undefined && typeof AnalyticsCustomScript !== 'string')
     ) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
     }
@@ -297,6 +144,13 @@ export async function POST(request: NextRequest) {
     // 更新缓存中的站点设置
     // API Base URL 统一去尾斜杠，避免运行时拼接路径出现 //
     adminConfig.SiteConfig = {
+      ...adminConfig.SiteConfig,
+      EnableComments:false,
+      EnableRegistration:false,
+      EnableOIDCLogin:false,
+      EnableOIDCRegistration:false,
+      AnalyticsEnabled:false,
+      AnalyticsCustomScript:'',
       SiteName,
       Announcement,
       AnnouncementDisplayMode,
@@ -316,56 +170,12 @@ export async function POST(request: NextRequest) {
       TMDBProxy: normalizeApiBaseUrl(TMDBProxy),
       TMDBReverseProxy: normalizeApiBaseUrl(TMDBReverseProxy),
       TMDBImageBaseUrl: normalizeApiBaseUrl(TMDBImageBaseUrl),
-      BangumiDataSource,
-      BangumiCustomBaseUrl: normalizeApiBaseUrl(BangumiCustomBaseUrl),
-      BangumiCustomImageBaseUrl: normalizeApiBaseUrl(BangumiCustomImageBaseUrl),
-      BangumiApiBaseUrl: normalizeApiBaseUrl(BangumiApiBaseUrl),
-      BangumiImageBaseUrl: normalizeApiBaseUrl(BangumiImageBaseUrl),
-      BangumiProxy: normalizeApiBaseUrl(BangumiProxy),
-      AnimeScheduleDataSource:
-        AnimeScheduleDataSource ??
-        resolveAnimeScheduleDataSourceSetting(
-          adminConfig.SiteConfig.AnimeScheduleDataSource
-        ),
       LiveChartProxy: normalizeApiBaseUrl(LiveChartProxy),
       BannerDataSource,
       RecommendationDataSource,
       LocalSettingsSyncMode,
-      PansouApiUrl: normalizeApiBaseUrl(PansouApiUrl),
-      PansouUsername,
-      PansouPassword,
-      PansouKeywordBlocklist,
-      MagnetProxy: normalizeApiBaseUrl(MagnetProxy),
-      MagnetMikanReverseProxy: normalizeApiBaseUrl(MagnetMikanReverseProxy),
-      MagnetDmhyReverseProxy: normalizeApiBaseUrl(MagnetDmhyReverseProxy),
-      MagnetAcgripReverseProxy: normalizeApiBaseUrl(MagnetAcgripReverseProxy),
-      MagnetNyaaReverseProxy: normalizeApiBaseUrl(MagnetNyaaReverseProxy),
-      EnableComments,
       CustomAdFilterCode,
       CustomAdFilterVersion,
-      EnableRegistration,
-      RequireRegistrationInviteCode,
-      RegistrationInviteCode,
-      RegistrationRequireTurnstile,
-      LoginRequireTurnstile,
-      TurnstileSiteKey,
-      TurnstileSecretKey,
-      DefaultUserTags,
-      EnableOIDCLogin,
-      EnableOIDCRegistration,
-      OIDCIssuer: normalizeApiBaseUrl(OIDCIssuer),
-      OIDCAuthorizationEndpoint,
-      OIDCTokenEndpoint,
-      OIDCUserInfoEndpoint,
-      OIDCClientId,
-      OIDCClientSecret,
-      OIDCButtonText,
-      OIDCMinTrustLevel,
-      AnalyticsEnabled,
-      AnalyticsProvider,
-      AnalyticsScriptUrl,
-      AnalyticsWebsiteId,
-      AnalyticsCustomScript,
     };
 
     // 写入数据库

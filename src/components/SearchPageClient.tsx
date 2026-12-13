@@ -41,12 +41,11 @@ import {
 } from '@/lib/special-source.client';
 import { processImageUrl } from '@/lib/utils';
 
-import AcgSearch from '@/components/AcgSearch';
 import CapsuleSwitch from '@/components/CapsuleSwitch';
 import ContinueWatching from '@/components/ContinueWatching';
 import ImageViewer from '@/components/ImageViewer';
 import PageLayout from '@/components/PageLayout';
-import PansouSearch, { CLOUD_TYPE_NAMES } from '@/components/PansouSearch';
+const CLOUD_TYPE_NAMES: Record<string,string> = {};
 import ProxyImage from '@/components/ProxyImage';
 import SearchResultFilter, {
   SearchFilterCategory,
@@ -1086,8 +1085,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const authInfo = getAuthInfoFromBrowserCookie();
     setUserRole(authInfo?.role || null);
     const runtimeConfig = (window as any).RUNTIME_CONFIG || {};
-    setNetdiskSearchEnabled(!!runtimeConfig.NETDISK_SEARCH_ENABLED);
-    setMagnetSearchEnabled(!!runtimeConfig.MAGNET_SEARCH_ENABLED);
+    setNetdiskSearchEnabled(false);
+    setMagnetSearchEnabled(false);
     // 与首页口径一致：未显式关闭即为启用
     setSourceSearchEnabled(runtimeConfig.ENABLE_SOURCE_SEARCH !== false);
     const hasPrivateLibrary = !!runtimeConfig.PRIVATE_LIBRARY_ENABLED;
@@ -1930,16 +1929,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             </div>
           )}
 
-          {activeTab === 'pansou' &&
-            netdiskSearchEnabled &&
-            renderPansouCloudTypeFilter()}
-
-          {activeTab === 'acg' && magnetSearchEnabled && (
-            <div className='mt-4'>
-              <AcgSearch keyword={searchQuery} controlsOnly />
-            </div>
-          )}
-
           {activeTab === 'video' && !showResults && (
             <div className='mx-auto mt-4 flex max-w-2xl justify-end'>
               <div className='relative'>
@@ -2476,35 +2465,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                     })()
                   )}
                 </>
-              ) : activeTab === 'pansou' ? (
-                <>
-                  {/* 网盘搜索结果 */}
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      网盘搜索结果
-                    </h2>
-                  </div>
-                  <PansouSearch
-                    keyword={searchQuery}
-                    triggerSearch={triggerPansouSearch}
-                    cloudTypes={selectedPansouCloudTypes}
-                  />
-                </>
-              ) : (
-                <>
-                  {/* ACG 磁力搜索结果 */}
-                  <div className='mb-4'>
-                    <h2 className='text-xl font-bold text-gray-800 dark:text-gray-200'>
-                      动漫磁力搜索结果
-                    </h2>
-                  </div>
-                  <AcgSearch
-                    keyword={searchQuery}
-                    triggerSearch={triggerAcgSearch}
-                    showSourceSwitch={false}
-                  />
-                </>
-              )}
+              ) : null}
             </section>
           ) : (
             <>

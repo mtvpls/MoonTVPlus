@@ -10,7 +10,6 @@ import { CURRENT_VERSION } from '@/lib/version';
 import { checkForUpdates, UpdateStatus } from '@/lib/version_check';
 
 import { useSite } from '@/components/SiteProvider';
-import { ThemeToggle } from '@/components/ThemeToggle';
 
 // 版本显示组件
 function VersionDisplay() {
@@ -64,32 +63,6 @@ function VersionDisplay() {
         </div>
       )}
     </button>
-  );
-}
-
-// 根据按钮文本识别OIDC提供商并返回对应的图标
-function getOIDCProviderIcon(buttonText: string) {
-  const text = buttonText.toLowerCase();
-
-  const providers = [
-    { keywords: ['linuxdo'], icon: '/icons/linuxdo.png', alt: 'LinuxDo' },
-    { keywords: ['github'], icon: '/icons/github.png', alt: 'GitHub' },
-    { keywords: ['google'], icon: '/icons/google.png', alt: 'Google' },
-    { keywords: ['microsoft', 'azure', 'entra'], icon: '/icons/microsoft.png', alt: 'Microsoft' },
-    { keywords: ['gitlab'], icon: '/icons/gitlab.png', alt: 'GitLab' },
-  ];
-
-  for (const provider of providers) {
-    if (provider.keywords.some(keyword => text.includes(keyword))) {
-      return <img src={provider.icon} alt={provider.alt} className='w-5 h-5 mr-2' />;
-    }
-  }
-
-  // 默认图标
-  return (
-    <svg className='w-5 h-5 mr-2' fill='currentColor' viewBox='0 0 20 20'>
-      <path fillRule='evenodd' d='M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z' clipRule='evenodd' />
-    </svg>
   );
 }
 
@@ -286,7 +259,6 @@ function LoginPageClient() {
       } : undefined}
     >
       <div className='absolute top-4 right-4'>
-        <ThemeToggle />
       </div>
       <div className='relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-white/90 via-white/70 to-white/40 dark:from-zinc-900/90 dark:via-zinc-900/70 dark:to-zinc-900/40 shadow-2xl p-10 dark:border dark:border-zinc-800'>
         <h1 className='flex justify-center mb-8 text-3xl'>
@@ -388,48 +360,8 @@ function LoginPageClient() {
             {loading ? '登录中...' : '登录'}
           </button>
 
-          {/* 注册按钮 */}
-          {siteConfig?.EnableRegistration && shouldAskUsername && (
-            <div className='text-center'>
-              <button
-                type='button'
-                onClick={() => router.push('/register')}
-                className='text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors'
-              >
-                还没有账号？立即注册
-              </button>
-            </div>
-          )}
         </form>
 
-        {/* 第三方登录区域 */}
-        {shouldAskUsername && siteConfig?.EnableOIDCLogin && (
-          <div className='mt-6'>
-            <div className='relative'>
-              <div className='absolute inset-0 flex items-center'>
-                <div className='w-full border-t border-gray-300 dark:border-gray-600'></div>
-              </div>
-              <div className='relative flex justify-center text-sm'>
-                <span className='px-2 text-gray-500 dark:text-gray-400'>
-                  或
-                </span>
-              </div>
-            </div>
-            <div className='mt-4 space-y-3'>
-              {/* OIDC登录按钮 */}
-              {siteConfig?.EnableOIDCLogin && (
-                <button
-                  type='button'
-                  onClick={() => window.location.href = '/api/auth/oidc/login'}
-                  className='w-full inline-flex justify-center items-center rounded-lg border-2 border-gray-300 dark:border-gray-600 bg-white/60 dark:bg-zinc-800/60 py-3 text-base font-semibold text-gray-700 dark:text-gray-200 shadow-sm transition-all duration-200 hover:bg-gray-50 dark:hover:bg-zinc-700/60'
-                >
-                  {getOIDCProviderIcon(siteConfig?.OIDCButtonText || '')}
-                  {siteConfig?.OIDCButtonText || '使用OIDC登录'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* 版本信息显示 */}

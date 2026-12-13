@@ -2,7 +2,6 @@
 
 import { useCallback,useEffect, useState } from 'react';
 
-import { useEnableComments } from '@/hooks/useEnableComments';
 import { useRecommendationDataSource } from '@/hooks/useRecommendationDataSource';
 
 import ScrollableRow from '@/components/ScrollableRow';
@@ -35,7 +34,7 @@ export default function SmartRecommendations({
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const enableComments = useEnableComments();
+  const enableComments = false;
   const recommendationDataSource = useRecommendationDataSource();
 
   // 是否允许在豆瓣数据为空/失败时回退到 TMDB（仅混合模式）

@@ -1131,6 +1131,8 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   for(const provider of Object.values(adminConfig.NetDiskConfig))if(provider&&typeof provider==='object'&&'Enabled' in provider)provider.Enabled=false;
   if(adminConfig.LocalAlistConfig)adminConfig.LocalAlistConfig.Enabled=false;
 
+  // Fixed self-use features: legacy saved values cannot re-enable retired modules.
+  Object.assign(adminConfig.SiteConfig,{EnableRegistration:false,EnableOIDCLogin:false,EnableOIDCRegistration:false,EnableComments:false,AnalyticsEnabled:false,AnalyticsScriptUrl:'',AnalyticsWebsiteId:'',AnalyticsCustomScript:'',PansouApiUrl:'',PansouUsername:'',PansouPassword:'',PansouKeywordBlocklist:'',MagnetProxy:'',MagnetMikanReverseProxy:'',MagnetDmhyReverseProxy:'',MagnetAcgripReverseProxy:'',MagnetNyaaReverseProxy:''});
   // 确保音乐配置存在
   if (!adminConfig.MusicConfig) {
     adminConfig.MusicConfig = {
