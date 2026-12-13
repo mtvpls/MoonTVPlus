@@ -11,7 +11,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  SkipBack,
   SkipForward,
   X,
 } from 'lucide-react';
@@ -1332,19 +1331,6 @@ function TVPlayClient() {
             className='flex items-center gap-2 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&_button]:shrink-0 [&_button]:whitespace-nowrap'
           >
             <button
-              onClick={() => switchEpisode(episodeIndex - 1)}
-              disabled={detail.source==='quark-personal'?(folderIndex<=0):episodeIndex<=0}
-              data-tv-player-control
-              className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-            >
-              <SkipBack
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
-              上一集
-            </button>
-            <button
               ref={playPauseButtonRef}
               onClick={() => setToggleCommand((value) => value + 1)}
               data-tv-player-control
@@ -1365,19 +1351,6 @@ function TVPlayClient() {
               )}
               {isPlaying ? '暂停' : '播放'}
             </button>
-            <button
-              onClick={() => switchEpisode(episodeIndex + 1)}
-              disabled={detail.source==='quark-personal'?(folderIndex<0||folderIndex>=(folderMedia?.files.length||0)-1):episodeIndex>=detail.episodes.length-1}
-              data-tv-player-control
-              className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
-            >
-              下一集
-              <SkipForward
-                strokeWidth={1.5}
-                aria-hidden='true'
-                className='h-[18px] w-[18px]'
-              />
-            </button>
             {detail.source!=='quark-personal'&&<button
               onClick={(event) =>
                 openPlayerDialog('episodes', event.currentTarget)
@@ -1393,6 +1366,10 @@ function TVPlayClient() {
               />
               选集
             </button>}
+            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control data-tv-player-dialog-trigger='quality' onClick={event=>openPlayerDialog('quality',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>画质{playback?.label?' · '+qualityName(playback.label):''}</button>}
+            <button type='button' data-tv-player-control data-tv-player-dialog-trigger='subtitles' onClick={event=>openPlayerDialog('subtitles',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>字幕</button>
+            <button type='button' data-tv-player-control data-tv-player-dialog-trigger='audio' onClick={event=>openPlayerDialog('audio',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>声轨</button>
+            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control aria-pressed={autoNext} onClick={()=>setAutoNext(v=>!v)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>连播 · {autoNext?'开':'关'}</button>}
             <button
               aria-pressed={favorited}
               onClick={toggleFavorite}
@@ -1410,10 +1387,19 @@ function TVPlayClient() {
               />
               收藏
             </button>
-            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control data-tv-player-dialog-trigger='quality' onClick={event=>openPlayerDialog('quality',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>画质{playback?.label?' · '+qualityName(playback.label):''}</button>}
-            <button type='button' data-tv-player-control data-tv-player-dialog-trigger='subtitles' onClick={event=>openPlayerDialog('subtitles',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>字幕</button>
-            <button type='button' data-tv-player-control data-tv-player-dialog-trigger='audio' onClick={event=>openPlayerDialog('audio',event.currentTarget)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>声轨</button>
-            {detail.source==='quark-personal'&&<button type='button' data-tv-player-control aria-pressed={autoNext} onClick={()=>setAutoNext(v=>!v)} className='tv-focusable shrink-0 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium'>连播 · {autoNext?'开':'关'}</button>}
+            <button
+              onClick={() => switchEpisode(episodeIndex + 1)}
+              disabled={detail.source==='quark-personal'?(folderIndex<0||folderIndex>=(folderMedia?.files.length||0)-1):episodeIndex>=detail.episodes.length-1}
+              data-tv-player-control
+              className='tv-focusable flex cursor-pointer items-center gap-2 rounded-lg bg-[#232325] px-4 py-3 text-xl font-medium outline-none hover:bg-[#303033]'
+            >
+              下一集
+              <SkipForward
+                strokeWidth={1.5}
+                aria-hidden='true'
+                className='h-[18px] w-[18px]'
+              />
+            </button>
             <span className='shrink-0 whitespace-nowrap px-2 text-lg tabular-nums text-[#a1a1a6]'>
               {formatTVTime(time.current)} / {formatTVTime(time.duration)}
             </span>
