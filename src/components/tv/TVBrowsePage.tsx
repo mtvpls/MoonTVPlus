@@ -14,7 +14,9 @@ export default function TVBrowsePage({ title, sections }: { title: string; secti
   const [preview, setPreview] = useState<TVItem>();
   const timer = useRef<number | null>(null);
   const onPreview = useCallback((item: TVItem) => {
-    if (!item.backdrop) return;
+    // The feature banner scrolls away. Do not fetch hidden backdrops while browsing lower shelves.
+    const hero = document.querySelector('[data-tv-cinema-hero]');
+    if (!item.backdrop || !hero || hero.getBoundingClientRect().bottom < 60) return;
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setPreview(item), 260);
   }, []);
