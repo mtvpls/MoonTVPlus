@@ -11,7 +11,8 @@ const publicDir = path.join(projectRoot, 'public');
 const manifestPath = path.join(publicDir, 'manifest.json');
 
 // 从环境变量获取站点名称
-const siteName = process.env.NEXT_PUBLIC_SITE_NAME || 'MoonTVPlus';
+const rawSiteName = process.env.NEXT_PUBLIC_SITE_NAME;
+const siteName = !rawSiteName || /^(SamTV|MoonTVPlus)$/i.test(rawSiteName.trim()) ? '4UTV' : rawSiteName;
 
 // manifest.json 模板
 // Apple 状态栏等配置应写在 HTML meta（layout appleWebApp），非标准 manifest 字段浏览器会忽略
@@ -25,38 +26,45 @@ const manifestTemplate = {
   background_color: '#000000',
   icons: [
     {
-      src: '/icons/icon-192x192.png',
+      src: '/icons/4utv-192.png',
       sizes: '192x192',
       type: 'image/png',
     },
     {
-      src: '/icons/icon-256x256.png',
+      src: '/icons/4utv-256.png',
       sizes: '256x256',
       type: 'image/png',
     },
     {
-      src: '/icons/icon-384x384.png',
+      src: '/icons/4utv-384.png',
       sizes: '384x384',
       type: 'image/png',
     },
     {
-      src: '/icons/icon-512x512.png',
+      src: '/icons/4utv-512.png',
       sizes: '512x512',
       type: 'image/png',
     },
   ],
 };
 
-try {
+async function generate() {
   // 确保 public 目录存在
   if (!fs.existsSync(publicDir)) {
     fs.mkdirSync(publicDir, { recursive: true });
   }
 
+  // Generate PWA icons from the versioned vector logo using the existing sharp dependency.
+  const sharp = require('sharp');
+  const logo = path.join(publicDir, 'icons', '4utv.svg');
+  await Promise.all([192, 256, 384, 512].map(size => sharp(logo).resize(size, size).png().toFile(path.join(publicDir, 'icons', `4utv-${size}.png`))));
+
   // 写入 manifest.json
   fs.writeFileSync(manifestPath, JSON.stringify(manifestTemplate, null, 2));
   console.log(`✅ Generated manifest.json with site name: ${siteName}`);
-} catch (error) {
+}
+
+generate().catch((error) => {
   console.error('❌ Error generating manifest.json:', error);
   process.exit(1);
-}
+});
