@@ -14,7 +14,7 @@ import {
   Power,
   RotateCcw,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { twMerge } from 'tailwind-merge';
 
@@ -29,10 +29,27 @@ const focusableSelector = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+const shelfMemory = new Map<string, string>();
+const pageMemory = new Map<string, string>();
+const cataloguePath = /^\/tv(?:\/(?:movie|series|anime|variety))?$/;
+const shelfSelector = '[data-tv-shelf]';
+
+function rememberBounded(map: Map<string, string>, key: string, value: string) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 200) { const first = map.keys().next().value; if (first !== undefined) map.delete(first); }
+}
+
+function findByFocusId(elements: HTMLElement[], id?: string) {
+  return id ? elements.find(element => element.dataset.tvFocusId === id) : undefined;
+}
+
 function isVisible(element: HTMLElement) {
   const rect = element.getBoundingClientRect();
   const style = window.getComputedStyle(element);
   return (
+    !element.closest('[hidden], [inert], [aria-hidden="true"]') &&
+    !element.matches(':disabled') &&
     rect.width > 0 &&
     rect.height > 0 &&
     style.visibility !== 'hidden' &&
@@ -41,7 +58,7 @@ function isVisible(element: HTMLElement) {
 }
 
 function getScopedFocusableElements() {
-  const scope = document.querySelector<HTMLElement>(
+  const scope = document.querySelector<HTMLElement>('[aria-modal="true"]') || document.querySelector<HTMLElement>(
     '[data-tv-focus-scope="active"]'
   );
   if (scope) {
@@ -57,7 +74,7 @@ function getScopedFocusableElements() {
 function getFocusableElements() {
   const scopedElements = getScopedFocusableElements();
   if (scopedElements) {
-    return Array.from(
+    return document.querySelector('[aria-modal="true"]') ? scopedElements : Array.from(
       new Set([...getTopNavigationElements(), ...scopedElements])
     );
   }
@@ -124,7 +141,7 @@ function isTopNavigationElement(element: HTMLElement) {
 }
 
 function getTopNavigationElements() {
-  const header = document.querySelector<HTMLElement>('header');
+  const header = document.querySelector<HTMLElement>('[data-tv-side-nav="true"]') || document.querySelector<HTMLElement>('header');
   if (!header) return [];
 
   return Array.from(header.querySelectorAll<HTMLElement>(focusableSelector))
@@ -235,41 +252,68 @@ function moveHorizontalRowFocus(
 }
 
 function focusElement(element: HTMLElement) {
-  element.focus({ preventScroll: true });
+  try { element.focus({ preventScroll: true }); } catch { element.focus(); }
+  const inFixedChrome = Boolean(element.closest('header, [data-tv-remote], [data-tv-player-control], [data-tv-player-root]'));
+  if (inFixedChrome) { scrollIntoScrollableParent(element); return; }
 
-  const isInFixedChrome = Boolean(
-    element.closest(
-      'header, [data-tv-remote], [data-tv-player-control], [data-tv-player-root]'
-    )
-  );
+  // Scroll exactly once for each key press. The banner is ordinary page content,
+  // never a reserved area; the shelf title should stay visible whenever it fits.
+  const cinema = Boolean(element.closest('[data-tv-content="true"]'));
+  element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: cinema ? 'auto' : 'smooth' });
+  window.requestAnimationFrame(() => {
+    if (document.activeElement !== element || !element.isConnected) return;
+    const rect = element.getBoundingClientRect();
+    const header = document.querySelector('header');
+    const safeTop = header && !header.hasAttribute('data-tv-side-nav') ? header.getBoundingClientRect().bottom + 24 : 20;
+    const safeBottom = window.innerHeight - (cinema ? 20 : 96);
+    const shelf = element.closest<HTMLElement>(shelfSelector);
+    const top = shelf ? shelf.getBoundingClientRect().top : rect.top;
+    const canShowTitle = Boolean(shelf && rect.bottom - top <= safeBottom - safeTop);
+    if (rect.top < safeTop || (canShowTitle && top < safeTop)) {
+      window.scrollBy({ top: (canShowTitle ? top : rect.top) - safeTop, behavior: cinema ? 'auto' : 'smooth' });
+    } else if (rect.bottom > safeBottom) {
+      window.scrollBy({ top: rect.bottom - safeBottom, behavior: cinema ? 'auto' : 'smooth' });
+    }
+  });
+}
 
-  // 播放页浮层是 fixed/absolute，不能 scrollIntoView，否则会把全屏播放器滚出视口。
-  if (!isInFixedChrome) {
-    const cinemaHero = document.querySelector<HTMLElement>('[data-tv-cinema-hero]');
-    const cinemaContent = cinemaHero && !cinemaHero.contains(element) &&
-      window.matchMedia('(min-height: 700px)').matches;
-    element.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: cinemaContent ? 'auto' : 'smooth',
-    });
-    window.requestAnimationFrame(() => {
-      const rect = element.getBoundingClientRect();
-      const header = document.querySelector('header');
-      const safeTop = cinemaContent
-        ? Math.max(24, cinemaHero.getBoundingClientRect().bottom + 16)
-        : header && !header.hasAttribute('data-tv-side-nav') ? header.getBoundingClientRect().bottom + 24 : 24;
-      const safeBottom = window.innerHeight - 96;
+function shelfCards(shelf: HTMLElement, elements: HTMLElement[]) {
+  return elements.filter(el => shelf.contains(el) && Boolean(el.closest('[data-tv-focus-row="horizontal"]')) && el.dataset.tvFocusExplicit !== 'true');
+}
 
-      if (rect.top < safeTop) {
-        window.scrollBy({ top: rect.top - safeTop, behavior: cinemaContent ? 'auto' : 'smooth' });
-      } else if (rect.bottom > safeBottom) {
-        window.scrollBy({ top: rect.bottom - safeBottom, behavior: cinemaContent ? 'auto' : 'smooth' });
-      }
-    });
-  } else {
-    scrollIntoScrollableParent(element);
+function moveShelfVertically(active: HTMLElement, direction: 'up' | 'down', elements: HTMLElement[]) {
+  const shelf = active.closest<HTMLElement>(shelfSelector);
+  if (!shelf) return false;
+  const shelves = Array.from(document.querySelectorAll<HTMLElement>(shelfSelector)).filter(s => shelfCards(s, elements).length > 0);
+  const index = shelves.indexOf(shelf);
+  if (index < 0) return false;
+  const next = shelves[index + (direction === 'down' ? 1 : -1)];
+  if (!next) {
+    if (direction === 'up') {
+      const hero = elements.find(el => el.dataset.tvFocusId === 'cinema-featured');
+      if (hero) focusElement(hero);
+    }
+    return true; // End of list: never jump diagonally to the rail.
   }
+  const cards = shelfCards(next, elements);
+  const remembered = findByFocusId(cards, shelfMemory.get(window.location.pathname + ':' + next.dataset.tvShelf));
+  if (remembered) { focusElement(remembered); return true; }
+  const rect = active.getBoundingClientRect();
+  const x = (rect.left + rect.right) / 2;
+  const track = next.querySelector<HTMLElement>('[data-tv-focus-row="horizontal"]');
+  const bounds = track?.getBoundingClientRect();
+  const visible = cards.filter(el => {
+    const r = el.getBoundingClientRect();
+    return !bounds || (r.left >= bounds.left - 2 && r.right <= bounds.right + 2);
+  });
+  const targets = visible.length ? visible : cards;
+  const nearest = targets.reduce<HTMLElement | undefined>((best, el) => {
+    if (!best) return el;
+    const a = el.getBoundingClientRect(), b = best.getBoundingClientRect();
+    return Math.abs((a.left + a.right) / 2 - x) < Math.abs((b.left + b.right) / 2 - x) ? el : best;
+  }, undefined);
+  if (nearest) focusElement(nearest);
+  return true;
 }
 
 function moveSpatialFocus(
@@ -305,34 +349,43 @@ function moveSpatialFocus(
     }
   }
 
-  // Cinema side rail: up/down move within the rail, right returns to content.
-  // Keep the existing horizontal top-navigation behavior for other screens.
+  // TV navigation is deterministic: the rail never expands, and only Left
+  // from the content's left edge can enter it. Modal/player scopes remain local.
   const sideRail = document.querySelector<HTMLElement>('[data-tv-side-nav="true"]');
-  if (sideRail && !document.querySelector('[aria-modal="true"]') &&
-      !document.querySelector('[data-tv-focus-scope="active"]')) {
-    const nav = getTopNavigationElements();
+  const modal = document.querySelector('[aria-modal="true"]');
+  const nav = sideRail && !modal ? getTopNavigationElements() : [];
+  const content = nav.length ? getContentFocusableElements() : [];
+  if (sideRail && nav.length) {
     if (sideRail.contains(active)) {
       if (direction === 'up' || direction === 'down') {
         const index = nav.indexOf(active);
         const next = nav[Math.max(0, Math.min(nav.length - 1, index + (direction === 'down' ? 1 : -1)))];
         if (next) focusElement(next);
       } else if (direction === 'right') {
-        const content = getContentFocusableElements();
-        const visible = content.filter(element => {
-          const rect = element.getBoundingClientRect();
-          return rect.top >= 0 && rect.bottom <= window.innerHeight && rect.left >= 88 && rect.right <= window.innerWidth;
+        const remembered = findByFocusId(content, pageMemory.get(window.location.pathname));
+        const firstCard = content.find(el => el.closest(shelfSelector) && el.dataset.tvCardId);
+        const visible = content.find(el => {
+          const r = el.getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= window.innerHeight && r.left >= sideRail.getBoundingClientRect().right && r.right <= window.innerWidth;
         });
-        if (visible[0] || content[0]) focusElement(visible[0] || content[0]);
+        const target = remembered || firstCard || visible || content[0];
+        if (target) focusElement(target);
       }
       return;
     }
     if (direction === 'left') {
       const row = active.closest<HTMLElement>('[data-tv-focus-row="horizontal"]');
-      const first = row?.querySelector<HTMLElement>(focusableSelector);
-      if (first === active || (!row && active.getBoundingClientRect().left < 220)) {
-        const current = nav.find(element => element.getAttribute('aria-current') === 'page') || nav[0];
-        if (current) { focusElement(current); return; }
+      const first = row ? content.find(el => row.contains(el)) : undefined;
+      if (first === active) {
+        const target = nav.find(el => el.getAttribute('aria-current') === 'page') || nav[0];
+        if (target) focusElement(target);
+        return;
       }
+    }
+    if ((direction === 'up' || direction === 'down') && moveShelfVertically(active, direction, content)) return;
+    if (direction === 'down' && active.dataset.tvFocusId === 'cinema-featured') {
+      const first = content.find(el => el.closest(shelfSelector) && el.dataset.tvCardId);
+      if (first) { focusElement(first); return; }
     }
   }
 
@@ -379,7 +432,7 @@ function moveSpatialFocus(
 
   const candidates: Array<{ element: HTMLElement; score: number }> = [];
 
-  for (const element of elements) {
+  for (const element of nav.length ? content : elements) {
     if (element === active || element.dataset.tvFocusExplicit === 'true')
       continue;
     const rect = element.getBoundingClientRect();
@@ -398,6 +451,9 @@ function moveSpatialFocus(
         : dy < -8 && Math.abs(dy) >= Math.abs(dx) * 0.25;
 
     if (!inDirection) continue;
+    // On the TV browse grids, favor strict same-row/same-column moves.
+    if (nav.length && (direction === 'left' || direction === 'right') &&
+        (rect.bottom <= current.top + 4 || rect.top >= current.bottom - 4)) continue;
 
     const primary =
       direction === 'left' || direction === 'right'
@@ -434,6 +490,10 @@ function moveSpatialFocus(
   );
 
   if (best) focusElement(best.element);
+  else if (nav.length && direction === 'left') {
+    const target = nav.find(el => el.getAttribute('aria-current') === 'page') || nav[0];
+    if (target) focusElement(target);
+  }
 }
 
 function activateFocused() {
@@ -503,6 +563,7 @@ function RemoteButton({
 
 export default function TVVirtualRemote() {
   const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
 
@@ -514,6 +575,13 @@ export default function TVVirtualRemote() {
         !target.closest('[data-tv-remote]')
       ) {
         lastFocusedRef.current = target;
+        const id = target.dataset.tvFocusId;
+        const path = window.location.pathname;
+        if (id && cataloguePath.test(path) && !target.closest('header')) {
+          rememberBounded(pageMemory, path, id);
+          const shelf = target.closest<HTMLElement>(shelfSelector);
+          if (shelf) rememberBounded(shelfMemory, path + ':' + shelf.dataset.tvShelf, id);
+        }
       }
     };
 
@@ -584,6 +652,8 @@ export default function TVVirtualRemote() {
       }
 
       if (event.key === 'Enter') {
+        if (event.repeat) { event.preventDefault(); return; }
+        if (document.querySelector('[data-tv-episode-panel]')) return;
         const playerRoot = document.querySelector<HTMLElement>(
           '[data-tv-player-root]'
         );
@@ -628,6 +698,43 @@ export default function TVVirtualRemote() {
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [router]);
+
+  useEffect(() => {
+    const rail = document.querySelector<HTMLElement>('[data-tv-side-nav="true"]');
+    if (!rail) return;
+    const remembered = cataloguePath.test(pathname) ? pageMemory.get(pathname) : undefined;
+    let cancelled = false;
+    let observer: MutationObserver | undefined;
+    const stop = () => { cancelled = true; observer?.disconnect(); };
+    const restore = () => {
+      if (cancelled || document.querySelector('[aria-modal="true"]')) return;
+      const target = findByFocusId(getContentFocusableElements(), remembered);
+      if (target) { focusElement(target); stop(); return; }
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) {
+        const nav = getTopNavigationElements();
+        const current = nav.find(el => el.getAttribute('aria-current') === 'page') || nav[0];
+        if (current) focusElement(current);
+      }
+    };
+    const frame = window.requestAnimationFrame(restore);
+    if (remembered) {
+      observer = new MutationObserver(restore);
+      const root = document.querySelector('[data-tv-content="true"]');
+      if (root) observer.observe(root, { childList: true, subtree: true });
+    }
+    // Never steal focus after the user has started navigating the new screen.
+    window.addEventListener('keydown', stop, true);
+    window.addEventListener('pointerdown', stop, true);
+    const timeout = window.setTimeout(stop, 4000);
+    return () => {
+      stop();
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timeout);
+      window.removeEventListener('keydown', stop, true);
+      window.removeEventListener('pointerdown', stop, true);
+    };
+  }, [pathname]);
 
   if (!open) return null;
 
