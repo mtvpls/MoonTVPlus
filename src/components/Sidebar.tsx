@@ -35,11 +35,11 @@ const Logo = () => {
   return (
     <Link
       href='/'
-      className='flex items-center justify-center h-16 select-none hover:opacity-80 transition-opacity duration-200'
+      className='fouru-brand justify-center h-16 select-none hover:opacity-80 transition-opacity duration-200'
     >
-      <span className='text-2xl font-bold text-green-600 tracking-tight'>
-        {siteName}
-      </span>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src='/icons/4utv-192.png' alt='' width={34} height={34} />
+      <span className='fouru-brand-name text-2xl'>{siteName === '4UTV' ? <>4U<span>TV</span></> : siteName}</span>
     </Link>
   );
 };

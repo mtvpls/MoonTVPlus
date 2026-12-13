@@ -28,19 +28,23 @@ import { DownloadProvider } from '../contexts/DownloadContext';
 const inter = Inter({ subsets: ['latin'] });
 export const dynamic = 'force-dynamic';
 
+// Keep user-defined custom names, migrate the previous brand at display time.
+const brandName = (name?: string) => !name || /^(SamTV|MoonTVPlus)$/i.test(name.trim()) ? '4UTV' : name;
+
 // 动态生成 metadata，支持配置更新后的标题变化
 export async function generateMetadata(): Promise<Metadata> {
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
   const config = await getConfig();
-  let siteName = process.env.NEXT_PUBLIC_SITE_NAME || 'MoonTVPlus';
+  let siteName = brandName(process.env.NEXT_PUBLIC_SITE_NAME);
   if (storageType !== 'localstorage') {
-    siteName = config.SiteConfig.SiteName;
+    siteName = brandName(config.SiteConfig.SiteName);
   }
 
   return {
     title: siteName,
     description: '影视聚合',
     manifest: '/manifest.json',
+    icons: { icon: [{ url: '/icons/4utv-192.png', type: 'image/png', sizes: '192x192' }], apple: '/icons/4utv-192.png' },
     // 供配套浏览器扩展（moontvplus-extension）识别本站部署（勿删）
     other: {
       'moontvplus-site': '1',
@@ -65,7 +69,7 @@ export default async function RootLayout({
 }) {
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
 
-  let siteName = process.env.NEXT_PUBLIC_SITE_NAME || 'MoonTVPlus';
+  let siteName = brandName(process.env.NEXT_PUBLIC_SITE_NAME);
   let announcement =
     process.env.ANNOUNCEMENT ||
     '本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。';
@@ -173,7 +177,7 @@ export default async function RootLayout({
     userFeatureAccess = await getUserFeatureAccess(authInfo?.username);
 
     const config = await getConfig();
-    siteName = config.SiteConfig.SiteName;
+    siteName = brandName(config.SiteConfig.SiteName);
     announcement = config.SiteConfig.Announcement;
     announcementDisplayMode =
       config.SiteConfig.AnnouncementDisplayMode === 'every' ? 'every' : 'once';
@@ -407,7 +411,7 @@ export default async function RootLayout({
           name='viewport'
           content='width=device-width, initial-scale=1.0, viewport-fit=cover'
         />
-        <link rel='apple-touch-icon' href='/icons/icon-192x192.png' />
+        <link rel='apple-touch-icon' href='/icons/4utv-192.png' />
         {/* 主题CSS */}
         <link rel='stylesheet' href='/api/theme/css' />
         {/* 将配置序列化后直接写入脚本，浏览器端可通过 window.RUNTIME_CONFIG 获取 */}

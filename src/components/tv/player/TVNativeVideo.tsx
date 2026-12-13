@@ -1,6 +1,7 @@
 'use client';
 
-import { Loader2, Pause, Play } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
+import BrandLoader from '@/components/BrandLoader';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -367,17 +368,9 @@ export default function TVNativeVideo({
       />
       {(loading || buffering) && (
         <div
-          role='status'
           className='pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-white'
         >
-          <div className='flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#19191b]/95 px-6 py-4 text-xl text-[#ededed]'>
-            <Loader2
-              strokeWidth={1.5}
-              aria-hidden='true'
-              className='h-[18px] w-[18px] animate-spin text-[#a1a1a6] motion-reduce:animate-none'
-            />
-            <span>{buffering ? '缓冲中' : '正在载入'}</span>
-          </div>
+          <BrandLoader message={buffering ? '缓冲中' : '正在载入'} onDark />
         </div>
       )}
       {error && (

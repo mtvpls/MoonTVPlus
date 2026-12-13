@@ -1222,3 +1222,38 @@ html[data-loading-style='grid'] .mtv-err-box {
     transform: scale(0.85);
   }
 }
+
+
+/* 4UTV — brand and adaptive playback panel */
+.fouru-brand { display:inline-flex; align-items:center; gap:9px; white-space:nowrap; }
+.fouru-brand img { display:block; flex:none; border-radius:9px; }
+.fouru-brand-name { color:#102d45!important; font-weight:800; letter-spacing:-.055em; }
+.dark .fouru-brand-name { color:#e4faff!important; }
+.fouru-brand-name span { color:#087f9b!important; }
+.dark .fouru-brand-name span { color:#52e7e1!important; }
+
+.fouru-loader {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:10px; min-width:140px; color:#142d44; text-align:center;
+}
+.dark .fouru-loader,.fouru-loader-dark { color:#f0f8ff; }
+.fouru-loader-orbit { position:relative; width:88px; height:88px; display:grid; place-items:center; }
+.fouru-loader-track,.fouru-loader-ring { position:absolute; inset:0; border-radius:50%; border:2px solid rgba(44,160,192,.20); }
+.fouru-loader-ring { border-color:#10c8c0 transparent transparent #438df4; animation:fouru-spin 1.3s linear infinite; }
+.fouru-loader-logo { width:56px; height:56px; display:block; border-radius:15px; box-shadow:0 6px 26px rgba(0,169,211,.22); }
+.fouru-loader-wordmark { font-size:22px; line-height:1; font-weight:800; letter-spacing:.035em; }
+.fouru-loader-wordmark span { color:#0797ac; }
+.dark .fouru-loader-wordmark span,.fouru-loader-dark .fouru-loader-wordmark span { color:#65e8e4; }
+.fouru-loader-message { font-size:13px; font-weight:500; letter-spacing:.06em; opacity:.78; }
+.fouru-loader-bar { width:96px; height:3px; border-radius:4px; background:rgba(70,152,184,.18); overflow:hidden; }
+.fouru-loader-bar i { display:block; height:100%; width:42%; border-radius:4px; background:linear-gradient(90deg,#00cbbd,#3389f8); animation:fouru-slide 1.7s ease-in-out infinite; }
+@keyframes fouru-spin { to { transform:rotate(360deg); } }
+@keyframes fouru-slide { 0% { transform:translateX(-110%); } 100% { transform:translateX(245%); } }
+@media(prefers-reduced-motion:reduce) { .fouru-loader-ring,.fouru-loader-bar i { animation:none; } .fouru-loader-bar i { transform:translateX(70%); } }
+
+html:not(.dark) .fouru-source-panel { background:rgba(248,251,253,.97)!important; border-color:#dbe5ed!important; color:#172b3b!important; }
+html.dark .fouru-source-panel { background:rgba(13,23,36,.76)!important; border-color:rgba(255,255,255,.18)!important; color:#f1f5f9!important; }
+html:not(.dark) .fouru-source-panel .fouru-source-title { color:#172b3b!important; }
+html:not(.dark) .fouru-source-panel .fouru-source-pill { color:#31495c!important; background:#edf3f7!important; }
+html.dark .fouru-source-panel .fouru-source-title { color:#f1f5f9!important; }
+html.dark .fouru-source-panel .fouru-source-pill { color:#e1eaf2!important; background:rgba(255,255,255,.07)!important; }
