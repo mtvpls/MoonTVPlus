@@ -1,4 +1,90 @@
 /* Shared conservative HLS VOD ad-segment filter. */
+type MediaPart = { line: number; uri: string; seconds: number; directory: string };
+type MediaGroup = { start: number; end: number; parts: MediaPart[] };
+
+function mediaDirectory(uri: string): string {
+  // Compare path directories, not CDN hostnames (which may be mirrors).
+  const path = uri.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/]+/i, '');
+  return path.slice(0, path.lastIndexOf('/') + 1);
+}
+
+/** Infer only repeated, foreign-directory short groups surrounded by the
+ * dominant movie directory. Never infer from duration/discontinuity alone. */
+function markRepeatedForeignGroups(tags: string[], remove: Set<number>): void {
+  const groups: MediaGroup[] = [{ start: 0, end: 0, parts: [] }];
+  let ended = false;
+  for (let i = 1; i < tags.length; i++) {
+    const tag = tags[i];
+    const current = groups[groups.length - 1];
+    if (!tag) continue;
+    if (ended) return;
+    if (tag === '#EXT-X-ENDLIST') {
+      current.end = i;
+      ended = true;
+      continue;
+    }
+    if (tag === '#EXT-X-DISCONTINUITY') {
+      if (!current.parts.length) return;
+      current.end = i;
+      groups.push({ start: i, end: 0, parts: [] });
+      continue;
+    }
+    if (tag === '#EXT-X-KEY:METHOD=NONE') continue;
+    if (groups.length === 1 && current.parts.length === 0 &&
+        /^#EXT-X-(?:VERSION|TARGETDURATION|PLAYLIST-TYPE|MEDIA-SEQUENCE):/.test(tag)) continue;
+    if (groups.length === 1 && current.parts.length === 0 &&
+        tag === '#EXT-X-INDEPENDENT-SEGMENTS') continue;
+    const match = /^#EXTINF:(\d+(?:\.\d+)?),/.exec(tag);
+    const uri = tags[i + 1];
+    if (!match || !uri || uri.startsWith('#')) return;
+    const seconds = Number(match[1]);
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    current.parts.push({ line: i, uri, seconds, directory: mediaDirectory(uri) });
+    i++;
+  }
+  if (!ended || groups.some(g => !g.parts.length)) return;
+  const counts = new Map<string, number>();
+  let total = 0;
+  for (const g of groups) {
+    for (const p of g.parts) {
+      counts.set(p.directory, (counts.get(p.directory) || 0) + 1);
+      total++;
+    }
+  }
+  const main = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (!main || !main[0] || main[1] < 20 || main[1] / total < 0.8) return;
+  const mainDirectory = main[0];
+  const isMain = (g: MediaGroup) => g.parts.every(p => p.directory === mainDirectory);
+  const candidates = new Map<string, { group: MediaGroup; interior: boolean }[]>();
+  for (let i = 1; i < groups.length; i++) {
+    const g = groups[i];
+    const directory = g.parts[0].directory;
+    const duration = g.parts.reduce((sum, p) => sum + p.seconds, 0);
+    const interior = i < groups.length - 1;
+    if (g.parts.length < 2 || g.parts.length > 32 ||
+        duration < 5 || duration > 90 || !directory ||
+        directory === mainDirectory ||
+        directory.split('/').filter(Boolean).length < 2 ||
+        !g.parts.every(p => p.directory === directory) ||
+        !isMain(groups[i - 1]) ||
+        (interior && !isMain(groups[i + 1]))) continue;
+    // The full ordered URI and duration sequence must recur, not merely
+    // similar file names or durations. Query strings remain part of identity.
+    const fingerprint = JSON.stringify(g.parts.map(p => [p.uri, p.seconds]));
+    const hits = candidates.get(fingerprint) || [];
+    hits.push({ group: g, interior });
+    candidates.set(fingerprint, hits);
+  }
+  for (const hits of candidates.values()) {
+    if (hits.length < 2 || !hits.some(h => h.interior)) continue;
+    for (const { group } of hits) {
+      // Remove the opening discontinuity and all ad-local tags/segments.
+      // Keep the following original discontinuity, or ENDLIST for a tail ad.
+      for (let i = group.start; i < group.end; i++) remove.add(i);
+    }
+  }
+}
+
 export function stripAdSegments(content: string): string {
   const lines = content.split(/\r?\n/);
   const tags = lines.map(line => line.trim());
@@ -40,6 +126,8 @@ export function stripAdSegments(content: string): string {
     if (!count) return content;
     for (let i = first; i <= last; i++) remove.add(i);
   }
+  // Do not mix inferred and explicitly marked groups in the same pass.
+  if (ranges.length === 0) markRepeatedForeignGroups(tags, remove);
   // Existing URL rules are retained for uncomplicated media pairs; no
   // guessing based on duration, filename numbering, or discontinuity alone.
   const keywords = ['sponsor', '/ad/', '/ads/', 'advert', 'advertisement', '/adjump', 'redtraffic'];
