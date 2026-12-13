@@ -528,7 +528,7 @@ function EpisodeSlide({
           return;
         }
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = activeUrl;
+          video.src = adFilter && proxyUrl ? proxyUrl : activeUrl;
           if (playRef.current) video.play().catch(() => {});
           return;
         }
@@ -621,20 +621,8 @@ function DuanjuPlayClient() {
   const [favPop, setFavPop] = useState(false);
   const [clean, setClean] = useState(false);
   const [speed, setSpeed] = useState(1);
-  // 去广告：跟 play 页的「去广告」设置共用同一个键（localStorage: enable_blockad，默认开）。
-  // 不是本页私有的开关，两页改一处另一处跟着变。
-  const [adFilter, setAdFilter] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      const v = localStorage.getItem('enable_blockad');
-      if (v !== null) return v === 'true';
-    }
-    return true;
-  });
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('enable_blockad', String(adFilter));
-    }
-  }, [adFilter]);
+  // 4UTV: always filter ads, regardless of old local preferences.
+  const adFilter = true;
   const [expanded, setExpanded] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -847,7 +835,7 @@ function DuanjuPlayClient() {
         if (detail.source === 'directplay' && isM3u8) {
           src = `/api/proxy-m3u8?url=${encodeURIComponent(raw)}&source=directplay${tokenParam}${adblockParam}`;
         } else if (detail.proxyMode && isM3u8) {
-          src = `/api/proxy/vod/m3u8?url=${encodeURIComponent(raw)}&source=${encodeURIComponent(detail.source)}`;
+          src = `/api/proxy/vod/m3u8?url=${encodeURIComponent(raw)}&source=${encodeURIComponent(detail.source)}&adblock=true`;
         } else if (isM3u8) {
           proxy = `/api/proxy-m3u8?url=${encodeURIComponent(raw)}&source=${encodeURIComponent(detail.source)}${tokenParam}${adblockParam}`;
         }
@@ -1757,18 +1745,6 @@ function DuanjuPlayClient() {
             }}
           >
             <span>下载</span>
-          </button>
-          <button
-            className='mrow'
-            role='menuitem'
-            onClick={() => {
-              const next = !adFilter;
-              setAdFilter(next);
-              showToast(next ? '已开启去广告' : '已关闭去广告');
-            }}
-          >
-            <span>去广告</span>
-            <span className={`sw ${adFilter ? 'on' : ''}`} />
           </button>
           <div className='mdiv' />
           <button
