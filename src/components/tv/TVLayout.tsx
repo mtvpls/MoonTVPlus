@@ -54,14 +54,16 @@ export default function TVLayout({
   }, [pathname, showNav]);
 
   return (
-    <main className='min-h-screen overflow-x-hidden bg-[#141415] text-[#ededed]'>
+    <main className='min-h-screen overflow-x-hidden bg-[#08090c] text-[#ededed]'>
       {showNav && (
-        <header className='fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[#0f0f10] px-4 py-3 sm:px-6'>
+        <header data-tv-side-nav='true'
+          className='cinema-nav fixed inset-y-0 left-0 z-40 flex w-[88px] flex-col overflow-y-auto bg-[#090b0e] px-2 py-6'>
           <nav
             aria-label='电视导航'
-            className='overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+            className='flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
           >
-            <div className='mx-auto flex w-max items-center gap-1'>
+            <div className='mb-7 text-center text-2xl font-black tracking-tighter text-cyan-300' aria-label='4UTV'>4U<span className='text-sm'>TV</span></div>
+            <div className='flex flex-col gap-3'>
               {navItems.map((item) => {
                 const active =
                   item.href === '/tv'
@@ -74,15 +76,17 @@ export default function TVLayout({
                     key={item.href}
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
+                    aria-label={item.label}
+                    title={item.label}
                     data-tv-home-nav={item.href === '/tv' ? 'true' : undefined}
-                    className={`tv-focusable relative flex h-12 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-4 text-lg font-medium outline-none xl:text-xl ${
+                    className={`tv-focusable cinema-nav-item relative flex min-h-14 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium outline-none ${
                       active
-                        ? 'bg-[#232325] text-[#ededed] after:absolute after:inset-x-4 after:bottom-1 after:h-0.5 after:rounded-sm after:bg-rose-500'
+                        ? 'bg-[#232325] text-[#ededed] after:absolute after:left-0 after:inset-y-2 after:w-0.5 after:rounded-sm after:bg-cyan-300'
                         : 'text-[#a1a1a6] hover:bg-[#232325] hover:text-[#ededed]'
                     }`}
                   >
                     <Icon
-                      className='h-[18px] w-[18px] shrink-0'
+                      className='h-6 w-6 shrink-0'
                       strokeWidth={1.5}
                       aria-hidden='true'
                     />
@@ -95,11 +99,11 @@ export default function TVLayout({
         </header>
       )}
       <div
-        className={`relative z-10 ${
+        className={`relative z-10 ${showNav ? 'ml-[88px]' : ''} ${
           fullBleed
             ? ''
             : `mx-auto max-w-[1800px] px-6 pb-16 lg:px-12 ${
-                showNav ? 'pt-28' : 'pt-12'
+                showNav ? 'pt-6' : 'pt-12'
               }`
         }`}
       >
