@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { fetchQuarkAuth, quarkAuthFCEnabled } from './quark-auth-fc';
 import { hasTVStorage,tvStorageKind,readTVState,writeTVState,type Snapshot,type TVState } from './quark-tv.store';
 
 const API='https://open-api-drive.quark.cn';
@@ -87,11 +88,11 @@ export async function setTVHttpFallback(allow:boolean){
 // For confirmation and user validation, retain only bounded numeric codes and response format.
 async function json(url:string,init:RequestInit){
   const stage=url===HTTP_BROKER?'TOKEN_HTTP':url===BROKER?'TOKEN':url.startsWith(API+'/oauth/authorize?')?'QR':url.startsWith(API+'/oauth/code?')?'CONFIRM':url.startsWith(API+'/user?')?'USER':'API';
-  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),quarkAuthFCEnabled()&&stage!=='API'?15000:8000);
   try{
     let res:Response;
-    try{res=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'manual'});}
-    catch{throw Error('TV_'+stage+(controller.signal.aborted?'_TIMEOUT':'_NETWORK'));}
+    try{res=await fetchQuarkAuth(url,{...init,signal:controller.signal,cache:'no-store',redirect:'manual'});}
+    catch(error){if(error instanceof Error&&/^TV_FC_(?:CONFIG|TIMEOUT|NETWORK|INVALID|HTTP_\d{3})$/.test(error.message))throw error;throw Error('TV_'+stage+(controller.signal.aborted?'_TIMEOUT':'_NETWORK'));}
     // Fail closed on redirects, including on older Workers runtimes where
     // redirect:'error' is unsupported. Never forward credentials to a redirect.
     if(res.status>=300&&res.status<400){try{await res.body?.cancel();}catch{}throw Error('TV_'+stage+'_HTTP_'+res.status);}
@@ -142,7 +143,7 @@ async function signedRequest(state:TVState,path:string,query:Record<string,strin
 // Test transport without credentials. A rejection of a real authorization
 // is never retried over HTTP. Do not retry a possibly consumed code.
 async function selectBroker(state:TVState):Promise<typeof BROKER|typeof HTTP_BROKER>{
-  if(!state.allowHttpBroker)return BROKER;
+  if(quarkAuthFCEnabled()||!state.allowHttpBroker)return BROKER;
   const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),4000);
   try{
     const response=await fetch(BROKER,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:controller.signal,cache:'no-store',redirect:'manual'});
@@ -195,7 +196,7 @@ export async function finishTVAuthorization(){
   if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
   const response=await signedRequest({...old.state,accessToken:undefined},'/oauth/code',{client_id:old.state.clientId,scope:'netdisk',query_token:old.state.queryToken},true);
   if(!validInput(response.code,8192))return {pending:true};
-  const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+45000});
+  const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+(quarkAuthFCEnabled()?90000:45000)});
   try{
     let next=await exchange(locked.state,response.code,false);
     try{
@@ -233,7 +234,7 @@ export async function setTVEnabled(enabled:boolean,disconnect=false){
 async function refresh(old:Snapshot):Promise<TVState>{
   if(!old.state.refreshToken)throw Error('TV_AUTH_REJECTED');
   if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
-  const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+45000});
+  const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+(quarkAuthFCEnabled()?90000:45000)});
   try{const state=await exchange(locked.state,old.state.refreshToken,true);await writeTVState(locked,state);return state;}
   catch(e){try{await writeTVState(locked,{...locked.state,refreshLockUntil:undefined});}catch{}throw e;}
 }

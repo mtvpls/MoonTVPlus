@@ -48,7 +48,9 @@ export async function POST(request:NextRequest){
     const match=/^TV_(QR|TOKEN_HTTP|TOKEN|CONFIRM|API|USER)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
     const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',TOKEN_HTTP:'HTTP 备用令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克接口',USER:'扫码后账户校验（令牌交换已完成）'};
     let detail='';
-    if(provider){
+    if(/^TV_FC_(?:CONFIG|TIMEOUT|NETWORK|INVALID|HTTP_\d{3})$/.test(code)){
+      detail='阿里云认证服务连接失败 · '+code;
+    }else if(provider){
       const hints:Record<string,string>={NETWORK_POLICY:'网络或地区相关提示',SECURITY_POLICY:'安全策略相关提示',SIGNATURE:'签名或时间戳相关提示',CLIENT_DEVICE:'客户端或设备相关提示',PERMISSION:'权限相关提示',TOKEN_AUTH:'令牌或认证相关提示',PARAMETER:'请求参数相关提示',RATE_LIMIT:'请求频率相关提示',NO_MESSAGE:'服务未返回可分类的错误说明',OTHER_MESSAGE:'服务返回其他错误说明，尚不能分类'};
       detail='扫码后账户校验失败：HTTP '+provider[1]+' · 32009 · '+hints[provider[2]]+'（服务端提示分类，非已确认根因）';
     }else if(payload){
