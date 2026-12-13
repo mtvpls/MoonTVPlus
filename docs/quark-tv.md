@@ -1,15 +1,7 @@
 # QuarkTV experimental personal-drive adapter
 
-The adapter is off by default. It accepts only credentials legitimately issued to an independently authorized application/device; it does not bundle upstream application keys or impersonate another device. It is not a complete QR authorization implementation.
+Owner-only settings in Admin > Personal library > Netdisk. Uses D1 migration 017 to store a single AES-256-GCM encrypted credential record. Set a dedicated runtime secret QUARK_TV_STORAGE_KEY (high entropy) if desired; otherwise the existing server PASSWORD derives the key. Changing this key/password makes the saved record unreadable; reconnect after clearing the record through a trusted administrator/database workflow. Never publish account tokens.
 
-Configure these **server-side Cloudflare Worker secrets**, not GitHub source, public variables, or browser storage:
+Configure a client ID and signing key legitimately issued for your app. QR generation, explicit confirmation, HTTPS-only token exchange, and on-demand refresh are implemented against the TV protocol; no embedded third-party client credentials, no borrowed device identity. A unique device ID is stored. The HTTPS broker's compatibility with independently issued clients is unverified. If authorization is rejected, contact the provider for supported enrollment. No HTTP fallback. Local disconnect removes tokens; remove the corresponding device in the provider's account settings to revoke authorization.
 
-- QUARK_TV_ENABLED=true
-- QUARK_TV_CLIENT_ID
-- QUARK_TV_SIGN_KEY
-- QUARK_TV_DEVICE_ID
-- QUARK_TV_ACCESS_TOKEN
-
-Do not enable until all credentials are available and the provider has authorized this client. Use Cloudflare runtime secrets, not the existing VARS workflow input, which writes values into the build configuration. Verify that the deployment retains runtime secrets. Expired access tokens currently require replacement through the authorized provider; no automatic refresh or QR flow is implemented. The upstream TV driver uses a plaintext HTTP token broker, which is intentionally not used here.
-
-The owner-only status/test panel is in admin > personal library > netdisk settings. It only returns whether configuration is present, never the secret values. The existing /tv/private/quark UI uses the selected mode and supports read-only pagination. Video URLs are returned over HTTPS with no video proxy fallback. Actual playback must be tested on the TV. To revert, disable QUARK_TV_ENABLED. No migration or paid service is required.
+The existing PC mode remains active until successful TV authorization or explicit enable; no video proxy fallback or paid services. Legacy env-based mode remains available when no database record exists. QR and credentials are only returned or accepted in owner-authenticated routes; credential values are not returned. No periodic polling/refresh jobs. Actual playback must be tested on TV.

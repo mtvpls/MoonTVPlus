@@ -14,7 +14,8 @@ export async function GET(request:NextRequest){
   const permission=await requireFeaturePermission(request,'private_library');
   if(permission instanceof NextResponse)return permission;
   const q=request.nextUrl.searchParams;
-  const tv=quarkTVStatus();
+  const tv=await quarkTVStatus().catch(()=>null);
+  if(!tv)return NextResponse.json({error:'QuarkTV 存储暂不可用，请检查数据库迁移或密钥'},{status:503});
   if(q.get('action')==='status')return NextResponse.json(tv,{headers:{'Cache-Control':'private, no-store'}});
   if(tv.enabled&&!tv.configured)return NextResponse.json({error:'QuarkTV 尚未配置合法设备授权凭据'},{status:503});
   const config=await getConfig();

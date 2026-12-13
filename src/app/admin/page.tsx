@@ -5246,32 +5246,52 @@ const RemoteOpenListConfigComponent = ({
 };
 
 const QuarkTVStatusPanel = () => {
-  const [status,setStatus]=useState<{enabled:boolean;configured:boolean;missing:string[]}|null>(null);
-  const [error,setError]=useState('');
+  type Status={enabled:boolean;configured:boolean;clientConfigured:boolean;authorized:boolean;pending:boolean;storageAvailable:boolean;deviceId:string};
+  const [status,setStatus]=useState<Status|null>(null);
+  const [clientId,setClientId]=useState('');
+  const [signKey,setSignKey]=useState('');
+  const [qr,setQR]=useState('');
+  const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
-  const check=async(test=false)=>{
-    setBusy(true);setError('');
-    try{
-      const response=await fetch('/api/netdisk/quark/personal?action=status',{cache:'no-store'});
-      const data=await response.json();
-      if(!response.ok)throw new Error(data.error||'读取配置失败');
-      setStatus(data);
-      if(test&&data.enabled&&data.configured){
-        const result=await fetch('/api/netdisk/quark/personal?id=0&page=1',{cache:'no-store'});
-        const body=await result.json();
-        if(!result.ok)throw new Error(body.error||'连接失败');
-        setError('目录连接成功（尚未验证视频直连）');
-      }
-    }catch(e){setError(e instanceof Error?e.message:'连接失败');}finally{setBusy(false);}
+  const endpoint='/api/netdisk/quark/tv-auth';
+  const refresh=async()=>{
+    const r=await fetch(endpoint,{cache:'no-store'});
+    const data=await r.json();if(!r.ok)throw Error(data.error||'读取配置失败');setStatus(data);
   };
-  useEffect(()=>{void check();},[]);
+  useEffect(()=>{void refresh().catch(e=>setMessage(e.message));},[]);
+  const action=async(name:string)=>{
+    setBusy(true);setMessage('');
+    try{
+      const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(name==='configure'?{action:name,clientId,signKey}:{action:name})});
+      const data=await r.json();if(!r.ok)throw Error(data.error||'操作失败');
+      if(name==='configure'){setSignKey('');setClientId('');setQR('');}
+      if(name==='start'){setQR(data.qr);setMessage('请用手机夸克扫码，确认后点击完成授权。');}
+      if(name==='confirm'){if(data.pending){setMessage('尚未收到扫码确认，请在手机上确认后重试。');return;}setQR('');setMessage('授权已完成，TV 模式已启用。');}
+      if(name==='disconnect'||name==='disable')setQR('');
+      await refresh();
+    }catch(e){setMessage(e instanceof Error?e.message:'操作失败');}finally{setBusy(false);}
+  };
+  const button='rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50';
   return <section className='rounded-lg border border-gray-200 dark:border-gray-700 p-4 space-y-3'>
-    <h3 className='font-semibold'>QuarkTV · 独立授权模式（实验）</h3>
-    <p className='text-sm'>采用合法取得的 TV 客户端及设备授权凭据。仅支持读取目录和直链，不代理视频。当前需由服务器配置授权，未提供扫码登录。</p>
-    {status&&<p className='text-sm'>{status.enabled?(status.configured?'授权参数已配置':'授权参数不完整'):'TV 模式关闭，继续使用 PC Cookie'}{status.missing.length>0&&status.enabled?' · 缺少 '+status.missing.join('、'):''}</p>}
-    <button type='button' disabled={busy} onClick={()=>void check(true)} className='rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50'>{busy?'检测中…':'检查 TV 授权及目录'}</button>
-    <a className='ml-3 text-blue-600' href='/tv/private/quark'>打开私人影库</a>
-    {error&&<p role='status' className='text-sm'>{error}</p>}
+    <h3 className='font-semibold'>QuarkTV · 原生私人影库（实验）</h3>
+    <p className='text-sm'>HTTPS 扫码授权 · 固定设备 ID · 自动刷新 · 视频不经服务器代理。</p>
+    {status&&<p className='text-sm'>{status.enabled?'TV 模式已启用':'TV 模式关闭，使用 PC Cookie'} · {status.authorized?'已有账户授权':'未授权'}{status.deviceId?' · 设备 '+status.deviceId.slice(0,8):''}</p>}
+    {status?.storageAvailable===false&&<p className='text-sm text-amber-500'>扫码授权需要 Cloudflare D1 存储。</p>}
+    <details className='space-y-2'><summary className='cursor-pointer text-sm'>独立客户端配置{status?.clientConfigured?'（已配置）':''}</summary>
+      <p className='text-sm'>输入服务商分配给本应用的 Client ID 和签名密钥，不会回显或写入公开代码。</p>
+      <input aria-label='Client ID' value={clientId} onChange={e=>setClientId(e.target.value)} placeholder='Client ID' className='w-full rounded border p-2 bg-transparent'/>
+      <input aria-label='Sign Key' type='password' value={signKey} onChange={e=>setSignKey(e.target.value)} placeholder='Sign Key' className='w-full rounded border p-2 bg-transparent'/>
+      <button type='button' className={button} disabled={busy||!clientId||!signKey||!status?.storageAvailable} onClick={()=>void action('configure')}>保存客户端</button>
+    </details>
+    <div className='flex flex-wrap gap-2'>
+      <button type='button' className={button} disabled={busy||!status?.clientConfigured||!status?.storageAvailable} onClick={()=>void action('start')}>手机扫码授权</button>
+      {status?.authorized&&<button type='button' className={button} disabled={busy} onClick={()=>void action(status.enabled?'disable':'enable')}>{status.enabled?'切回 PC 模式':'启用 TV 模式'}</button>}
+      {status?.authorized&&<button type='button' className='rounded-lg border px-4 py-2' disabled={busy} onClick={()=>void action('disconnect')}>清除本地授权</button>}
+      <a className='self-center text-blue-500' href='/tv/private/quark'>打开私人影库</a>
+    </div>
+    {qr&&<div className='space-y-2'><img src={qr} alt='夸克授权二维码' className='w-48 h-48 bg-white rounded'/><button type='button' className={button} disabled={busy} onClick={()=>void action('confirm')}>完成授权</button></div>}
+    {!qr&&status?.pending&&<button type='button' className={button} disabled={busy} onClick={()=>void action('confirm')}>确认已扫码</button>}
+    {message&&<p role='status' className='text-sm'>{message}</p>}
   </section>;
 };
 

@@ -1,40 +1,116 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { hasTVStorage,readTVState,writeTVState,type Snapshot,type TVState } from './quark-tv.store';
 
-// Server-only adapter for an independently authorized TV client.
-// Never embed credentials or borrow another application's device identity.
-const API = 'https://open-api-drive.quark.cn';
+const API='https://open-api-drive.quark.cn';
+const BROKER='https://api.extscreen.com/quarkdrive/token';
 const VIDEO = /\.(mp4|mkv|avi|m3u8|flv|ts|mov|wmv|webm|m4v|rmvb|mpg|mpeg|3gp|m2ts|vob)$/i;
-const REQUIRED = ['QUARK_TV_CLIENT_ID','QUARK_TV_SIGN_KEY','QUARK_TV_DEVICE_ID','QUARK_TV_ACCESS_TOKEN'] as const;
-function settings() {
-  const values = {
-    QUARK_TV_CLIENT_ID: process.env.QUARK_TV_CLIENT_ID || '',
-    QUARK_TV_SIGN_KEY: process.env.QUARK_TV_SIGN_KEY || '',
-    QUARK_TV_DEVICE_ID: process.env.QUARK_TV_DEVICE_ID || '',
-    QUARK_TV_ACCESS_TOKEN: process.env.QUARK_TV_ACCESS_TOKEN || '',
-  };
-  return {enabled:process.env.QUARK_TV_ENABLED==='true',values,missing:REQUIRED.filter(key=>!values[key])};
+type TVResponse={status?:number;errno?:number;data?:unknown;qr_data?:string;query_token?:string;code?:string};
+function legacy():TVState{
+  return {enabled:process.env.QUARK_TV_ENABLED==='true',clientId:process.env.QUARK_TV_CLIENT_ID||'',signKey:process.env.QUARK_TV_SIGN_KEY||'',deviceId:process.env.QUARK_TV_DEVICE_ID||'',accessToken:process.env.QUARK_TV_ACCESS_TOKEN||''};
 }
-export function quarkTVStatus() {
-  const {enabled,missing}=settings();
-  return {enabled,configured:missing.length===0,missing};
+async function current(){const stored=await readTVState();return {stored,state:stored?.state||legacy()};}
+export async function quarkTVStatus(){
+  const {state}=await current();
+  const configured=Boolean(state.clientId&&state.signKey&&state.deviceId);
+  return {enabled:state.enabled,configured:configured&&Boolean(state.accessToken||state.refreshToken),clientConfigured:configured,authorized:Boolean(state.accessToken||state.refreshToken),pending:Boolean(state.queryToken&&(state.pendingUntil||0)>Date.now()),storageAvailable:hasTVStorage(),deviceId:state.deviceId||'',missing:[] as string[]};
 }
-type TVResponse = {status?:number;errno?:number;data?:unknown};
-async function request(path:'/file'|'/user', query:Record<string,string>) {
-  const {enabled,values,missing}=settings();
-  if(!enabled || missing.length) throw new Error('TV_MODE_NOT_CONFIGURED');
+function validInput(s:unknown,max:number):s is string{return typeof s==='string'&&s.trim().length>0&&s.length<=max&&!/[\x00-\x1f\x7f]/.test(s);}
+export async function configureTV(clientId:unknown,signKey:unknown){
+  if(!validInput(clientId,256)||!validInput(signKey,512))throw Error('TV_INVALID_INPUT');
+  const old=await readTVState();
+  const oldState=old?.state;
+  const unchanged=oldState?.clientId===clientId.trim()&&oldState?.signKey===signKey.trim();
+  if(unchanged&&oldState)return;
+  await writeTVState(old,{enabled:false,clientId:clientId.trim(),signKey:signKey.trim(),deviceId:oldState?.deviceId||randomUUID().replace(/-/g,'')});
+}
+async function json(url:string,init:RequestInit){
+  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+  try{
+    const res=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'error'});
+    if(res.status===401||res.status===403)throw Error('TV_AUTH_REJECTED');
+    if(!res.ok)throw Error('TV_API_FAILED');
+    const body:unknown=await res.json();
+    if(!body||typeof body!=='object')throw Error('TV_API_FAILED');
+    return body;
+  }finally{clearTimeout(timer);}
+}
+async function signedRequest(state:TVState,path:string,query:Record<string,string>,pending=false){
+  if(!state.clientId||!state.signKey||!state.deviceId)throw Error('TV_MODE_NOT_CONFIGURED');
   const tm=String(Date.now());
-  const sign=createHash('sha256').update('GET&'+path+'&'+tm+'&'+values.QUARK_TV_SIGN_KEY).digest('hex');
-  // No hard-coded vendor device models or borrowed official application keys.
-  const qs=new URLSearchParams({...query,req_id:randomUUID(),access_token:values.QUARK_TV_ACCESS_TOKEN,device_id:values.QUARK_TV_DEVICE_ID,platform:'tv'});
-  const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),8000);
-  try {
-    const res=await fetch(API+path+'?'+qs.toString(),{headers:{Accept:'application/json','x-pan-tm':tm,'x-pan-token':sign,'x-pan-client-id':values.QUARK_TV_CLIENT_ID},signal:controller.signal,cache:'no-store',redirect:'error'});
-    const result=await res.json() as TVResponse;
-    if(res.status===401 || res.status===403 || result.errno===10001 || result.errno===11001) throw new Error('TV_AUTH_REJECTED');
-    if(!res.ok || (result.errno!==undefined&&result.errno!==0) || (result.status!==undefined&&result.status>=400)) throw new Error('TV_API_FAILED');
-    return result.data;
-  } finally {clearTimeout(timer);}
+  const sign=createHash('sha256').update('GET&'+path+'&'+tm+'&'+state.signKey).digest('hex');
+  const qs=new URLSearchParams({...query,req_id:randomUUID(),access_token:state.accessToken||'',device_id:state.deviceId,platform:'tv'});
+  const data=await json(API+path+'?'+qs.toString(),{headers:{Accept:'application/json','x-pan-tm':tm,'x-pan-token':sign,'x-pan-client-id':state.clientId}}) as TVResponse;
+  if(!pending){
+    if(data.errno===10001||data.errno===11001)throw Error('TV_AUTH_REJECTED');
+    if((data.errno!==undefined&&data.errno!==0)||(data.status!==undefined&&data.status>=400))throw Error('TV_API_FAILED');
+  }
+  return data;
+}
+async function exchange(state:TVState,value:string,refresh:boolean){
+  // Use only HTTPS, reject redirects; never forward account tokens over plaintext.
+  const body={req_id:randomUUID(),client_id:state.clientId,device_id:state.deviceId,platform:'tv',...(refresh?{refresh_token:value}:{code:value})};
+  const result=await json(BROKER,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}) as {code?:number;data?:{access_token?:string;refresh_token?:string;expires_in?:number}};
+  const data=result.data;
+  if(result.code!==200||!data||!validInput(data.access_token,8192))throw Error('TV_AUTH_REJECTED');
+  const refreshToken=validInput(data.refresh_token,8192)?data.refresh_token:refresh?state.refreshToken:undefined;
+  if(!refreshToken)throw Error('TV_AUTH_REJECTED');
+  const seconds=Number(data.expires_in);
+  return {...state,accessToken:data.access_token,refreshToken,expiresAt:Number.isFinite(seconds)&&seconds>0?Date.now()+seconds*1000:undefined,queryToken:undefined,pendingUntil:undefined,refreshLockUntil:undefined};
+}
+export async function beginTVAuthorization(){
+  const old=await readTVState();if(!old)throw Error('TV_MODE_NOT_CONFIGURED');
+  if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
+  const response=await signedRequest({...old.state,accessToken:undefined},'/oauth/authorize',{auth_type:'code',client_id:old.state.clientId,scope:'netdisk',qrcode:'1',qr_width:'460',qr_height:'460'});
+  const qr=response.qr_data,query=response.query_token;
+  if(typeof qr!=='string'||qr.length>512000||!(/^[A-Za-z0-9+/=\r\n]+$/).test(qr)||!validInput(query,8192))throw Error('TV_QR_UNAVAILABLE');
+  const bytes=Buffer.from(qr,'base64');
+  const jpeg=bytes[0]===255&&bytes[1]===216;const png=bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71;
+  if(!jpeg&&!png)throw Error('TV_QR_UNAVAILABLE');
+  await writeTVState(old,{...old.state,queryToken:query,pendingUntil:Date.now()+180000});
+  return {qr:'data:image/'+(jpeg?'jpeg':'png')+';base64,'+bytes.toString('base64')};
+}
+export async function finishTVAuthorization(){
+  const old=await readTVState();
+  if(!old||!old.state.queryToken||(old.state.pendingUntil||0)<=Date.now())throw Error('TV_QR_EXPIRED');
+  if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
+  const response=await signedRequest({...old.state,accessToken:undefined},'/oauth/code',{client_id:old.state.clientId,scope:'netdisk',query_token:old.state.queryToken},true);
+  if(!validInput(response.code,8192))return {pending:true};
+  const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+30000});
+  try{
+    const next=await exchange(locked.state,response.code,false);
+    await signedRequest(next,'/user',{method:'user_info'});
+    await writeTVState(locked,{...next,enabled:true});
+    return {pending:false};
+  }catch(e){try{await writeTVState(locked,{...locked.state,refreshLockUntil:undefined,queryToken:undefined,pendingUntil:undefined});}catch{}throw e;}
+}
+export async function setTVEnabled(enabled:boolean,disconnect=false){
+  const old=await readTVState();
+  if(!old){
+    const state=legacy();await writeTVState(null,{...state,enabled:false,accessToken:undefined,refreshToken:undefined,queryToken:undefined});return;
+  }
+  if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
+  if(enabled&&!old.state.accessToken&&!old.state.refreshToken)throw Error('TV_MODE_NOT_CONFIGURED');
+  await writeTVState(old,{...old.state,enabled, ...(disconnect?{accessToken:undefined,refreshToken:undefined,queryToken:undefined,pendingUntil:undefined,expiresAt:undefined}: {})});
+}
+async function refresh(old:Snapshot):Promise<TVState>{
+  if(!old.state.refreshToken)throw Error('TV_AUTH_REJECTED');
+  if((old.state.refreshLockUntil||0)>Date.now())throw Error('TV_BUSY');
+  const locked=await writeTVState(old,{...old.state,refreshLockUntil:Date.now()+30000});
+  try{const state=await exchange(locked.state,old.state.refreshToken,true);await writeTVState(locked,state);return state;}
+  catch(e){try{await writeTVState(locked,{...locked.state,refreshLockUntil:undefined});}catch{}throw e;}
+}
+async function request(path:'/file'|'/user',query:Record<string,string>){
+  let {stored,state}=await current();
+  if(!state.enabled)throw Error('TV_MODE_NOT_CONFIGURED');
+  if(stored&&(!state.accessToken||(state.expiresAt!==undefined&&state.expiresAt<Date.now()+30000))){
+    state=await refresh(stored);stored=await readTVState();
+  }
+  try{return (await signedRequest(state,path,query)).data;}
+  catch(e){
+    if(!(e instanceof Error)||e.message!=='TV_AUTH_REJECTED'||!stored?.state.refreshToken)throw e;
+    const updated=await refresh(stored);
+    return (await signedRequest(updated,path,query)).data;
+  }
 }
 export async function listQuarkTVFolder(id:string,page:number) {
   const size=60;
