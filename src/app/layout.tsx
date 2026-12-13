@@ -44,7 +44,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: siteName,
     description: '影视聚合',
     manifest: '/manifest.json',
-    icons: { icon: [{ url: '/icons/4utv.svg', type: 'image/svg+xml' }], apple: '/icons/4utv-192.png' },
+    icons: { icon: [{ url: '/icons/4utv-192.png', type: 'image/png', sizes: '192x192' }], apple: '/icons/4utv-192.png' },
     // 供配套浏览器扩展（moontvplus-extension）识别本站部署（勿删）
     other: {
       'moontvplus-site': '1',
