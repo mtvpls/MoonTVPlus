@@ -11,6 +11,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTheme } from 'next-themes';
 import { createPortal } from 'react-dom';
 import React, {
   useCallback,
