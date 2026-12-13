@@ -273,6 +273,8 @@ function TVPlayClient() {
   const [digitBuffer, setDigitBuffer] = useState('');
   const [episodePage, setEpisodePage] = useState(0);
   const [playbackError, setPlaybackError] = useState(false);
+  const [directDiagnostic,setDirectDiagnostic]=useState('');
+  const [diagnosing,setDiagnosing]=useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [, setIsBuffering] = useState(false);
   const { favorited, toggleFavorite: updateFavorite } = useTVFavorite(
@@ -436,6 +438,7 @@ function TVPlayClient() {
       if (loading || !detail) return;
       setError('');
       setPlaybackError(false);
+      setDirectDiagnostic('');
       timeRef.current = { current: startTime, duration: 0 };
       setTime(timeRef.current);
       if (!detail.episodes?.[episodeIndex]) {
@@ -1160,13 +1163,13 @@ function TVPlayClient() {
               setPlaybackError(false);
               return;
             }
-            setError(detail.source === 'quark-personal' ? '夸克直链及可用转码线路均无法播放。可能需要额外授权请求头，或视频格式不兼容。未启用 Cloudflare 视频中转。' : message || '');
+            setError(detail.source === 'quark-personal' ? '夸克直链及可用转码线路均无法播放。'+(message||'')+'。未启用 Cloudflare 视频中转。' : message || '');
             setPlaybackError(true);
             setShowEpisodes(false);
           }}
           onPlayingChange={setIsPlaying}
           onBufferingChange={setIsBuffering}
-          adFilterEnabled={adFilterEnabled}
+          adFilterEnabled={adFilterEnabled && !['quark-personal','local-alist'].includes(detail.source)}
           adFilterSource={detail.source}
           playbackRate={playbackRate}
         />
@@ -1198,7 +1201,9 @@ function TVPlayClient() {
               {error ||
                 '可以重试当前地址，或打开选集与线路面板切换播放源或线路。'}
             </p>
-            <div className='mt-8 flex justify-center gap-4'>
+            {directDiagnostic&&<pre className='mt-4 whitespace-pre-wrap break-all text-left text-base text-neutral-300'>{directDiagnostic}</pre>}
+            <div className='mt-8 flex flex-wrap justify-center gap-4'>
+              {process.env.NODE_ENV==='development'&&detail.source==='quark-personal'&&<button type='button' disabled={diagnosing} className='tv-focusable rounded-lg bg-[#303033] px-5 py-3 text-xl' onClick={async()=>{setDiagnosing(true);setDirectDiagnostic('正在检测直链…');try{const res=await fetch('/api/netdisk/quark/personal?action=diagnose&id='+encodeURIComponent(detail.id),{cache:'no-store'});const data=await res.json();if(!res.ok)throw Error(data.error||'检测失败');setDirectDiagnostic(data.lines.map((line:{label:string;host:string;result:string})=>line.label+' · '+line.host+' · '+line.result).join('\n')||'没有可检测线路');}catch(e){setDirectDiagnostic(e instanceof Error?e.message:'检测失败');}finally{setDiagnosing(false);}}}>{diagnosing?'检测中…':'检测直链'}</button>}
               <button
                 autoFocus
                 onClick={() => {

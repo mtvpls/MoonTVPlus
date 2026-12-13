@@ -206,14 +206,38 @@ export async function getQuarkTVLinks(id:string) {
   }catch(error){authError=error instanceof Error&&error.message==='TV_AUTH_REJECTED';}
   if(authError)throw new Error('TV_AUTH_REJECTED');
   try{
-    const data=await request('/file',{...base,method:'streaming'}) as {video_info?:Array<{url?:string;resolution?:string}>}|undefined;
+    const data=await request('/file',{...base,method:'streaming'}) as {video_info?:Array<{url?:string;resolution?:string;format?:string;accessable?:number;trans_status?:string}>}|undefined;
     const videoInfo=data?.video_info;
     const entries=Array.isArray(videoInfo)?videoInfo:[];
     for(const entry of entries){
       const url=entry?.url;
-      if(validLink(url)&&!candidates.some(x=>x.url===url))candidates.push({url,mediaType:/\.m3u8(?:[?#]|$)/i.test(url)?'hls':'file',label:'TV '+(entry.resolution||'转码')});
+      if(validLink(url)&&!candidates.some(x=>x.url===url)){
+        const hls=/m3u8|mpegurl|\bhls\b/i.test(entry.format||'')||/\.m3u8(?:[?#]|$)/i.test(url);
+        candidates.push({url,mediaType:hls?'hls':'file',label:'TV '+(entry.resolution||'转码')});
+      }
     }
   }catch(error){if(!candidates.length)throw error;}
   if(!candidates.length)throw new Error('TV_API_FAILED');
   return candidates;
+}
+
+// Local diagnostic only: a tiny range request to the provider-issued URL.
+// No account headers, no redirect following, no video relay, no signed URL logging.
+export async function diagnoseQuarkTVLinks(id:string){
+  const candidates=await getQuarkTVLinks(id);
+  return Promise.all(candidates.slice(0,4).map(async candidate=>{
+    const url=new URL(candidate.url);
+    const host=url.hostname;
+    const label=candidate.label;
+    if(!/(^|\.)quark\.cn$/i.test(host)||url.port&&url.port!=='443')return {label,host,result:'非夸克域名，跳过服务端检测'};
+    const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),6000);
+    try{
+      const response=await fetch(candidate.url,{method:'GET',headers:{Range:'bytes=0-0'},redirect:'manual',signal:controller.signal,cache:'no-store'});
+      const mime=(response.headers.get('content-type')||'未知').split(';')[0].replace(/[^a-zA-Z0-9+./_-]/g,'').slice(0,80)||'未知';
+      const status=response.status;
+      try{await response.body?.cancel();}catch{}
+      return {label,host,result:'HTTP '+status+' · '+mime+(status===206?' · Range 正常':status===403?' · CDN 拒绝访问':status>=300&&status<400?' · 重定向（未跟随）':'')};
+    }catch{return {label,host,result:controller.signal.aborted?'请求超时':'网络连接失败'};}
+    finally{clearTimeout(timer);}
+  }));
 }

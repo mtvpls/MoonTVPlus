@@ -188,6 +188,7 @@ export default function TVNativeVideo({
     // VOD manifest on the existing server endpoint, without proxying media.
     // Preserve private library, bridge, live and existing full-proxy paths.
     function nativePlaybackUrl() {
+      if (adFilterSource==='quark-personal'||adFilterSource==='local-alist') return url;
       if (!live && getSourceType(url, sourceType) === 'm3u8') {
         const compatibleUrl = getCompatibleNativeHlsUrl(
           url, adFilterSource, window.location.origin, adFilterEnabled,

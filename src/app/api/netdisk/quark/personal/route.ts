@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { requireFeaturePermission } from '@/lib/permissions';
-import { quarkTVStatus, listQuarkTVFolder, getQuarkTVLinks } from '@/lib/netdisk/quark-tv.server';
+import { quarkTVStatus, listQuarkTVFolder, getQuarkTVLinks, diagnoseQuarkTVLinks } from '@/lib/netdisk/quark-tv.server';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -19,6 +19,11 @@ export async function GET(request:NextRequest){
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))return NextResponse.json({error:'无效文件编号'},{status:400});
   const headers={'Cache-Control':'private, no-store'};
   try{
+    if(q.get('action')==='diagnose'){
+      if(process.env.NODE_ENV!=='development'||process.env.SAMTV_LOCAL_DEV!=='1')return NextResponse.json({error:'仅本地开发环境支持直连检测'},{status:403,headers});
+      if(id==='0')return NextResponse.json({error:'请选择视频文件'},{status:400,headers});
+      return NextResponse.json({lines:await diagnoseQuarkTVLinks(id)},{headers});
+    }
     if(q.get('action')==='play'){
       if(id==='0')return NextResponse.json({error:'请选择视频文件'},{status:400});
       const candidates=await getQuarkTVLinks(id);return NextResponse.json({...candidates[0],alternatives:candidates.slice(1),mode:'tv'},{headers});
@@ -26,5 +31,5 @@ export async function GET(request:NextRequest){
     const page=Number(q.get('page')||'1');
     if(!Number.isInteger(page)||page<1||page>200)return NextResponse.json({error:'无效页码'},{status:400});
     return NextResponse.json(await listQuarkTVFolder(id,page),{headers});
-  }catch(error){const message=error instanceof Error?error.message:'';return NextResponse.json({error:message==='TV_AUTH_REJECTED'?'QuarkTV 授权被拒绝或已失效，请重新授权':'QuarkTV 接口暂不可用，请检查授权配置'},{status:502});}
+  }catch(error){const message=error instanceof Error?error.message:'';return NextResponse.json({error:message==='TV_AUTH_REJECTED'?'QuarkTV 授权被拒绝或已失效，请重新授权':/^TV_(?:API|TOKEN|TOKEN_HTTP)_(?:HTTP_\d{3}|RESPONSE_-?\d+|NETWORK|TIMEOUT|INVALID_RESPONSE|REJECTED)$/.test(message)?'夸克取流接口失败：'+message:'QuarkTV 接口暂不可用，请检查授权配置'},{status:502});}
 }
