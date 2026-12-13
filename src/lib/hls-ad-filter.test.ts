@@ -74,6 +74,19 @@ describe('AdGuard 1.2 PPVOD injected groups', () => {
     expect(stripAdSegments(absolute(sample))).toBe(absolute(expected));
     expect(stripAdSegments(expected)).toBe(expected);
   });
+  test('distinguishes upstream directories even after full VOD proxy rewriting', () => {
+    const wrap = (playlist: string, origin: string) =>
+      absolute(playlist).replace(/^(https:\/\/[^\n]+)$/gm, (_, uri) =>
+        origin + '/api/proxy/vod/segment?url=' + encodeURIComponent(uri) + '&source=cj.lzcaiji.com'
+      );
+    for (const origin of ['https://tv.example', '']) {
+      const filtered = wrap(expected, origin);
+      expect(stripAdSegments(wrap(sample, origin))).toBe(filtered);
+      expect(stripAdSegments(filtered)).toBe(filtered);
+      const single = wrap(head + movie('a') + ad + disc + movie('b') + end, origin);
+      expect(stripAdSegments(single)).toBe(single);
+    }
+  });
   test('preserves isolated, unmarked-relative, malformed, or live playlists', () => {
     for (const playlist of [
       head + movie('a') + ad + disc + movie('b') + end,
