@@ -18,7 +18,9 @@ export default function TVBrowsePage({ title, sections }: { title: string; secti
     const hero = document.querySelector('[data-tv-cinema-hero]');
     if (!item.backdrop || !hero || hero.getBoundingClientRect().bottom < 60) return;
     if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setPreview(item), 260);
+    timer.current = window.setTimeout(() => {
+      if (hero.isConnected && hero.getBoundingClientRect().bottom >= 60) setPreview(item);
+    }, 260);
   }, []);
   const key = sections.join(',');
   useEffect(() => {
