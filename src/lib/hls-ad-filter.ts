@@ -51,7 +51,7 @@ function markRepeatedForeignGroups(tags: string[], remove: Set<number>): void {
       total++;
     }
   }
-  const main = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  const main = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0];
   if (!main || !main[0] || main[1] < 20 || main[1] / total < 0.8) return;
   const mainDirectory = main[0];
   const isMain = (g: MediaGroup) => g.parts.every(p => p.directory === mainDirectory);
@@ -75,7 +75,7 @@ function markRepeatedForeignGroups(tags: string[], remove: Set<number>): void {
     hits.push({ group: g, interior });
     candidates.set(fingerprint, hits);
   }
-  for (const hits of candidates.values()) {
+  for (const hits of Array.from(candidates.values())) {
     if (hits.length < 2 || !hits.some(h => h.interior)) continue;
     for (const { group } of hits) {
       // Remove the opening discontinuity and all ad-local tags/segments.
