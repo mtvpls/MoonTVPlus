@@ -23,7 +23,6 @@ import {
   getDanmakuById,
   getDanmakuFromCache,
   getEpisodes,
-  initDanmakuModule,
   loadDanmakuDisplayState,
   loadDanmakuSettings,
   saveDanmakuDisplayState,
@@ -56,7 +55,6 @@ import {
   deleteSkipConfig,
   generateStorageKey,
   getAllPlayRecords,
-  getDanmakuFilterConfig,
   getEpisodeFilterConfig,
   getSkipConfig,
   isFavorited,
@@ -1816,17 +1814,6 @@ function PlayPageClient() {
     setDanmakuAutoLoadSettled(false);
   }, [videoTitle]);
 
-  // 换剧时用弹幕完整分集列表缓存（LRU）预填 danmakuEpisodesList，
-  // 使命中缓存时无需重新搜索即可展示列表视图；无缓存则清空。
-  useEffect(() => {
-    if (episodeTitleFetchDisabled) {
-      setDanmakuEpisodesList([]);
-      return;
-    }
-    const cached = getCachedDanmakuEpisodes(videoTitle);
-    setDanmakuEpisodesList(cached ?? []);
-  }, [videoTitle, episodeTitleFetchDisabled]);
-
   // 总集数
   const totalEpisodes = detail?.episodes?.length || 0;
 
@@ -1850,58 +1837,14 @@ function PlayPageClient() {
     return false;
   }, [detail?.episodes_titles]);
 
-  // 分集名是否 TMDB 优先：手动矫正优先（弹幕优先→false / 指定 TMDB→true），
-  // 否则默认按类型：非动漫，或虽是动漫但含多个季度（弹幕不可靠）
-  const preferTmdbNames = titleCorrection.preferDanmaku
-    ? false
-    : titleCorrection.tmdbId
-    ? true
-    : !isAnimeContent || hasMultipleSeasons;
+  const preferTmdbNames = true;
 
   // 手动指定的 TMDB 剧集串（覆盖自动解析）
   const effectiveTmdbIdStr = titleCorrection.tmdbId
     ? `tv:${titleCorrection.tmdbId}`
     : resolvedTmdbIdStr;
 
-  // 弹幕分集名（按番号对齐视频集，需完整分集列表；由 LRU 缓存或主动搜索提供）。
-  // 去掉来源标记与集号后仍有实质内容才返回，否则返回 null（视为不可用）。
-  const danmakuRichNames = useMemo<(string | undefined)[] | null>(() => {
-    if (totalEpisodes <= 1) return null;
-    if (episodeTitleFetchDisabled) return null;
-    if (danmakuEpisodesList.length === 0) return null;
-
-    const extractEpNum = (title?: string): number | null => {
-      if (!title) return null;
-      const emby = title.match(/[Ss]\d+[Ee](\d+)/);
-      if (emby) return parseInt(emby[1], 10);
-      const zh = title.match(/^(\d+)$|第?\s*(\d+)\s*[集话話]?/);
-      return zh ? parseInt(zh[1] || zh[2], 10) : null;
-    };
-
-    // 番号 -> 弹幕标题，便于按集数对齐；无番号时回退索引对齐
-    const byNumber = new Map<number, string>();
-    danmakuEpisodesList.forEach((ep) => {
-      const num = extractEpNum(ep.episodeTitle);
-      if (num !== null && !byNumber.has(num)) {
-        byNumber.set(num, ep.episodeTitle);
-      }
-    });
-
-    const names: (string | undefined)[] = [];
-    for (let i = 0; i < totalEpisodes; i += 1) {
-      const videoNum = extractEpNum(detail?.episodes_titles?.[i]) ?? i + 1;
-      const matched = byNumber.get(videoNum);
-      const fallback = danmakuEpisodesList[i]?.episodeTitle;
-      const name = cleanEpisodeDisplayName(matched || fallback);
-      names[i] = name || undefined;
-    }
-    return names.some((n) => n) ? names : null;
-  }, [
-    totalEpisodes,
-    episodeTitleFetchDisabled,
-    danmakuEpisodesList,
-    detail?.episodes_titles,
-  ]);
+  const danmakuRichNames: (string | undefined)[] | null = null;
 
   // 拉取 TMDB 分集名。TMDB 优先（非动漫或多季度动漫）：解析出 tmdbId 后即请求；
   // 弹幕优先（单季动漫）：先等弹幕自动装填「尘埃落定」，且仅在弹幕未产出可用标题时才降级拉 TMDB。
