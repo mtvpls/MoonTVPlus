@@ -57,10 +57,10 @@ export default function TVRow({
     }
   };
   return (
-    <section data-tv-cinema-category={section.category} className='mt-8 first:mt-0'>
+    <section data-tv-cinema-category={section.category} data-tv-shelf={section.category || section.title} className='cinema-shelf mt-5 first:mt-0'>
       <div className='mb-2 flex items-end justify-between gap-4'>
         <div>
-          <h2 className='text-2xl font-medium leading-8 text-[#ededed] lg:text-3xl lg:leading-10'>
+          <h2 className='text-xl font-semibold leading-7 text-[#ededed] lg:text-2xl'>
             {section.title}
           </h2>
           {section.subtitle && (
@@ -83,12 +83,13 @@ export default function TVRow({
       </div>
       <div
         data-tv-focus-row='horizontal'
-        className='-mx-2 flex gap-4 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+        className='cinema-shelf-track -mx-2 flex gap-3 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
       >
         {items.slice(0, section.category ? visibleCount : items.length).map((item, index) => (
           <TVCard
             key={`${section.title}-${item.id}`}
             item={item}
+            focusId={(section.category || section.title) + ':' + item.id}
             onMenu={onItemMenu}
             onPreview={(selected) => {
               onPreview?.(selected);
@@ -97,7 +98,7 @@ export default function TVRow({
           />
         ))}
         {section.category && (visibleCount < items.length || nextPage) && (
-          <button type='button' aria-label='加载更多影片' onClick={() => void showMore()} className='tv-focusable min-h-44 w-36 shrink-0 self-center rounded-xl bg-white/10 p-4 text-xl text-white'>
+          <button type='button' aria-label='加载更多影片' onClick={() => void showMore()} data-tv-more='true' className='tv-focusable min-h-44 w-36 shrink-0 self-center rounded-xl bg-white/10 p-4 text-xl text-white'>
             {loadingMore ? '加载中…' : '更多影片 →'}
           </button>
         )}
