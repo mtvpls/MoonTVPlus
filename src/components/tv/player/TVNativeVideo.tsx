@@ -2,7 +2,7 @@
 
 import { Pause, Play } from 'lucide-react';
 import BrandLoader from '@/components/BrandLoader';
-import { getCompatibleNativeHlsUrl } from '@/lib/native-hls-compat';
+import { getCompatibleNativeHlsUrl, getTVHlsJsPlaybackUrl } from '@/lib/native-hls-compat';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -244,14 +244,15 @@ export default function TVNativeVideo({
 
     // Try MSE only once after native VOD startup failure. Devices that do not
     // support MSE report a diagnostic instead of repeatedly reloading.
-    async function attachHlsJs(useNativeRoute: boolean): Promise<boolean> {
+    async function attachHlsJs(): Promise<boolean> {
       const { default: Hls } = await import('hls.js');
       if (disposed || terminalFailure || !Hls.isSupported()) return false;
       engine = 'hlsjs';
-      const playbackUrl = useNativeRoute ||
-        (adFilterEnabled && /\/api\/proxy(?:\/vod\/m3u8|-m3u8)\?/.test(url))
-        ? nativePlaybackUrl()
-        : url;
+      const playbackUrl = getTVHlsJsPlaybackUrl(
+        url, window.location.origin, adFilterEnabled && !live
+      );
+      const route = playbackUrl === url ? '原始线路' : '配置代理';
+      console.info('[TVNativeVideo] HLS.js route:', route);
       const CustomLoader = adFilterEnabled
         ? createAdFilteringHlsLoader(
             Hls, () => adFilterSource, () => customAdFilterCodeRef.current
@@ -268,7 +269,7 @@ export default function TVNativeVideo({
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (disposed || terminalFailure || videoEl.hls !== hls || !data.fatal) return;
         const status = data.response?.code;
-        failPlayback('HLS.js: ' + data.details + (status ? ' (HTTP ' + status + ')' : ''));
+        failPlayback('HLS.js [' + route + ']: ' + data.details + (status ? ' (HTTP ' + status + ')' : ''));
       });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (!disposed && !terminalFailure && videoEl.hls === hls) playSafely();
@@ -295,7 +296,7 @@ export default function TVNativeVideo({
         try {
           triedInitialSeek = false;
           cleanup();
-          const attached = await attachHlsJs(true);
+          const attached = await attachHlsJs();
           if (disposed || terminalFailure) return;
           switchingEngine = false;
           if (!attached) {
@@ -320,7 +321,7 @@ export default function TVNativeVideo({
         videoEl.playbackRate = playbackRate;
         videoEl.muted = false;
         if (type === 'm3u8' && !videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-          if (!(await attachHlsJs(false))) {
+          if (!(await attachHlsJs())) {
             if (disposed || terminalFailure) return;
             triedHlsFallback = true;
             engine = 'native';
