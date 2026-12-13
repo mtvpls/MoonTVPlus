@@ -191,8 +191,15 @@ export default function TVNativeVideo({
         );
         if (compatibleUrl) return compatibleUrl;
       }
-      if (adFilterEnabled && !live && url.startsWith('/api/proxy/vod/m3u8?')) {
-        return `${url}&adblock=true`;
+      if (adFilterEnabled && !live) {
+        try {
+          const parsed = new URL(url, window.location.origin);
+          if (parsed.origin === window.location.origin &&
+              ['/api/proxy/vod/m3u8', '/api/proxy-m3u8'].includes(parsed.pathname)) {
+            parsed.searchParams.set('adblock', 'true');
+            return parsed.href;
+          }
+        } catch { /* leave malformed URLs to the existing playback path */ }
       }
       if (!adFilterEnabled || live || !adFilterSource ||
           /^(?:openlist|xiaoya|emby|netdisk|script:|tvbox)/i.test(adFilterSource) ||
@@ -219,6 +226,9 @@ export default function TVNativeVideo({
       setLoading(false);
       setPlaying(false);
       setError(message);
+      // Stop any pending media loads after reporting the terminal failure.
+      cleanup();
+      onPlayingChangeRef.current?.(false);
       onPlaybackErrorRef.current?.(message);
     }
 
@@ -239,7 +249,7 @@ export default function TVNativeVideo({
       if (disposed || terminalFailure || !Hls.isSupported()) return false;
       engine = 'hlsjs';
       const playbackUrl = useNativeRoute ||
-        (adFilterEnabled && url.startsWith('/api/proxy/vod/m3u8?'))
+        (adFilterEnabled && /\/api\/proxy(?:\/vod\/m3u8|-m3u8)\?/.test(url))
         ? nativePlaybackUrl()
         : url;
       const CustomLoader = adFilterEnabled
@@ -283,6 +293,7 @@ export default function TVNativeVideo({
       console.warn('[TVNativeVideo] native HLS startup failed, trying HLS.js:', message);
       void (async () => {
         try {
+          triedInitialSeek = false;
           cleanup();
           const attached = await attachHlsJs(true);
           if (disposed || terminalFailure) return;
@@ -310,7 +321,8 @@ export default function TVNativeVideo({
         videoEl.muted = false;
         if (type === 'm3u8' && !videoEl.canPlayType('application/vnd.apple.mpegurl')) {
           if (!(await attachHlsJs(false))) {
-            if (disposed) return;
+            if (disposed || terminalFailure) return;
+            triedHlsFallback = true;
             engine = 'native';
             videoEl.src = nativePlaybackUrl();
           }
@@ -368,11 +380,13 @@ export default function TVNativeVideo({
       clearBuffering();
     };
     const onPlay = () => {
+      if (terminalFailure || switchingEngine) return;
       setPlaying(true);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
     };
     const onPlaying = () => {
+      if (terminalFailure || switchingEngine) return;
       setPlaying(true);
       clearBuffering();
       onPlayingChangeRef.current?.(true);
