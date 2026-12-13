@@ -1257,3 +1257,22 @@ html:not(.dark) .fouru-source-panel .fouru-source-title { color:#172b3b!importan
 html:not(.dark) .fouru-source-panel .fouru-source-pill { color:#31495c!important; background:#edf3f7!important; }
 html.dark .fouru-source-panel .fouru-source-title { color:#f1f5f9!important; }
 html.dark .fouru-source-panel .fouru-source-pill { color:#e1eaf2!important; background:rgba(255,255,255,.07)!important; }
+
+/* Cinema UI: cheap compositor-only focus animation; no video previews. */
+.cinema-card {
+  transition: transform 160ms ease, background-color 160ms ease;
+  transform-origin: center;
+}
+.cinema-card:focus, .cinema-card:focus-visible, .cinema-card.tv-focused {
+  transform: scale(1.035);
+  z-index: 1;
+}
+.cinema-nav-item:focus, .cinema-nav-item:focus-visible {
+  color: #fff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cinema-card, .cinema-card:focus, .cinema-card:focus-visible, .cinema-card.tv-focused {
+    transition: none;
+    transform: none;
+  }
+}
