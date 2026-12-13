@@ -2,7 +2,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import type { AdminConfig } from '@/lib/admin.types';
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
@@ -125,8 +124,6 @@ export async function POST(request: NextRequest) {
         typeof CustomAdFilterCode !== 'string') ||
       (CustomAdFilterVersion !== undefined &&
         typeof CustomAdFilterVersion !== 'number')
-      (EnableRegistration !== undefined &&
-        typeof EnableRegistration !== 'boolean') ||
     ) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
     }
