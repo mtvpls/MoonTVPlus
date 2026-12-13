@@ -41,11 +41,17 @@ export async function POST(request:NextRequest){
       TV_STORAGE_INVALID:'已保存的授权记录格式无效',
       TV_TOKEN_REJECTED:'令牌交换未返回有效授权，请确认服务支持当前客户端'
     };
+    const payload=/^TV_TOKEN_PAYLOAD_REJECTED(?:_(-?\d{1,9}))?$/.exec(code);
+    const recovery=/^TV_RECOVERY_(TOKEN|USER)_(TV_(?:(?:TOKEN(?:_HTTP)?|USER)_(?:NETWORK|TIMEOUT|INVALID_RESPONSE|REJECTED|PAYLOAD_REJECTED(?:_-?\d{1,9})?|HTTP_\d{3}(?:_(?:JSON|HTML|TEXT|OTHER)(?:_CODE_-?\d{1,9})?)?|RESPONSE_-?\d{1,9})|AUTH_REJECTED|UNKNOWN))$/.exec(code);
     const authHttp=/^TV_(CONFIRM|USER)_HTTP_(\d{3})_(JSON|HTML|TEXT|OTHER)(?:_CODE_(-?\d{1,9}))?$/.exec(code);
     const match=/^TV_(QR|TOKEN_HTTP|TOKEN|CONFIRM|API|USER)_(NETWORK|TIMEOUT|INVALID_RESPONSE|HTTP_\d{3}|RESPONSE_-?\d+)$/.exec(code);
     const stages:Record<string,string>={QR:'夸克二维码接口',TOKEN:'HTTPS 令牌交换接口',TOKEN_HTTP:'HTTP 备用令牌交换接口',CONFIRM:'扫码确认接口',API:'夸克接口',USER:'扫码后账户校验（令牌交换已完成）'};
     let detail='';
-    if(authHttp){
+    if(payload){
+      detail='令牌交换返回内层业务错误'+(payload[1]?' · 服务代码 '+payload[1]:'');
+    }else if(recovery){
+      detail='初次账户校验失败，'+(recovery[1]==='TOKEN'?'HTTPS 令牌刷新失败':'HTTPS 令牌刷新已完成，二次账户校验失败')+' · '+recovery[2];
+    }else if(authHttp){
       detail=stages[authHttp[1]]+'：HTTP '+authHttp[2]+' · '+authHttp[3]+(authHttp[4]?' · 服务代码 '+authHttp[4]:'');
     }else if(match){
       const reason=match[2];

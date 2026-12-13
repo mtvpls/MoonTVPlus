@@ -25,6 +25,16 @@ function compatibilityState():TVState{
 }
 const VIDEO = /\.(mp4|mkv|avi|m3u8|flv|ts|mov|wmv|webm|m4v|rmvb|mpg|mpeg|3gp|m2ts|vob)$/i;
 type TVResponse={status?:number;errno?:number;data?:unknown;qr_data?:string;query_token?:string;code?:string};
+// The broker may return a successful HTTP/envelope status but a failed upstream payload.
+function numericStatus(value:unknown):number|undefined{
+  const n=typeof value==='string'&&/^-?\d{1,9}$/.test(value)?Number(value):value;
+  return typeof n==='number'&&Number.isSafeInteger(n)&&Math.abs(n)<=999999999?n:undefined;
+}
+function recoveryFailure(phase:'TOKEN'|'USER',error:unknown){
+  const code=error instanceof Error?error.message:'';
+  const safe=/^TV_(?:TOKEN(?:_HTTP)?|USER)_(?:NETWORK|TIMEOUT|INVALID_RESPONSE|REJECTED|PAYLOAD_REJECTED(?:_-?\d{1,9})?|HTTP_\d{3}(?:_(?:JSON|HTML|TEXT|OTHER)(?:_CODE_-?\d{1,9})?)?|RESPONSE_-?\d{1,9})$/.test(code)||code==='TV_AUTH_REJECTED';
+  return Error('TV_RECOVERY_'+phase+'_'+(safe?code:'TV_UNKNOWN'));
+}
 function legacy():TVState{
   return {enabled:process.env.QUARK_TV_ENABLED==='true',clientId:process.env.QUARK_TV_CLIENT_ID||'',signKey:process.env.QUARK_TV_SIGN_KEY||'',deviceId:process.env.QUARK_TV_DEVICE_ID||'',accessToken:process.env.QUARK_TV_ACCESS_TOKEN||''};
 }
@@ -128,9 +138,12 @@ async function selectBroker(state:TVState):Promise<typeof BROKER|typeof HTTP_BRO
 async function exchange(state:TVState,value:string,refresh:boolean){
   const broker=await selectBroker(state);
   const body={req_id:requestId(state,String(Date.now())),...deviceQuery(state),...(!isCompatibilityProfile(state)?{client_id:state.clientId}:{}),...(refresh?{refresh_token:value}:{code:value})};
-  const result=await json(broker,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}) as {code?:number;data?:{access_token?:string;refresh_token?:string;expires_in?:number}};
+  const result=await json(broker,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}) as {code?:number;data?:{access_token?:string;refresh_token?:string;expires_in?:number;status?:number|string;errno?:number|string}};
   const data=result.data;
   if(result.code!==200||!data||!validInput(data.access_token,8192))throw Error('TV_TOKEN_REJECTED');
+  const errno=numericStatus(data.errno),status=numericStatus(data.status);
+  if((data.errno!==undefined&&errno===undefined)||(data.status!==undefined&&status===undefined))throw Error('TV_TOKEN_PAYLOAD_REJECTED');
+  if((errno!==undefined&&errno!==0)||(status!==undefined&&(status<0||status>=400)))throw Error('TV_TOKEN_PAYLOAD_REJECTED_'+(errno||status||0));
   const refreshToken=validInput(data.refresh_token,8192)?data.refresh_token:refresh?state.refreshToken:undefined;
   if(!refreshToken)throw Error('TV_TOKEN_REJECTED');
   const seconds=Number(data.expires_in);
@@ -176,9 +189,12 @@ export async function finishTVAuthorization(){
       if(!next.refreshToken||next.lastBrokerProtocol!=='https'||
         !['TV_AUTH_REJECTED','TV_USER_HTTP_400_JSON_CODE_32009','TV_USER_RESPONSE_32009'].includes(message))throw error;
       // Keep recovery on HTTPS; never downgrade account credentials.
-      const refreshed=await exchange({...next,allowHttpBroker:false},next.refreshToken,true);
+      let refreshed:TVState;
+      try{refreshed=await exchange({...next,allowHttpBroker:false},next.refreshToken,true);}
+      catch(error){throw recoveryFailure('TOKEN',error);}
       next={...refreshed,allowHttpBroker:next.allowHttpBroker};
-      await signedRequest(next,'/user',{method:'user_info'});
+      try{await signedRequest(next,'/user',{method:'user_info'});}
+      catch(error){throw recoveryFailure('USER',error);}
     }
     await writeTVState(locked,{...next,enabled:true});
     return {pending:false};
