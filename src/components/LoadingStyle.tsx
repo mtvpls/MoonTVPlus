@@ -2,6 +2,7 @@
 
 import { AlertCircle, X } from 'lucide-react';
 import { type CSSProperties, type ReactNode } from 'react';
+import BrandLoader from './BrandLoader';
 
 /* 初始化加载动画的三种款式（后台「个性化配置 → 初始化加载样式」可切换）。
  *
@@ -16,19 +17,6 @@ import { type CSSProperties, type ReactNode } from 'react';
 
 /* 符阵用的卦位字 */
 const LOADING_RUNES = '光影银幕片源剧集播放流媒综艺动漫'.split('');
-
-/* 符阵上升光点。位置/时长必须确定：服务端渲染与客户端水合的标记要一致，
- * 所以用取模哈希代替 Math.random。 */
-const LOADING_MOTES = Array.from({ length: 14 }, (_, i) => {
-  const r = (n: number) =>
-    Math.abs((Math.sin(i * 12.9898 + n * 78.233) * 43758.5453) % 1);
-  return {
-    left: `${(12 + r(1) * 76).toFixed(2)}%`,
-    duration: `${(2.6 + r(2) * 2.4).toFixed(2)}s`,
-    delay: `${(r(3) * 3).toFixed(2)}s`,
-    size: `${(5 + r(4) * 5).toFixed(1)}px`,
-  };
-});
 
 export interface LoadingStep {
   label: string;
@@ -56,13 +44,6 @@ const clampIdx = (idx: number, len: number) =>
 
 const runeCountAt = (idx: number, len: number) =>
   len > 0 ? Math.round(((idx + 1) / len) * LOADING_RUNES.length) : 0;
-
-/* 阵底细进度条的填充比例：按当前所在格在序列里的序号等分。旧版进度条就是
- * 搜索/详情 33% → 优选 66% → 就绪 100% 这种等分逻辑，这里推广到两三格：
- * 两格（如「获取详情 → 就绪」）时首格正好落在 50%（正中），不再像老曲线那样
- * 把首格卡在 10% 空着像坏了。 */
-const barPctAt = (idx: number, len: number) =>
-  len < 1 ? 100 : Math.round(((idx + 1) / len) * 100);
 
 const RuneRing = ({ lit, ember }: { lit: number; ember: boolean }) => (
   <div className='mtv-tal-runes'>
@@ -127,47 +108,9 @@ export default function LoadingStyle({
         </div>
       </div>
 
-      {/* 魔法阵 */}
+      {/* 保留旧后台选项名，以 4UTV 品牌动效替代魔法阵 */}
       <div className={`mtv-load mtv-load-talisman${dark}`}>
-        <div className='mtv-tal'>
-          <div className='mtv-tal-circle'>
-            <TalismanFrame>
-              <RuneRing lit={runeCountAt(idx, steps.length)} ember={false} />
-              {LOADING_MOTES.map((mote, i) => (
-                <span
-                  key={i}
-                  className='mtv-mote'
-                  style={
-                    {
-                      left: mote.left,
-                      width: mote.size,
-                      height: mote.size,
-                      animationDuration: mote.duration,
-                      animationDelay: mote.delay,
-                    } as CSSProperties
-                  }
-                />
-              ))}
-            </TalismanFrame>
-            {/* key 换阶段时重挂载，动画才会重播 */}
-            <div key={idx} className='mtv-tal-flash go' />
-            <div className='mtv-tal-core'>
-              <div key={idx} className='mtv-tal-icon pop'>
-                {steps[idx]?.icon}
-              </div>
-            </div>
-          </div>
-          <div className='mtv-tal-body'>
-            <p className='mtv-tal-phrase'>{message}</p>
-            {/* 只有整页加载才有进度条。播放器蒙层是换源/换集的短暂过渡，
-                「初始化 → 播放」两步之间跨了 90%，摆个进度条是个假指标。 */}
-            {!onDark && (
-              <div className='mtv-tal-bar'>
-                <i style={{ width: `${barPctAt(idx, steps.length)}%` }} />
-              </div>
-            )}
-          </div>
-        </div>
+        <BrandLoader message={message} onDark={onDark} />
       </div>
     </>
   );
