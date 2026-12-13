@@ -1289,7 +1289,7 @@ html.cinema-tv body { height: auto; overflow: visible; }
 .cinema-layout .tv-focusable { scroll-margin: 12px; }
 .cinema-shelf { scroll-margin-top: 20px; }
 .cinema-shelf-track { scroll-behavior: auto; padding: 14px 12px; }
-.cinema-card { width: clamp(124px, 13vw, 224px); }
+.cinema-shelf .cinema-card { width: clamp(124px, 13vw, 224px); }
 .cinema-card:focus, .cinema-card:focus-visible, .cinema-card.tv-focused { transform: none; outline-offset: 3px; z-index: 1; background: #292b30; }
 @media (max-height: 799px) {
   .cinema-nav { padding-top: 8px; padding-bottom: 8px; }
@@ -1298,5 +1298,5 @@ html.cinema-tv body { height: auto; overflow: visible; }
   .cinema-nav-brand { margin-bottom: 10px; }
   .cinema-hero-copy { padding-top: 12px; padding-bottom: 12px; }
   .cinema-hero-overview { -webkit-line-clamp: 1; }
-  .cinema-card { width: clamp(112px, 12.5vw, 178px); }
+  .cinema-shelf .cinema-card { width: clamp(112px, 12.5vw, 178px); }
 }
