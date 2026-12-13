@@ -1,5 +1,8 @@
 'use client';
 
+import { isTVBackKey, navigateTVBack } from '@/lib/tv-navigation';
+
+
 import {
   AlertTriangle,
   Clock,
@@ -500,7 +503,7 @@ function TVLivePlayClient() {
       if (
         event.target instanceof HTMLInputElement &&
         event.target.type !== 'range' &&
-        event.key !== 'Escape'
+        !isTVBackKey(event)
       )
         return;
 
@@ -561,7 +564,7 @@ function TVLivePlayClient() {
         setVideoVolume(volume + (event.key === 'ArrowRight' ? 0.05 : -0.05));
         return;
       }
-      if (event.key === 'Escape') {
+      if (isTVBackKey(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         const now = Date.now();
@@ -569,7 +572,7 @@ function TVLivePlayClient() {
           backKeyTimeRef.current = now;
           setShowPanel(false);
         } else if (now - backKeyTimeRef.current >= 250) {
-          router.back();
+          navigateTVBack(router);
         }
         return;
       }
@@ -657,7 +660,7 @@ function TVLivePlayClient() {
             </button>
             <button
               type='button'
-              onClick={() => router.back()}
+              onClick={() => navigateTVBack(router)}
               className='tv-focusable min-h-14 rounded-lg bg-[#232325] px-5 py-3 text-xl outline-none hover:bg-[#303033]'
             >
               返回
