@@ -82,6 +82,9 @@ export interface AdminConfig {
     RegistrationInviteCode?: string; // 通用注册邀请码
     RegistrationRequireTurnstile?: boolean; // 注册启用Cloudflare Turnstile
     LoginRequireTurnstile?: boolean; // 登录启用Cloudflare Turnstile
+    EnableRegistrationEmail?: boolean; // 注册时可选填写关联邮箱（需邮件配置启用）
+    EnableEmailLogin?: boolean; // 允许使用邮箱登录
+    EnableForgotPassword?: boolean; // 启用邮箱找回密码（需邮件配置启用）
     TurnstileSiteKey?: string; // Cloudflare Turnstile Site Key
     TurnstileSecretKey?: string; // Cloudflare Turnstile Secret Key
     DefaultUserTags?: string[]; // 新注册用户的默认用户组
@@ -454,6 +457,37 @@ export interface AdminConfig {
     OpenListCachePassword?: string;
     OpenListCachePath?: string;
     OpenListCacheProxyEnabled?: boolean;
+  };
+  /**
+   * 实验拓展配置：
+   * - FeatureServices 控制「管理面板」中附加功能入口的显示/隐藏（默认全部显示）
+   * - Lab 存放实验室测试功能（如多语言预览）
+   */
+  ExperimentalConfig?: {
+    // 功能服务开关：true=在管理面板显示对应入口，false=隐藏；未设置视为 true
+    FeatureServices?: {
+      music?: boolean; // 音乐
+      manga?: boolean; // 漫画
+      books?: boolean; // 电子书
+      webLive?: boolean; // 网络直播
+      ai?: boolean; // AI 设定
+      email?: boolean; // 邮件配置
+      telegram?: boolean; // Telegram Bot
+      mediaLibrary?: boolean; // 私人影库（整组）
+      netDisk?: boolean; // 网盘配置
+      movieRequest?: boolean; // 求片管理
+      animeSubscription?: boolean; // 追番订阅
+      category?: boolean; // 分类配置
+      adFilter?: boolean; // 自定义去广告
+    };
+    // 实验室功能
+    Lab?: {
+      // 国家语言（实验）：语言偏好 + 文案预览，暂不影响全站界面
+      language?: {
+        enabled?: boolean; // 是否启用语言实验，默认 false
+        locale?: string; // 当前选择的语言代码，默认 zh-CN
+      };
+    };
   };
   AnimeSubscriptionConfig?: {
     Enabled: boolean; // 是否启用追番功能

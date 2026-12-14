@@ -2,7 +2,7 @@
 
 'use client';
 
-import { AlertCircle, CheckCircle, Eye, EyeOff, Send, User, Lock } from 'lucide-react';
+import { AlertCircle, CheckCircle, Eye, EyeOff, Lock, Mail,Send, User } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 
@@ -74,6 +74,7 @@ function RegisterPageClient() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -112,6 +113,7 @@ function RegisterPageClient() {
       const config = {
         EnableRegistration: runtimeConfig?.ENABLE_REGISTRATION || false,
         RequireRegistrationInviteCode: runtimeConfig?.REQUIRE_REGISTRATION_INVITE_CODE || false,
+        EnableRegistrationEmail: runtimeConfig?.ENABLE_REGISTRATION_EMAIL || false,
         RegistrationRequireTurnstile: runtimeConfig?.REGISTRATION_REQUIRE_TURNSTILE || false,
         TurnstileSiteKey: runtimeConfig?.TURNSTILE_SITE_KEY || '',
       };
@@ -171,6 +173,15 @@ function RegisterPageClient() {
       return;
     }
 
+    if (
+      siteConfig?.EnableRegistrationEmail &&
+      email.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    ) {
+      setError('邮箱格式不正确');
+      return;
+    }
+
     if (siteConfig?.RequireRegistrationInviteCode && !inviteCode.trim()) {
       setError('请输入邀请码');
       return;
@@ -201,6 +212,7 @@ function RegisterPageClient() {
           username,
           password,
           inviteCode: siteConfig?.RequireRegistrationInviteCode ? inviteCode.trim() : undefined,
+          email: siteConfig?.EnableRegistrationEmail && email.trim() ? email.trim() : undefined,
           turnstileToken: siteConfig?.RegistrationRequireTurnstile ? turnstileToken : undefined,
         }),
       });
@@ -339,6 +351,29 @@ function RegisterPageClient() {
               />
             </div>
           </div>
+
+          {/* 可选邮箱：后台开启且邮件服务可用时显示 */}
+          {siteConfig?.EnableRegistrationEmail && (
+            <div>
+              <label htmlFor='email' className='sr-only'>
+                邮箱（可选）
+              </label>
+              <div className='relative'>
+                <div className='absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none'>
+                  <Mail className='h-5 w-5 text-gray-400 dark:text-gray-500' />
+                </div>
+                <input
+                  id='email'
+                  type='email'
+                  autoComplete='email'
+                  className='block w-full rounded-lg border-0 py-3 pl-10 pr-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-white/60 dark:ring-white/20 placeholder:text-gray-500 dark:placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white/60 dark:bg-zinc-800/60'
+                  placeholder='邮箱（可选，用于登录和找回密码）'
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label htmlFor='password' className='sr-only'>

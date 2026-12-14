@@ -120,6 +120,10 @@ export default async function RootLayout({
   let enableRegistration = false;
   let requireRegistrationInviteCode = false;
   let loginRequireTurnstile = false;
+  let enableRegistrationEmail = false;
+  let enableEmailLogin = false;
+  let enableForgotPassword = false;
+  let emailConfigured = false;
   let registrationRequireTurnstile = false;
   let turnstileSiteKey = '';
   let enableOIDCLogin = false;
@@ -231,6 +235,18 @@ export default async function RootLayout({
     requireRegistrationInviteCode =
       config.SiteConfig.RequireRegistrationInviteCode || false;
     loginRequireTurnstile = config.SiteConfig.LoginRequireTurnstile || false;
+    // 邮箱相关功能：开关默认关闭，且仅当邮件服务已配置时视为可用
+    emailConfigured = Boolean(
+      config.EmailConfig?.enabled &&
+        (config.EmailConfig.provider === 'smtp'
+          ? config.EmailConfig.smtp?.host && config.EmailConfig.smtp?.from
+          : config.EmailConfig.resend?.apiKey && config.EmailConfig.resend?.from)
+    );
+    enableRegistrationEmail =
+      Boolean(config.SiteConfig.EnableRegistrationEmail) && emailConfigured;
+    enableEmailLogin = Boolean(config.SiteConfig.EnableEmailLogin);
+    enableForgotPassword =
+      Boolean(config.SiteConfig.EnableForgotPassword) && emailConfigured;
     registrationRequireTurnstile =
       config.SiteConfig.RegistrationRequireTurnstile || false;
     turnstileSiteKey = config.SiteConfig.TurnstileSiteKey || '';
@@ -356,6 +372,10 @@ export default async function RootLayout({
     PROGRESS_THUMB_CUSTOM_URL: progressThumbCustomUrl,
     ENABLE_REGISTRATION: enableRegistration,
     REQUIRE_REGISTRATION_INVITE_CODE: requireRegistrationInviteCode,
+    ENABLE_REGISTRATION_EMAIL: enableRegistrationEmail,
+    ENABLE_EMAIL_LOGIN: enableEmailLogin,
+    ENABLE_FORGOT_PASSWORD: enableForgotPassword,
+    EMAIL_CONFIGURED: emailConfigured,
     LOGIN_REQUIRE_TURNSTILE: loginRequireTurnstile,
     REGISTRATION_REQUIRE_TURNSTILE: registrationRequireTurnstile,
     TURNSTILE_SITE_KEY: turnstileSiteKey,

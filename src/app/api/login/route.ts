@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { parseAuthInfo } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
+import { findUsernameByEmail } from '@/lib/email-account';
 import {
   checkLoginBan,
   getLoginClientIp,
@@ -261,13 +262,25 @@ export async function POST(req: NextRequest) {
     }
 
     // 数据库 / redis 模式——校验用户名并尝试连接数据库
-    const { username, password, turnstileToken } = await req.json();
+    const { username: rawUsername, password, turnstileToken } = await req.json();
+    let username = rawUsername;
 
     if (!username || typeof username !== 'string') {
       return NextResponse.json({ error: '用户名不能为空' }, { status: 400 });
     }
     if (!password || typeof password !== 'string') {
       return NextResponse.json({ error: '密码不能为空' }, { status: 400 });
+    }
+
+    // 邮箱登录：后台开启时，允许用已绑定的邮箱代替用户名
+    if (
+      siteConfig.EnableEmailLogin &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)
+    ) {
+      const resolved = await findUsernameByEmail(username);
+      if (resolved) {
+        username = resolved;
+      }
     }
 
     // 如果开启了Turnstile验证
