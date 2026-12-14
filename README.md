@@ -244,7 +244,7 @@ EdgeOne Pages/Makers 支持通过 API Token 在 GitHub Actions 中自动构建�
 
 **使用 Turso（推荐）：**
 
-在 [Turso](https://turso.tech/) 注册账号并创建数据库，然后运行 `pnpm init:turso` 初始化表结构（需设置 TURSO_URL 和 TURSO_TOKEN 环境变量）。
+在 [Turso](https://turso.tech/) 注册账号并创建数据库，配置下方 Secrets。将 `NEXT_PUBLIC_STORAGE_TYPE` 设为 `turso` 后，每次部署都会在构建前自动运行 `pnpm init:turso` 初始化或迁移数据库。缺少必需的 Secrets 或迁移失败时，部署会停止。
 
 | Secret 名称                | 说明                | 示例值                            |
 | -------------------------- | ------------------- | --------------------------------- |

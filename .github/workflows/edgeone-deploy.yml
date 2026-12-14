@@ -23,8 +23,8 @@ on:
         type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -119,9 +119,9 @@ jobs:
             local value="${!key-}"
             if [ -n "$value" ]; then
               {
-                echo "$key<<__EDGEONE_ENV_$key__"
+                echo "$key<<__EDGEONE_ENV_${key}__"
                 echo "$value"
-                echo "__EDGEONE_ENV_$key__"
+                echo "__EDGEONE_ENV_${key}__"
               } >> "$GITHUB_ENV"
             fi
           }
@@ -155,6 +155,26 @@ jobs:
           echo "BUILD_TARGET=edgeone" >> "$GITHUB_ENV"
           echo "EDGEONE_PAGES=1" >> "$GITHUB_ENV"
           echo "NODE_ENV=production" >> "$GITHUB_ENV"
+
+      - name: Initialize or migrate Turso database
+        if: ${{ env.NEXT_PUBLIC_STORAGE_TYPE == 'turso' }}
+        env:
+          TURSO_URL: ${{ secrets.TURSO_URL }}
+          TURSO_TOKEN: ${{ secrets.TURSO_TOKEN }}
+          USERNAME: ${{ secrets.USERNAME }}
+          PASSWORD: ${{ secrets.PASSWORD }}
+        run: |
+          missing=0
+          for name in TURSO_URL TURSO_TOKEN USERNAME PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required GitHub secret: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          pnpm init:turso
 
       - name: Build for EdgeOne
         run: pnpm run build:edgeone
