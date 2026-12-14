@@ -38,6 +38,7 @@ import {
   Database,
   ExternalLink,
   FileText,
+  FlaskConical,
   FolderOpen,
   Globe,
   Info,
@@ -82,6 +83,14 @@ import { getAdminVideoSources } from '@/lib/admin-video-sources';
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
 import { BookSource } from '@/lib/book.types';
+import {
+  DEFAULT_FEATURE_SERVICES,
+  DEFAULT_LAB_LOCALE,
+  FEATURE_SERVICE_KEYS,
+  FEATURE_SERVICE_META,
+  LAB_LANGUAGES,
+  LabLanguageOption,
+} from '@/lib/experimental';
 import {
   ALL_FEATURE_PERMISSION_KEYS,
   FEATURE_PERMISSION_OPTIONS,
@@ -446,6 +455,9 @@ interface SiteConfig {
   RegistrationInviteCode?: string;
   RegistrationRequireTurnstile?: boolean;
   LoginRequireTurnstile?: boolean;
+  EnableRegistrationEmail?: boolean;
+  EnableEmailLogin?: boolean;
+  EnableForgotPassword?: boolean;
   TurnstileSiteKey?: string;
   TurnstileSecretKey?: string;
   DefaultUserTags?: string[];
@@ -510,6 +522,8 @@ interface CollapsibleTabProps {
   children: React.ReactNode;
   isParent?: boolean;
   contentClassName?: string;
+  // 受「功能服务」开关控制：为 false 时不渲染该标签
+  hidden?: boolean;
 }
 
 const CollapsibleTab = ({
@@ -520,7 +534,9 @@ const CollapsibleTab = ({
   children,
   isParent = false,
   contentClassName,
+  hidden = false,
 }: CollapsibleTabProps) => {
+  if (hidden) return null;
   return (
     <div
       className={`rounded-xl shadow-sm mb-4 overflow-hidden ${
@@ -11535,6 +11551,9 @@ const SiteConfigComponent = ({
     EnableRegistration: false,
     RegistrationRequireTurnstile: false,
     LoginRequireTurnstile: false,
+    EnableRegistrationEmail: false,
+    EnableEmailLogin: false,
+    EnableForgotPassword: false,
     TurnstileSiteKey: '',
     TurnstileSecretKey: '',
     DefaultUserTags: [],
@@ -13348,6 +13367,9 @@ const RegistrationConfigComponent = ({
     RegistrationInviteCode: string;
     RegistrationRequireTurnstile: boolean;
     LoginRequireTurnstile: boolean;
+    EnableRegistrationEmail: boolean;
+    EnableEmailLogin: boolean;
+    EnableForgotPassword: boolean;
     TurnstileSiteKey: string;
     TurnstileSecretKey: string;
     DefaultUserTags: string[];
@@ -13367,6 +13389,9 @@ const RegistrationConfigComponent = ({
     RegistrationInviteCode: '',
     RegistrationRequireTurnstile: false,
     LoginRequireTurnstile: false,
+    EnableRegistrationEmail: false,
+    EnableEmailLogin: false,
+    EnableForgotPassword: false,
     TurnstileSiteKey: '',
     TurnstileSecretKey: '',
     DefaultUserTags: [],
@@ -13392,6 +13417,10 @@ const RegistrationConfigComponent = ({
         RegistrationRequireTurnstile:
           config.SiteConfig.RegistrationRequireTurnstile || false,
         LoginRequireTurnstile: config.SiteConfig.LoginRequireTurnstile || false,
+        EnableRegistrationEmail:
+          config.SiteConfig.EnableRegistrationEmail || false,
+        EnableEmailLogin: config.SiteConfig.EnableEmailLogin || false,
+        EnableForgotPassword: config.SiteConfig.EnableForgotPassword || false,
         TurnstileSiteKey: config.SiteConfig.TurnstileSiteKey || '',
         TurnstileSecretKey: config.SiteConfig.TurnstileSecretKey || '',
         DefaultUserTags: config.SiteConfig.DefaultUserTags || [],
@@ -13530,6 +13559,117 @@ const RegistrationConfigComponent = ({
               </div>
               <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
                 开启后登录页面将显示注册按钮，允许用户自行注册账号。
+              </p>
+            </div>
+
+            {!config.EmailConfig?.enabled && (
+              <p className='text-xs text-amber-600 dark:text-amber-400'>
+                注意：邮件通知尚未启用，以下邮箱相关功能即使开启也不会生效。请先在「邮件配置」中完成设置。
+              </p>
+            )}
+
+            <div>
+              <div className='flex items-center justify-between'>
+                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                  注册时可填写邮箱
+                </label>
+                <button
+                  type='button'
+                  onClick={() =>
+                    setRegistrationSettings((prev) => ({
+                      ...prev,
+                      EnableRegistrationEmail: !prev.EnableRegistrationEmail,
+                    }))
+                  }
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 ${
+                    registrationSettings.EnableRegistrationEmail
+                      ? buttonStyles.toggleOn
+                      : buttonStyles.toggleOff
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full ${
+                      buttonStyles.toggleThumb
+                    } transition-transform ${
+                      registrationSettings.EnableRegistrationEmail
+                        ? buttonStyles.toggleThumbOn
+                        : buttonStyles.toggleThumbOff
+                    }`}
+                  />
+                </button>
+              </div>
+              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                开启后注册页面显示可选的邮箱输入框，邮箱用于登录与找回密码，且不可重复绑定。
+              </p>
+            </div>
+
+            <div>
+              <div className='flex items-center justify-between'>
+                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                  允许邮箱登录
+                </label>
+                <button
+                  type='button'
+                  onClick={() =>
+                    setRegistrationSettings((prev) => ({
+                      ...prev,
+                      EnableEmailLogin: !prev.EnableEmailLogin,
+                    }))
+                  }
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 ${
+                    registrationSettings.EnableEmailLogin
+                      ? buttonStyles.toggleOn
+                      : buttonStyles.toggleOff
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full ${
+                      buttonStyles.toggleThumb
+                    } transition-transform ${
+                      registrationSettings.EnableEmailLogin
+                        ? buttonStyles.toggleThumbOn
+                        : buttonStyles.toggleThumbOff
+                    }`}
+                  />
+                </button>
+              </div>
+              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                开启后可在登录页输入已绑定的邮箱代替用户名登录。
+              </p>
+            </div>
+
+            <div>
+              <div className='flex items-center justify-between'>
+                <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                  启用邮箱找回密码
+                </label>
+                <button
+                  type='button'
+                  onClick={() =>
+                    setRegistrationSettings((prev) => ({
+                      ...prev,
+                      EnableForgotPassword: !prev.EnableForgotPassword,
+                    }))
+                  }
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 ${
+                    registrationSettings.EnableForgotPassword
+                      ? buttonStyles.toggleOn
+                      : buttonStyles.toggleOff
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full ${
+                      buttonStyles.toggleThumb
+                    } transition-transform ${
+                      registrationSettings.EnableForgotPassword
+                        ? buttonStyles.toggleThumbOn
+                        : buttonStyles.toggleThumbOff
+                    }`}
+                  />
+                </button>
+              </div>
+              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                开启后登录页显示「忘记密码」，必须通过邮箱动态验证码重置密码。
               </p>
             </div>
 
@@ -16066,6 +16206,343 @@ const TelegramConfigComponent = ({
           <button onClick={handleSave} disabled={isLoading('saveTelegram')} className={buttonStyles.success}>
             {isLoading('saveTelegram') ? '保存中...' : '保存配置'}
           </button>
+        </div>
+      </div>
+
+      <AlertModal
+        isOpen={alertModal.isOpen}
+        onClose={hideAlert}
+        type={alertModal.type}
+        title={alertModal.title}
+        message={alertModal.message}
+        timer={alertModal.timer}
+        showConfirm={alertModal.showConfirm}
+      />
+    </div>
+  );
+};
+
+// ============ 实验拓展组件 ============
+
+type FeatureServicesState = Record<(typeof FEATURE_SERVICE_KEYS)[number], boolean>;
+
+/** 获取导出的开关文案（供导航区与配置区共用） */
+const getFeatureServicesFromConfig = (
+  config: AdminConfig | null
+): FeatureServicesState => {
+  const stored = config?.ExperimentalConfig?.FeatureServices || {};
+  const result = { ...DEFAULT_FEATURE_SERVICES } as FeatureServicesState;
+  FEATURE_SERVICE_KEYS.forEach((key) => {
+    if (typeof stored[key] === 'boolean') {
+      result[key] = stored[key] as boolean;
+    }
+  });
+  return result;
+};
+
+/**
+ * 功能服务配置：控制管理面板中各附加功能入口的显示/隐藏
+ */
+const FeatureServicesConfigComponent = ({
+  config,
+  refreshConfig,
+}: {
+  config: AdminConfig | null;
+  refreshConfig: () => Promise<void>;
+}) => {
+  const { alertModal, showAlert, hideAlert } = useAlertModal();
+  const { isLoading, withLoading } = useLoadingState();
+  const [services, setServices] = useState<FeatureServicesState>({
+    ...DEFAULT_FEATURE_SERVICES,
+  });
+
+  useEffect(() => {
+    setServices(getFeatureServicesFromConfig(config));
+  }, [config]);
+
+  const handleSave = async () => {
+    await withLoading('saveFeatureServices', async () => {
+      try {
+        const response = await fetch('/api/admin/experimental', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ FeatureServices: services }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || `保存失败: ${response.status}`);
+        }
+        showSuccess('保存成功，请刷新页面使导航更新', showAlert);
+        await refreshConfig();
+      } catch (err) {
+        showError(err instanceof Error ? err.message : '保存失败', showAlert);
+        throw err;
+      }
+    });
+  };
+
+  const handleRestoreDefaults = () => {
+    setServices({ ...DEFAULT_FEATURE_SERVICES });
+  };
+
+  return (
+    <div className='space-y-4'>
+      <div className='flex items-start justify-between gap-4 flex-wrap'>
+        <div>
+          <h3 className='text-base font-semibold text-gray-900 dark:text-gray-100'>
+            功能服务
+          </h3>
+          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+            控制管理面板中各附加功能入口的显示。关闭后，对应功能在管理面板中默认隐藏，不再显示其控制按钮（不影响前台实际功能）。
+          </p>
+        </div>
+        <div className='flex gap-2'>
+          <button
+            type='button'
+            onClick={handleRestoreDefaults}
+            className={buttonStyles.secondarySmall}
+          >
+            恢复默认
+          </button>
+          <button
+            type='button'
+            disabled={isLoading('saveFeatureServices')}
+            onClick={handleSave}
+            className={`${buttonStyles.successSmall} disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            {isLoading('saveFeatureServices') ? '保存中...' : '保存配置'}
+          </button>
+        </div>
+      </div>
+
+      <div className='grid grid-cols-1 sm:grid-cols-2 gap-3'>
+        {FEATURE_SERVICE_KEYS.map((key) => {
+          const meta = FEATURE_SERVICE_META[key];
+          const enabled = services[key];
+          return (
+            <div
+              key={key}
+              className='flex items-center justify-between gap-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/50 px-4 py-3'
+            >
+              <div className='min-w-0'>
+                <div className='text-sm font-medium text-gray-800 dark:text-gray-200'>
+                  {meta.label}
+                </div>
+                <div className='mt-0.5 text-xs text-gray-500 dark:text-gray-400'>
+                  {meta.description}
+                </div>
+              </div>
+              <button
+                type='button'
+                onClick={() =>
+                  setServices((prev) => ({ ...prev, [key]: !prev[key] }))
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 ${
+                  enabled ? buttonStyles.toggleOn : buttonStyles.toggleOff
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full ${
+                    buttonStyles.toggleThumb
+                  } transition-transform ${
+                    enabled
+                      ? buttonStyles.toggleThumbOn
+                      : buttonStyles.toggleThumbOff
+                  }`}
+                />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <AlertModal
+        isOpen={alertModal.isOpen}
+        onClose={hideAlert}
+        type={alertModal.type}
+        title={alertModal.title}
+        message={alertModal.message}
+        timer={alertModal.timer}
+        showConfirm={alertModal.showConfirm}
+      />
+    </div>
+  );
+};
+
+/**
+ * 实验室：国家语言（多语言预览实验）
+ */
+const LabConfigComponent = ({
+  config,
+  refreshConfig,
+}: {
+  config: AdminConfig | null;
+  refreshConfig: () => Promise<void>;
+}) => {
+  const { alertModal, showAlert, hideAlert } = useAlertModal();
+  const { isLoading, withLoading } = useLoadingState();
+  const [enabled, setEnabled] = useState(false);
+  const [locale, setLocale] = useState<string>(DEFAULT_LAB_LOCALE);
+
+  useEffect(() => {
+    const language = config?.ExperimentalConfig?.Lab?.language;
+    setEnabled(language?.enabled || false);
+    setLocale(language?.locale || DEFAULT_LAB_LOCALE);
+  }, [config]);
+
+  const selected: LabLanguageOption =
+    LAB_LANGUAGES.find((item) => item.code === locale) || LAB_LANGUAGES[0];
+
+  const groups: Array<LabLanguageOption['group']> = [
+    '中文',
+    '亚洲',
+    '欧洲',
+    '中东',
+  ];
+
+  const handleSave = async () => {
+    await withLoading('saveLabLanguage', async () => {
+      try {
+        const response = await fetch('/api/admin/experimental', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ Lab: { language: { enabled, locale } } }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(data.error || `保存失败: ${response.status}`);
+        }
+        showSuccess('保存成功', showAlert);
+        await refreshConfig();
+      } catch (err) {
+        showError(err instanceof Error ? err.message : '保存失败', showAlert);
+        throw err;
+      }
+    });
+  };
+
+  return (
+    <div className='space-y-4'>
+      <div className='flex items-start justify-between gap-4 flex-wrap'>
+        <div>
+          <h3 className='text-base font-semibold text-gray-900 dark:text-gray-100'>
+            实验室
+          </h3>
+          <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+            这里存放实验性、测试性的功能。当前为「国家语言」多语言预览，仅用于效果预览与偏好保存，暂不改变全站界面语言。
+          </p>
+        </div>
+        <button
+          type='button'
+          disabled={isLoading('saveLabLanguage')}
+          onClick={handleSave}
+          className={`${buttonStyles.successSmall} disabled:opacity-50 disabled:cursor-not-allowed`}
+        >
+          {isLoading('saveLabLanguage') ? '保存中...' : '保存配置'}
+        </button>
+      </div>
+
+      {/* 国家语言实验卡片 */}
+      <div className='rounded-xl border border-dashed border-purple-300 dark:border-purple-700 bg-purple-50/40 dark:bg-purple-950/20 p-4 space-y-4'>
+        <div className='flex items-center justify-between gap-3'>
+          <div className='flex items-center gap-2'>
+            <span className='inline-flex items-center rounded-full bg-purple-100 dark:bg-purple-900/50 px-2 py-0.5 text-xs font-medium text-purple-700 dark:text-purple-300'>
+              BETA
+            </span>
+            <span className='text-sm font-semibold text-gray-800 dark:text-gray-200'>
+              国家语言
+            </span>
+          </div>
+          <button
+            type='button'
+            onClick={() => setEnabled(!enabled)}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 ${
+              enabled ? buttonStyles.toggleOn : buttonStyles.toggleOff
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full ${
+                buttonStyles.toggleThumb
+              } transition-transform ${
+                enabled ? buttonStyles.toggleThumbOn : buttonStyles.toggleThumbOff
+              }`}
+            />
+          </button>
+        </div>
+        <p className='text-xs text-gray-500 dark:text-gray-400'>
+          开启后可选择界面语言偏好并预览各语言文案。该实验功能当前仅保存偏好与展示预览，不会影响站点其它页面。
+        </p>
+
+        <div className={`space-y-4 ${enabled ? '' : 'opacity-60 pointer-events-none'}`}>
+          <div>
+            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+              选择语言
+            </label>
+            <div className='space-y-3'>
+              {groups.map((group) => {
+                const options = LAB_LANGUAGES.filter((item) => item.group === group);
+                if (!options.length) return null;
+                return (
+                  <div key={group}>
+                    <div className='mb-1.5 text-xs font-medium text-gray-500 dark:text-gray-400'>
+                      {group}
+                    </div>
+                    <div className='flex flex-wrap gap-2'>
+                      {options.map((item) => (
+                        <button
+                          key={item.code}
+                          type='button'
+                          onClick={() => setLocale(item.code)}
+                          className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
+                            locale === item.code
+                              ? 'border-purple-500 bg-purple-600 text-white'
+                              : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:border-purple-400'
+                          }`}
+                        >
+                          {item.label}
+                          <span className='ml-1 opacity-70'>({item.nativeLabel})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 文案预览 */}
+          <div className='rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4'>
+            <div className='mb-3 flex items-center justify-between'>
+              <span className='text-xs font-medium text-gray-500 dark:text-gray-400'>
+                文案预览 · {selected.label}（{selected.nativeLabel}）
+              </span>
+            </div>
+            <div className='space-y-2'>
+              {(
+                [
+                  ['welcome', '欢迎语'],
+                  ['login', '登录'],
+                  ['register', '注册'],
+                  ['search', '搜索'],
+                  ['favorite', '收藏'],
+                  ['home', '首页'],
+                ] as const
+              ).map(([key, label]) => (
+                <div
+                  key={key}
+                  className='flex items-center justify-between gap-4 text-sm border-b border-gray-100 dark:border-gray-800 last:border-0 pb-1.5 last:pb-0'
+                >
+                  <span className='text-gray-500 dark:text-gray-400'>{label}</span>
+                  <span
+                    className='font-medium text-gray-800 dark:text-gray-200 text-right'
+                    dir={selected.code === 'ar' || selected.code === 'he' || selected.code === 'fa' ? 'rtl' : 'ltr'}
+                  >
+                    {selected.preview[key]}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -19263,6 +19740,9 @@ function AdminPageClient() {
     themeConfig: false,
     emailConfig: false,
     telegramConfig: false,
+    experimental: false,
+    featureServices: false,
+    lab: false,
   });
 
   // PC 左右布局：当前选中的区块（单选），持久化以便保存刷新后仍停留在原区块
@@ -19275,7 +19755,7 @@ function AdminPageClient() {
   // PC 侧边栏中分组的展开状态
   const [expandedGroups, setExpandedGroups] = useState<{
     [key: string]: boolean;
-  }>({ viewingSources: true, mediaLibrary: true });
+  }>({ viewingSources: true, mediaLibrary: true, experimental: true });
 
   // 获取管理员配置
   // showLoading 用于控制是否在请求期间显示整体加载骨架。
@@ -19516,6 +19996,8 @@ function AdminPageClient() {
     title: string;
     icon: React.ReactNode;
     ownerOnly?: boolean;
+    // 受「功能服务」中哪个开关控制（未设置则始终显示）
+    featureKey?: (typeof FEATURE_SERVICE_KEYS)[number];
     render?: () => React.ReactNode;
     children?: AdminNavItem[];
   };
@@ -19621,6 +20103,7 @@ function AdminPageClient() {
     {
       key: 'musicConfig',
       title: '音乐配置',
+      featureKey: 'music',
       icon: (
         <svg
           width='20'
@@ -19645,6 +20128,7 @@ function AdminPageClient() {
     {
       key: 'suwayomiConfig',
       title: '漫画配置',
+      featureKey: 'manga',
       icon: <BookOpen size={20} className={navIconClass} />,
       render: () => (
         <SuwayomiConfigComponent config={config} refreshConfig={fetchConfig} />
@@ -19653,6 +20137,7 @@ function AdminPageClient() {
     {
       key: 'opdsConfig',
       title: '电子书配置',
+      featureKey: 'books',
       icon: <BookMarked size={20} className={navIconClass} />,
       render: () => (
         <OPDSConfigComponent config={config} refreshConfig={fetchConfig} />
@@ -19661,6 +20146,7 @@ function AdminPageClient() {
     {
       key: 'webLive',
       title: '网络直播配置',
+      featureKey: 'webLive',
       icon: <Globe size={20} className={navIconClass} />,
       render: () => (
         <WebLiveConfig config={config} refreshConfig={fetchConfig} />
@@ -19669,6 +20155,7 @@ function AdminPageClient() {
     {
       key: 'mediaLibrary',
       title: '私人影库',
+      featureKey: 'mediaLibrary',
       icon: (
         <Database size={20} className='text-yellow-700 dark:text-yellow-400' />
       ),
@@ -19677,6 +20164,7 @@ function AdminPageClient() {
           key: 'openListConfig',
           title: 'Openlist配置',
           icon: <FolderOpen size={20} className={navIconClass} />,
+          // 跟随私人影库整组开关（mediaLibrary），不单独控制
           render: () => (
             <OpenListConfigComponent
               config={config}
@@ -19706,6 +20194,7 @@ function AdminPageClient() {
         {
           key: 'movieRequests',
           title: '求片管理',
+          featureKey: 'movieRequest',
           icon: <Video size={20} className={navIconClass} />,
           render: () => (
             <MovieRequestsComponent
@@ -19717,6 +20206,7 @@ function AdminPageClient() {
         {
           key: 'animeSubscription',
           title: '追番订阅',
+          featureKey: 'animeSubscription',
           icon: <Cat size={20} className={navIconClass} />,
           render: () => (
             <AnimeSubscriptionComponent
@@ -19728,6 +20218,7 @@ function AdminPageClient() {
         {
           key: 'netDiskConfig',
           title: '网盘配置',
+          featureKey: 'netDisk',
           icon: <Cloud size={20} className={navIconClass} />,
           render: () => (
             <NetDiskConfigComponent
@@ -19741,6 +20232,7 @@ function AdminPageClient() {
     {
       key: 'aiConfig',
       title: 'AI设定',
+      featureKey: 'ai',
       icon: <Bot size={20} className={navIconClass} />,
       render: () => (
         <AIConfigComponent config={config} refreshConfig={fetchConfig} />
@@ -19749,6 +20241,7 @@ function AdminPageClient() {
     {
       key: 'emailConfig',
       title: '邮件配置',
+      featureKey: 'email',
       icon: <Mail size={20} className={navIconClass} />,
       render: () => (
         <EmailConfigComponent config={config} refreshConfig={fetchConfig} />
@@ -19757,6 +20250,7 @@ function AdminPageClient() {
     {
       key: 'telegramConfig',
       title: 'Telegram Bot',
+      featureKey: 'telegram',
       icon: <Send size={20} className={navIconClass} />,
       render: () => (
         <TelegramConfigComponent config={config} refreshConfig={fetchConfig} />
@@ -19765,6 +20259,7 @@ function AdminPageClient() {
     {
       key: 'categoryConfig',
       title: '分类配置',
+      featureKey: 'category',
       icon: <FolderOpen size={20} className={navIconClass} />,
       render: () => (
         <CategoryConfig config={config} refreshConfig={fetchConfig} />
@@ -19773,6 +20268,7 @@ function AdminPageClient() {
     {
       key: 'customAdFilter',
       title: '自定义去广告',
+      featureKey: 'adFilter',
       icon: (
         <svg
           width='20'
@@ -19794,6 +20290,32 @@ function AdminPageClient() {
       ),
     },
     {
+      key: 'experimental',
+      title: '实验拓展',
+      icon: <FlaskConical size={20} className={navIconClass} />,
+      children: [
+        {
+          key: 'featureServices',
+          title: '功能服务',
+          icon: <Settings size={20} className={navIconClass} />,
+          render: () => (
+            <FeatureServicesConfigComponent
+              config={config}
+              refreshConfig={fetchConfig}
+            />
+          ),
+        },
+        {
+          key: 'lab',
+          title: '实验室',
+          icon: <FlaskConical size={20} className={navIconClass} />,
+          render: () => (
+            <LabConfigComponent config={config} refreshConfig={fetchConfig} />
+          ),
+        },
+      ],
+    },
+    {
       key: 'dataMigration',
       title: '数据迁移',
       ownerOnly: true,
@@ -19802,12 +20324,21 @@ function AdminPageClient() {
     },
   ];
 
+  // 功能服务开关：未设置视为开启（显示）
+  const featureServices = getFeatureServicesFromConfig(config);
+  const isFeatureVisible = (
+    featureKey?: (typeof FEATURE_SERVICE_KEYS)[number]
+  ) => !featureKey || featureServices[featureKey] !== false;
+
   const visibleNavItems = navItems
     .filter((item) => !item.ownerOnly || role === 'owner')
+    .filter((item) => isFeatureVisible(item.featureKey))
     .map((item) => ({
       ...item,
       children: item.children?.filter(
-        (child) => !child.ownerOnly || role === 'owner'
+        (child) =>
+          (!child.ownerOnly || role === 'owner') &&
+          isFeatureVisible(child.featureKey)
       ),
     }));
 
@@ -19824,7 +20355,8 @@ function AdminPageClient() {
   const viewingSourcesItem = visibleNavItems.find(
     (item) => item.key === 'viewingSources'
   );
-  const activeItem = findNavItem(activeKey);
+  // 若当前区块因功能服务开关被隐藏，回退到站点配置，避免出现空白内容区
+  const activeItem = findNavItem(activeKey) || findNavItem('siteConfig');
 
   return (
     <PageLayout activePath='/admin'>
@@ -20088,6 +20620,7 @@ function AdminPageClient() {
                 </svg>
               }
               isExpanded={expandedTabs.musicConfig}
+              hidden={!isFeatureVisible('music')}
               onToggle={() => toggleTab('musicConfig')}
             >
               <MusicConfigComponent
@@ -20105,6 +20638,7 @@ function AdminPageClient() {
                 />
               }
               isExpanded={expandedTabs.suwayomiConfig}
+              hidden={!isFeatureVisible('manga')}
               onToggle={() => toggleTab('suwayomiConfig')}
             >
               <SuwayomiConfigComponent
@@ -20122,6 +20656,7 @@ function AdminPageClient() {
                 />
               }
               isExpanded={expandedTabs.opdsConfig}
+              hidden={!isFeatureVisible('books')}
               onToggle={() => toggleTab('opdsConfig')}
             >
               <OPDSConfigComponent
@@ -20137,6 +20672,7 @@ function AdminPageClient() {
                 <Globe size={20} className='text-gray-600 dark:text-gray-400' />
               }
               isExpanded={expandedTabs.webLive}
+              hidden={!isFeatureVisible('webLive')}
               onToggle={() => toggleTab('webLive')}
             >
               <WebLiveConfig config={config} refreshConfig={fetchConfig} />
@@ -20152,6 +20688,7 @@ function AdminPageClient() {
                 />
               }
               isExpanded={expandedTabs.mediaLibrary}
+              hidden={!isFeatureVisible('mediaLibrary')}
               onToggle={() => toggleTab('mediaLibrary')}
               isParent={true}
             >
@@ -20219,6 +20756,7 @@ function AdminPageClient() {
                     />
                   }
                   isExpanded={expandedTabs.movieRequests}
+                  hidden={!isFeatureVisible('movieRequest')}
                   onToggle={() => toggleTab('movieRequests')}
                 >
                   <MovieRequestsComponent
@@ -20237,6 +20775,7 @@ function AdminPageClient() {
                     />
                   }
                   isExpanded={expandedTabs.animeSubscription}
+                  hidden={!isFeatureVisible('animeSubscription')}
                   onToggle={() => toggleTab('animeSubscription')}
                 >
                   <AnimeSubscriptionComponent
@@ -20254,6 +20793,7 @@ function AdminPageClient() {
                     />
                   }
                   isExpanded={expandedTabs.netDiskConfig}
+                  hidden={!isFeatureVisible('netDisk')}
                   onToggle={() => toggleTab('netDiskConfig')}
                 >
                   <NetDiskConfigComponent
@@ -20271,6 +20811,7 @@ function AdminPageClient() {
                 <Bot size={20} className='text-gray-600 dark:text-gray-400' />
               }
               isExpanded={expandedTabs.aiConfig}
+              hidden={!isFeatureVisible('ai')}
               onToggle={() => toggleTab('aiConfig')}
             >
               <AIConfigComponent config={config} refreshConfig={fetchConfig} />
@@ -20283,6 +20824,7 @@ function AdminPageClient() {
                 <Mail size={20} className='text-gray-600 dark:text-gray-400' />
               }
               isExpanded={expandedTabs.emailConfig}
+              hidden={!isFeatureVisible('email')}
               onToggle={() => toggleTab('emailConfig')}
             >
               <EmailConfigComponent
@@ -20298,6 +20840,7 @@ function AdminPageClient() {
                 <Send size={20} className='text-gray-600 dark:text-gray-400' />
               }
               isExpanded={expandedTabs.telegramConfig}
+              hidden={!isFeatureVisible('telegram')}
               onToggle={() => toggleTab('telegramConfig')}
             >
               <TelegramConfigComponent
@@ -20316,6 +20859,7 @@ function AdminPageClient() {
                 />
               }
               isExpanded={expandedTabs.categoryConfig}
+              hidden={!isFeatureVisible('category')}
               onToggle={() => toggleTab('categoryConfig')}
             >
               <CategoryConfig config={config} refreshConfig={fetchConfig} />
@@ -20341,12 +20885,63 @@ function AdminPageClient() {
                 </svg>
               }
               isExpanded={expandedTabs.customAdFilter}
+              hidden={!isFeatureVisible('adFilter')}
               onToggle={() => toggleTab('customAdFilter')}
             >
               <CustomAdFilterConfig
                 config={config}
                 refreshConfig={fetchConfig}
               />
+            </CollapsibleTab>
+
+            {/* 实验拓展大类 */}
+            <CollapsibleTab
+              title='实验拓展'
+              icon={
+                <FlaskConical
+                  size={20}
+                  className='text-gray-600 dark:text-gray-400'
+                />
+              }
+              isExpanded={expandedTabs.experimental}
+              onToggle={() => toggleTab('experimental')}
+              isParent={true}
+            >
+              <div className='space-y-4'>
+                <CollapsibleTab
+                  title='功能服务'
+                  icon={
+                    <Settings
+                      size={20}
+                      className='text-gray-600 dark:text-gray-400'
+                    />
+                  }
+                  isExpanded={expandedTabs.featureServices}
+                  onToggle={() => toggleTab('featureServices')}
+                >
+                  <FeatureServicesConfigComponent
+                    config={config}
+                    refreshConfig={fetchConfig}
+                  />
+                </CollapsibleTab>
+
+                <CollapsibleTab
+                  title='实验室'
+                  icon={
+                    <FlaskConical
+                      size={20}
+                      className='text-gray-600 dark:text-gray-400'
+                    />
+                  }
+                  isExpanded={expandedTabs.lab}
+                  onToggle={() => toggleTab('lab')}
+                >
+                  <LabConfigComponent
+                    config={config}
+                    refreshConfig={fetchConfig}
+                  />
+                </CollapsibleTab>
+              </div>
             </CollapsibleTab>
 
             {/* 数据迁移标签 - 仅站长可见 */}

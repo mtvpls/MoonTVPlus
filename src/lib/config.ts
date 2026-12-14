@@ -3,6 +3,10 @@
 import { getAdminVideoSourceKeys } from '@/lib/admin-video-sources';
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import { db } from '@/lib/db';
+import {
+  DEFAULT_FEATURE_SERVICES,
+  DEFAULT_LAB_LOCALE,
+} from '@/lib/experimental';
 import { normalizeApiBaseUrl } from '@/lib/url';
 
 import { AdminConfig } from './admin.types';
@@ -370,6 +374,9 @@ async function getInitConfig(
       RegistrationInviteCode: '',
       RegistrationRequireTurnstile: false,
       LoginRequireTurnstile: false,
+      EnableRegistrationEmail: false,
+      EnableEmailLogin: false,
+      EnableForgotPassword: false,
       TurnstileSiteKey: '',
       TurnstileSecretKey: '',
       DefaultUserTags: [],
@@ -398,6 +405,15 @@ async function getInitConfig(
       registrationEnabled: process.env.TELEGRAM_REGISTRATION_ENABLED === 'true',
       notificationsEnabled: process.env.TELEGRAM_NOTIFICATIONS_ENABLED !== 'false',
       defaultNotifications: process.env.TELEGRAM_DEFAULT_NOTIFICATIONS !== 'false',
+    },
+    ExperimentalConfig: {
+      FeatureServices: { ...DEFAULT_FEATURE_SERVICES },
+      Lab: {
+        language: {
+          enabled: false,
+          locale: DEFAULT_LAB_LOCALE,
+        },
+      },
     },
     SpecialSourceApis: Array.isArray(cfgFile.special_source_apis)
       ? cfgFile.special_source_apis
@@ -586,6 +602,9 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
       RegistrationInviteCode: '',
       RegistrationRequireTurnstile: false,
       LoginRequireTurnstile: false,
+      EnableRegistrationEmail: false,
+      EnableEmailLogin: false,
+      EnableForgotPassword: false,
       TurnstileSiteKey: '',
       TurnstileSecretKey: '',
       DefaultUserTags: [],
@@ -645,6 +664,16 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   if (adminConfig.SiteConfig.LoginRequireTurnstile === undefined) {
     adminConfig.SiteConfig.LoginRequireTurnstile = false;
   }
+  // 邮箱相关功能开关：默认关闭
+  if (adminConfig.SiteConfig.EnableRegistrationEmail === undefined) {
+    adminConfig.SiteConfig.EnableRegistrationEmail = false;
+  }
+  if (adminConfig.SiteConfig.EnableEmailLogin === undefined) {
+    adminConfig.SiteConfig.EnableEmailLogin = false;
+  }
+  if (adminConfig.SiteConfig.EnableForgotPassword === undefined) {
+    adminConfig.SiteConfig.EnableForgotPassword = false;
+  }
   if (adminConfig.SiteConfig.TurnstileSiteKey === undefined) {
     adminConfig.SiteConfig.TurnstileSiteKey = '';
   }
@@ -688,6 +717,45 @@ export function configSelfCheck(adminConfig: AdminConfig): AdminConfig {
   if (adminConfig.TelegramConfig.registrationEnabled === undefined) {
     adminConfig.TelegramConfig.registrationEnabled =
       process.env.TELEGRAM_REGISTRATION_ENABLED === 'true';
+  }
+  // 实验拓展配置兜底：老配置缺字段时补齐（功能服务默认全显示，语言实验默认关闭）
+  if (!adminConfig.ExperimentalConfig) {
+    adminConfig.ExperimentalConfig = {
+      FeatureServices: { ...DEFAULT_FEATURE_SERVICES },
+      Lab: {
+        language: { enabled: false, locale: DEFAULT_LAB_LOCALE },
+      },
+    };
+  }
+  if (!adminConfig.ExperimentalConfig.FeatureServices) {
+    adminConfig.ExperimentalConfig.FeatureServices = {
+      ...DEFAULT_FEATURE_SERVICES,
+    };
+  } else {
+    // 逐个功能补齐默认值（未设置视为显示）
+    Object.keys(DEFAULT_FEATURE_SERVICES).forEach((key) => {
+      const featureKey = key as keyof typeof DEFAULT_FEATURE_SERVICES;
+      if (adminConfig.ExperimentalConfig!.FeatureServices![featureKey] === undefined) {
+        adminConfig.ExperimentalConfig!.FeatureServices![featureKey] =
+          DEFAULT_FEATURE_SERVICES[featureKey];
+      }
+    });
+  }
+  if (!adminConfig.ExperimentalConfig.Lab) {
+    adminConfig.ExperimentalConfig.Lab = {};
+  }
+  if (!adminConfig.ExperimentalConfig.Lab.language) {
+    adminConfig.ExperimentalConfig.Lab.language = {
+      enabled: false,
+      locale: DEFAULT_LAB_LOCALE,
+    };
+  } else {
+    if (adminConfig.ExperimentalConfig.Lab.language.enabled === undefined) {
+      adminConfig.ExperimentalConfig.Lab.language.enabled = false;
+    }
+    if (!adminConfig.ExperimentalConfig.Lab.language.locale) {
+      adminConfig.ExperimentalConfig.Lab.language.locale = DEFAULT_LAB_LOCALE;
+    }
   }
   if (adminConfig.SiteConfig.PansouKeywordBlocklist === undefined) {
     adminConfig.SiteConfig.PansouKeywordBlocklist = '';

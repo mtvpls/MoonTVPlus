@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthInfoFromCookie } from '@/lib/auth';
 import { getStorage } from '@/lib/db';
+import { bindUserEmail, unbindUserEmail } from '@/lib/email-account';
 
 export const runtime = 'nodejs';
 
@@ -54,18 +55,31 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { email, emailNotifications } = body;
 
-    // 验证邮箱格式
-    if (email && typeof email === 'string') {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(email)) {
-        return NextResponse.json(
-          { error: '邮箱格式不正确' },
-          { status: 400 }
-        );
-      }
+    // 邮箱修改：保留原有邮件通知绑定能力，同时维护邮箱反向索引
+    // 是否可用于登录 / 找回密码由各自的后台开关控制
+    if (email !== undefined && typeof email !== 'string') {
+      return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 });
+    }
 
-      if (storage.setUserEmail) {
-        await storage.setUserEmail(username, email);
+    if (email !== undefined) {
+      if (email) {
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(email)) {
+          return NextResponse.json(
+            { error: '邮箱格式不正确' },
+            { status: 400 }
+          );
+        }
+        try {
+          await bindUserEmail(username, email);
+        } catch (err) {
+          return NextResponse.json(
+            { error: err instanceof Error ? err.message : '邮箱绑定失败' },
+            { status: 400 }
+          );
+        }
+      } else {
+        await unbindUserEmail(username);
       }
     }
 

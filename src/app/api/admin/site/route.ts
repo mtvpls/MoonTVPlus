@@ -82,6 +82,9 @@ export async function POST(request: NextRequest) {
       RegistrationInviteCode,
       RegistrationRequireTurnstile,
       LoginRequireTurnstile,
+      EnableRegistrationEmail,
+      EnableEmailLogin,
+      EnableForgotPassword,
       TurnstileSiteKey,
       TurnstileSecretKey,
       DefaultUserTags,
@@ -152,6 +155,9 @@ export async function POST(request: NextRequest) {
       RegistrationInviteCode?: string;
       RegistrationRequireTurnstile?: boolean;
       LoginRequireTurnstile?: boolean;
+      EnableRegistrationEmail?: boolean;
+      EnableEmailLogin?: boolean;
+      EnableForgotPassword?: boolean;
       TurnstileSiteKey?: string;
       TurnstileSecretKey?: string;
       DefaultUserTags?: string[];
@@ -251,6 +257,11 @@ export async function POST(request: NextRequest) {
         typeof RegistrationRequireTurnstile !== 'boolean') ||
       (LoginRequireTurnstile !== undefined &&
         typeof LoginRequireTurnstile !== 'boolean') ||
+      (EnableRegistrationEmail !== undefined &&
+        typeof EnableRegistrationEmail !== 'boolean') ||
+      (EnableEmailLogin !== undefined && typeof EnableEmailLogin !== 'boolean') ||
+      (EnableForgotPassword !== undefined &&
+        typeof EnableForgotPassword !== 'boolean') ||
       (TurnstileSiteKey !== undefined &&
         typeof TurnstileSiteKey !== 'string') ||
       (TurnstileSecretKey !== undefined &&
@@ -348,6 +359,9 @@ export async function POST(request: NextRequest) {
       RegistrationInviteCode,
       RegistrationRequireTurnstile,
       LoginRequireTurnstile,
+      EnableRegistrationEmail,
+      EnableEmailLogin,
+      EnableForgotPassword,
       TurnstileSiteKey,
       TurnstileSecretKey,
       DefaultUserTags,
