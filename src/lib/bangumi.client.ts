@@ -212,6 +212,16 @@ async function fetchBangumiJson<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+class BangumiMirrorFetchError extends Error {
+  cause: unknown;
+
+  constructor(cause: unknown) {
+    super('Bangumi 镜像 API 跨域或网络请求失败');
+    this.name = 'BangumiMirrorFetchError';
+    this.cause = cause;
+  }
+}
+
 function normalizeMirrorImages(
   item: { images?: BangumiSubjectData['images'] | null },
   lainBase: URL
@@ -248,6 +258,7 @@ async function fetchBangumiFromSource<T>(
 
   const mirrors = await loadBangumiMirrors();
   let lastError: unknown = new Error('没有可用的 Bangumi 镜像站');
+  let mirrorFetchError: unknown;
 
   for (const mirror of mirrors) {
     try {
@@ -256,9 +267,13 @@ async function fetchBangumiFromSource<T>(
       return data;
     } catch (error) {
       lastError = error;
+      // 浏览器会将 CORS 拒绝和部分网络错误统一表现为 TypeError。
+      // 继续尝试其他镜像；若都失败，再让调用方临时切到本站 API 路由。
+      if (error instanceof TypeError) mirrorFetchError = error;
     }
   }
 
+  if (mirrorFetchError) throw new BangumiMirrorFetchError(mirrorFetchError);
   throw lastError;
 }
 
@@ -272,6 +287,19 @@ async function requestWithFallback<T>(
   try {
     return await fetchBangumiFromSource(primary, path, applyMirrorImages);
   } catch (primaryError) {
+    if (primary === 'sakura' && primaryError instanceof BangumiMirrorFetchError) {
+      try {
+        // 仅 API 临时走本站服务器代理；图片 URL 仍按原有的本地设置处理。
+        return await fetchBangumiFromSource(
+          'server-proxy',
+          path,
+          applyMirrorImages
+        );
+      } catch (serverProxyError) {
+        if (!backup || backup === 'server-proxy') throw serverProxyError;
+      }
+    }
+
     if (!backup) throw primaryError;
 
     try {
