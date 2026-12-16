@@ -46,7 +46,10 @@ import {
   LOCAL_SETTINGS_SYNC_LAST_PULL_KEY,
   type LocalSettingsPayload,
 } from '@/lib/local-settings-sync';
-import { clearBangumiImageFallbackCache } from '@/lib/utils';
+import {
+  clearBangumiImageFallbackCache,
+  notifyBangumiImageSourceChange,
+} from '@/lib/utils';
 import { CURRENT_VERSION } from '@/lib/version';
 import { UpdateStatus } from '@/lib/version_check';
 import { useBangumiProxyScript } from '@/hooks/useBangumiProxyScript';
@@ -1970,6 +1973,7 @@ export const UserMenu: React.FC = () => {
     setAnimeDataSource(value);
     if (typeof window !== 'undefined') {
       localStorage.setItem('animeDataSource', value);
+      notifyBangumiImageSourceChange();
     }
   };
 
@@ -1978,6 +1982,7 @@ export const UserMenu: React.FC = () => {
     setAnimeDataSourceBackup(value);
     if (typeof window !== 'undefined') {
       localStorage.setItem('animeDataSourceBackup', value);
+      notifyBangumiImageSourceChange();
     }
   };
 
@@ -1986,6 +1991,7 @@ export const UserMenu: React.FC = () => {
     setAnimeCustomBaseUrl(value);
     if (typeof window !== 'undefined') {
       localStorage.setItem('animeCustomBaseUrl', value);
+      notifyBangumiImageSourceChange();
     }
   };
 
@@ -1994,6 +2000,7 @@ export const UserMenu: React.FC = () => {
     setAnimeImageBaseUrl(value);
     if (typeof window !== 'undefined') {
       localStorage.setItem('animeImageBaseUrl', value);
+      notifyBangumiImageSourceChange();
     }
   };
 

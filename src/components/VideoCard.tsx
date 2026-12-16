@@ -194,7 +194,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     `)}`;
     }, []);
     const processedPoster =
-      useProcessedImageUrl(actualPoster) ||
+      useProcessedImageUrl(actualPoster, resolvedIsAnime) ||
       (!actualPoster && isNetdiskSource(source) ? netdiskPosterPlaceholder : '');
     const [favorited, setFavorited] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
@@ -1121,7 +1121,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                 <div className='absolute inset-0 flex flex-col items-center justify-center bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400'>
                   <Cloud className='w-10 h-10 opacity-80' />
                 </div>
-              ) : (
+              ) : !displayPoster ? null : (
                 <Image
                   src={displayPoster}
                   alt={actualTitle}
@@ -1173,7 +1173,10 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
                       const failedSrc = img.src;
                       setTimeout(() => {
                         if (!img.isConnected || img.src !== failedSrc) return;
-                        const retryUrl = processImageUrl(actualPoster);
+                        const retryUrl = processImageUrl(
+                          actualPoster,
+                          resolvedIsAnime
+                        );
                         setDisplayPoster(retryUrl);
                         img.src = retryUrl;
                       }, 2000);

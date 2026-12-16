@@ -139,11 +139,20 @@ export function getDoubanImageFallbackUrl(originalUrl: string): string | null {
   return backupUrl;
 }
 
-function isBangumiImageUrl(url: string): boolean {
+export function isBangumiImageUrl(url: string): boolean {
   return getBangumiImagePath(url) !== null;
 }
 
 type AnimeImageSource = 'direct' | 'server-proxy' | 'custom-baseurl' | 'sakura';
+
+export const BANGUMI_IMAGE_SOURCE_CHANGE_EVENT =
+  'bangumi-image-source-change';
+
+export function notifyBangumiImageSourceChange(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(BANGUMI_IMAGE_SOURCE_CHANGE_EVENT));
+  }
+}
 
 const BANGUMI_IMAGE_FALLBACK_UNTIL_KEY = 'bangumiImageFallbackUntil';
 const BANGUMI_IMAGE_FALLBACK_SIGNATURE_KEY = 'bangumiImageFallbackSignature';
@@ -226,6 +235,9 @@ function getBangumiImageBaseUrl(): string {
   );
   return (
     localBaseUrl ||
+    normalizeBaseUrl(
+      (window as any).RUNTIME_CONFIG?.BANGUMI_IMAGE_BASE_URL || ''
+    ) ||
     normalizeBaseUrl(
       (window as any).RUNTIME_CONFIG?.BANGUMI_CUSTOM_IMAGE_BASE_URL || ''
     )
@@ -322,6 +334,8 @@ export async function ensureBangumiImagePrimaryProbed(
 
   const primary = getPrimaryBangumiImageSource();
   const backup = getBackupBangumiImageSource(primary);
+
+  if (primary === 'server-proxy' && !getBangumiImageBaseUrl()) return true;
 
   if (isBangumiImageFallbackActive()) {
     if (backup === 'sakura') await loadBangumiMirrors();
@@ -465,10 +479,13 @@ function buildBangumiImageUrl(
   source: AnimeImageSource
 ): string {
   switch (source) {
-    case 'server-proxy':
+    case 'server-proxy': {
+      const imageBaseUrl = getBangumiImageBaseUrl();
+      if (imageBaseUrl) return `${imageBaseUrl}/${originalUrl}`;
       return `/api/image-proxy?url=${encodeURIComponent(
         originalUrl
       )}&source=bangumi`;
+    }
     case 'custom-baseurl': {
       const imageBaseUrl = getBangumiImageBaseUrl();
       return imageBaseUrl ? `${imageBaseUrl}/${originalUrl}` : originalUrl;
@@ -490,6 +507,7 @@ export function getBangumiImageFallbackUrl(originalUrl: string): string | null {
   }
 
   const primary = getPrimaryBangumiImageSource();
+  if (primary === 'server-proxy' && !getBangumiImageBaseUrl()) return null;
   const backup = getBackupBangumiImageSource(primary);
   if (!backup || (backup === 'sakura' && !getCachedBangumiMirror())) {
     return null;
@@ -549,6 +567,7 @@ export function tryApplyBangumiImageFallback(
   }
 
   const primary = getPrimaryBangumiImageSource();
+  if (primary === 'server-proxy' && !getBangumiImageBaseUrl()) return false;
   if (!getCachedBangumiMirror()) {
     if (primary === 'sakura') return false;
     if (getBackupBangumiImageSource(primary) === 'sakura') {
@@ -581,12 +600,26 @@ export function tryApplyBangumiImageFallback(
 /**
  * 处理图片 URL，根据用户设置使用相应的代理
  */
-export function processImageUrl(originalUrl: string): string {
+export function processImageUrl(
+  originalUrl: string,
+  isAnimeImage = false
+): string {
   if (!originalUrl) return originalUrl;
 
   // 如果已经是代理URL，直接返回
   if (originalUrl.startsWith('/api/image-proxy')) {
     return originalUrl;
+  }
+
+  // 动漫海报也可能来自 AniList 或镜像域名，不能只凭 Bangumi 域名判断。
+  // 当前选择服务器代理且未填写图片地址时，首载和重试都由本站服务器取图。
+  if (
+    (isAnimeImage || isBangumiImageUrl(originalUrl)) &&
+    /^https?:\/\//i.test(originalUrl) &&
+    getPrimaryBangumiImageSource() === 'server-proxy' &&
+    !getBangumiImageBaseUrl()
+  ) {
+    return buildBangumiImageUrl(originalUrl, 'server-proxy');
   }
 
   // 处理 TMDB 图片 URL 替换

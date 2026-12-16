@@ -17,6 +17,7 @@ export async function GET(request: NextRequest) {
     const response = await fetchBangumiFromServer(`/v0/subjects/${id}`, {
       baseUrl: config.SiteConfig.BangumiApiBaseUrl,
       proxy: config.SiteConfig.BangumiProxy,
+      mode: config.SiteConfig.BangumiServerProxyMode,
     });
 
     if (!response.ok) {

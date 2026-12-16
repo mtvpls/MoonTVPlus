@@ -51,6 +51,7 @@ export interface AdminConfig {
       | 'sakura';
     BangumiCustomBaseUrl?: string;
     BangumiCustomImageBaseUrl?: string;
+    BangumiServerProxyMode?: 'direct' | 'custom-baseurl' | 'sakura';
     BangumiApiBaseUrl?: string;
     BangumiImageBaseUrl?: string;
     BangumiProxy?: string;

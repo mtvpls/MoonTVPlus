@@ -88,7 +88,7 @@ const ProxyImage: React.FC<ProxyImageProps> = ({
     <img
       {...props}
       ref={imgRef}
-      src={currentSrc}
+      src={currentSrc || undefined}
       loading={loading}
       decoding={decoding}
       onError={handleError}

@@ -20,6 +20,7 @@ export async function GET(
     const response = await fetchBangumiFromServer(`/v0/subjects/${id}`, {
       baseUrl: config.SiteConfig.BangumiApiBaseUrl,
       proxy: config.SiteConfig.BangumiProxy,
+      mode: config.SiteConfig.BangumiServerProxyMode,
     });
 
     if (!response.ok) {

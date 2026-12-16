@@ -331,6 +331,7 @@ async function getInitConfig(
       // 动漫/Bangumi配置
       BangumiDataSource:
         (process.env.NEXT_PUBLIC_BANGUMI_DATA_SOURCE as any) || 'direct',
+      BangumiServerProxyMode: 'direct',
       BangumiCustomBaseUrl:
         process.env.BANGUMI_CUSTOM_BASE_URL ||
         process.env.NEXT_PUBLIC_BANGUMI_CUSTOM_BASE_URL ||
