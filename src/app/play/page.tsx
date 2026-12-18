@@ -3669,7 +3669,8 @@ function PlayPageClient() {
     /**
      * 测速条目：tvbox 源是「一源一卡 + 卡内多线路」，
      * 多源优选时每个 tvbox 源只测前 TVBOX_BRIDGE_MAX_TEST_LINES 条线路，
-     * 且最多 TVBOX_BRIDGE_MAX_SEARCH_SOURCES 个 tvbox 源参与；单源不限线路数，等待各线路完成测速。
+     * 且最多 TVBOX_BRIDGE_MAX_SEARCH_SOURCES 个 tvbox 源参与；当前源快速优选只取前
+     * TVBOX_BRIDGE_MAX_TEST_LINES 条线路，完整优选仍等待全部线路完成测速。
      */
     const testEntries = (() => {
       const entries: Array<{ source: SearchResult; line?: string }> = [];
@@ -3683,7 +3684,9 @@ function PlayPageClient() {
         if (bridgeSourceCount >= TVBOX_BRIDGE_MAX_SEARCH_SOURCES) return;
         bridgeSourceCount += 1;
         const linesToTest = allCurrentSourceLines
-          ? lines
+          ? quickCurrentSourceLines
+            ? lines.slice(0, TVBOX_BRIDGE_MAX_TEST_LINES)
+            : lines
           : lines.slice(0, TVBOX_BRIDGE_MAX_TEST_LINES);
         linesToTest.forEach((line) => {
           entries.push({ source, line: line.name });
@@ -3865,15 +3868,15 @@ function PlayPageClient() {
     if (!quickCurrentSourceLines) {
       logLinePreference('批量解析开始', { 数量: testEntries.length });
     }
-    const bridgeProbeResults = quickCurrentSourceLines
-      ? new Map()
-      : await probeTVBoxBridgePlaybackLines(testEntries.map(testEpisodeUrl));
-    if (!quickCurrentSourceLines) {
-      logLinePreference('批量解析完成', {
-        解析耗时ms: Math.round(performance.now() - batchParseStartedAt),
-        解析成功数量: Array.from(bridgeProbeResults.values()).filter((result) => result.ok).length,
-      });
-    }
+    const bridgeProbeResults = await probeTVBoxBridgePlaybackLines(
+      testEntries.map(testEpisodeUrl),
+      undefined,
+      quickCurrentSourceLines ? 15000 : undefined
+    );
+    logLinePreference('批量解析完成', {
+      解析耗时ms: Math.round(performance.now() - batchParseStartedAt),
+      解析成功数量: Array.from(bridgeProbeResults.values()).filter((result) => result.ok).length,
+    });
 
     const testSingleSource = async (
       entry: { source: SearchResult; line?: string },
@@ -3934,11 +3937,7 @@ function PlayPageClient() {
             ...testContext,
             已批量解析: !quickCurrentSourceLines,
           });
-          const result = quickCurrentSourceLines
-            ? (await probeTVBoxBridgePlaybackLines([episodeUrl], signal, 15000)).get(
-                episodeUrl
-              )
-            : bridgeProbeResults.get(testEpisodeUrl(entry));
+          const result = bridgeProbeResults.get(testEpisodeUrl(entry));
           if (!result?.ok) {
             return failedResult(result?.unsupported
               ? { hasError: false, unsupported: true, reason: result.reason }
@@ -4007,7 +4006,7 @@ function PlayPageClient() {
     };
 
     const maxConcurrency = allCurrentSourceLines
-      ? 2
+      ? 4
       : Math.max(1, Math.ceil(testEntries.length / 2));
 
     const runAllWithSameConcurrency = async (): Promise<MaybeSourceTestResult[]> => {
