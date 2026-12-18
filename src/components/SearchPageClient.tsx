@@ -201,7 +201,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     if (!query || !eventSourceRef.current || !isLoading) return;
 
     const snapshot = searchResults.concat(pendingResultsRef.current);
-    if (snapshot.length > 20) {
+    if (completedSources > 20) {
+      // 已完成超过 20 个源时，播放页先用临时结果，进入页面后再后台补全。
       setCachedResults(query, snapshot, 'partial');
     }
   };
@@ -210,8 +211,15 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const clearCachedResults = (query: string) => {
     if (typeof window === 'undefined') return;
     try {
-      const cacheKey = getCacheKey(query);
-      sessionStorage.removeItem(cacheKey);
+      const queryText = query.trim();
+      const keys = new Set([
+        getCacheKey(queryText),
+        `search_cache_${queryText}`,
+        `search_cache_${queryText}_special`,
+        `search_cache_${queryText}_private`,
+        `search_cache_${queryText}_special_private`,
+      ]);
+      keys.forEach((cacheKey) => sessionStorage.removeItem(cacheKey));
     } catch (error) {
       console.error('Failed to clear cached results:', error);
     }
@@ -1614,6 +1622,13 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     // 立即设置加载状态，避免显示"未找到相关结果"
     setIsLoading(true);
 
+    // 同一个关键词重复提交时 URL 不会变化，主动刷新状态并清理旧缓存，
+    // 否则 effect 不会重新执行，播放页还可能继续读取上一轮结果。
+    if (activeTab === 'video' && trimmed === searchParams.get('q')?.trim()) {
+      clearCachedResults(trimmed);
+      setForceRefresh(true);
+    }
+
     // 根据当前选项卡执行不同的搜索
     if (activeTab === 'video') {
       // 影视搜索
@@ -1654,6 +1669,14 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     setShowResults(true);
     // 立即设置加载状态，避免显示"未找到相关结果"
     setIsLoading(true);
+
+    if (
+      activeTab === 'video' &&
+      processedSuggestion.trim() === searchParams.get('q')?.trim()
+    ) {
+      clearCachedResults(processedSuggestion);
+      setForceRefresh(true);
+    }
 
     // 根据当前选项卡执行不同的搜索
     if (activeTab === 'video') {

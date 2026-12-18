@@ -3583,10 +3583,6 @@ function PlayPageClient() {
         名称: source.source_name,
       })),
     });
-    if (allCurrentSourceLines && getTVBoxBridgeLines(sources[0]).length <= 1) {
-      logLinePreference('跳过', { 原因: '没有可比较的多条线路' });
-      return sources[0];
-    }
     if (sources.length === 1 && !allCurrentSourceLines && !isTVBoxBridgeSource(sources[0].source)) return sources[0];
 
     type SourceTestResult = {
@@ -3664,6 +3660,11 @@ function PlayPageClient() {
           proxyMode: detail.proxyMode,
         };
       });
+    }
+
+    if (allCurrentSourceLines && getTVBoxBridgeLines(sortedByWeight[0]).length <= 1) {
+      logLinePreference('跳过', { 原因: '没有可比较的多条线路' });
+      return sortedByWeight[0];
     }
 
     /**
@@ -6040,16 +6041,25 @@ function PlayPageClient() {
       }
 
       try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
-        const cached = sessionStorage.getItem(cacheKey);
-        if (!cached) return null;
+        const queryText = query.trim();
+        const specialSuffix = isSpecialSourceContext() ? '_special' : '';
+        const privateOnly = localStorage.getItem('searchPrivateLibraryOnly') === 'true';
+        const suffixes = privateOnly
+          ? [`${specialSuffix}_private`, specialSuffix]
+          : [specialSuffix, `${specialSuffix}_private`];
 
-        const parsed = JSON.parse(cached) as SearchCachePayload;
-        if (
-          (parsed?.status === 'complete' || parsed?.status === 'partial') &&
-          Array.isArray(parsed.results)
-        ) {
-          return parsed;
+        for (const suffix of suffixes) {
+          const cacheKey = `search_cache_${queryText}${suffix}`;
+          const cached = sessionStorage.getItem(cacheKey);
+          if (!cached) continue;
+
+          const parsed = JSON.parse(cached) as SearchCachePayload;
+          if (
+            (parsed?.status === 'complete' || parsed?.status === 'partial') &&
+            Array.isArray(parsed.results)
+          ) {
+            return parsed;
+          }
         }
       } catch (error) {
         console.error('[Play] 读取缓存失败:', error);
@@ -6061,11 +6071,17 @@ function PlayPageClient() {
       if (typeof window === 'undefined' || !query.trim()) return;
 
       try {
-        const cacheKey = `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
+        const queryText = query.trim();
+        const specialSuffix = isSpecialSourceContext() ? '_special' : '';
+        const privateSuffix =
+          localStorage.getItem('searchPrivateLibraryOnly') === 'true'
+            ? '_private'
+            : '';
+        const cacheKey = `search_cache_${queryText}${specialSuffix}${privateSuffix}`;
         const payload: SearchCachePayload = {
           status: 'complete',
           results,
-          query: query.trim(),
+          query: queryText,
           updatedAt: Date.now(),
         };
         sessionStorage.setItem(cacheKey, JSON.stringify(payload));
@@ -6099,6 +6115,35 @@ function PlayPageClient() {
       );
     };
 
+    const requestCompleteSearch = async (
+      query: string,
+      matchTitle?: string
+    ): Promise<SearchResult[]> => {
+      const response = await fetch(
+        appendSpecialSourceParam(
+          `/api/search?q=${encodeURIComponent(query.trim())}${
+            localStorage.getItem('searchPrivateLibraryOnly') === 'true'
+              ? '&privateOnly=1'
+              : ''
+          }`
+        )
+      );
+      if (!response.ok) {
+        throw new Error('搜索失败');
+      }
+
+      const data = await response.json();
+      const allResults = (data.results || []) as SearchResult[];
+
+      writeCompleteSearchCache(query, allResults);
+      setHasCompletedSearchRequest(true);
+      setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
+
+      const results = filterSourcesForCurrentVideo(allResults, matchTitle);
+      setSearchedSources(applyCorrectionsToSources(results));
+      return results;
+    };
+
     const fetchSourcesData = async (
       query: string,
       matchTitle?: string
@@ -6129,25 +6174,26 @@ function PlayPageClient() {
             setSourceSearchLoading(false);
             return cachedResults;
           }
+
+          // 聚合搜索还在流式返回时点击结果，先使用已缓存的结果进入播放页，
+          // 完整搜索放到后台补齐，避免再次阻塞播放页初始化。
+          if (cachedResults.length > 0) {
+            setSourceSearchLoading(false);
+            setBackgroundSourcesLoading(true);
+            void requestCompleteSearch(query, matchTitle)
+              .catch((err) => {
+                console.error('[Play] 后台补全搜索失败:', err);
+                setSourceSearchError(err instanceof Error ? err.message : '搜索失败');
+              })
+              .finally(() => {
+                setBackgroundSourcesLoading(false);
+              });
+            return cachedResults;
+          }
         }
 
-        // 没有缓存或只有 partial 缓存时，重新请求完整搜索结果
-        const response = await fetch(
-          appendSpecialSourceParam(`/api/search?q=${encodeURIComponent(query.trim())}`)
-        );
-        if (!response.ok) {
-          throw new Error('搜索失败');
-        }
-        const data = await response.json();
-        const allResults = (data.results || []) as SearchResult[];
-
-        writeCompleteSearchCache(query, allResults);
-        setHasCompletedSearchRequest(true);
-        setFallbackRecommendations(buildFallbackRecommendations(allResults, query));
-
-        const results = filterSourcesForCurrentVideo(allResults, matchTitle);
-        setSearchedSources(applyCorrectionsToSources(results));
-        return results;
+        // 没有缓存时，请求完整搜索结果并等待。
+        return await requestCompleteSearch(query, matchTitle);
       } catch (err) {
         setSourceSearchError(err instanceof Error ? err.message : '搜索失败');
         // 已经有源列表就保留它（重搜失败时也是）：静默失败，面板上给一行重试提示
@@ -6388,8 +6434,22 @@ function PlayPageClient() {
           s.source.startsWith('script:')
         );
 
-        if (sourcesToTest.length > 0) {
+        if (sourcesToTest.length > 1) {
           detailData = await preferBestSource(sourcesToTest);
+        } else if (sourcesToTest.length === 1) {
+          const onlySource = sourcesToTest[0];
+          if (isTVBoxBridgeSource(onlySource.source)) {
+            // TVBox 单源仍需比较卡内线路；单线路时由优选函数自动跳过测速。
+            setLoadingStage('preferring');
+            setLoadingMessage('⚡ 正在优选当前源的播放线路...');
+            detailData = await preferBestSource(
+              [onlySource],
+              'current-source-lines'
+            );
+          } else {
+            // 只有一个可测速源时没有比较对象，直接使用，避免无意义测速。
+            detailData = onlySource;
+          }
         } else if (excludedSources.length > 0) {
           // 如果只有懒加载详情的源，直接使用第一个
           detailData = excludedSources[0];
