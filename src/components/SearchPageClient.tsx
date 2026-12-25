@@ -112,6 +112,19 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const router = useRouter();
   const searchParams = useSearchParams();
   const submittedSearchQuery = searchParams.get('q')?.trim() || '';
+  const [tvboxOnly, setTvboxOnly] = useState(
+    searchParams.get('tvboxOnly') === '1'
+  );
+  const updateTvboxOnly = (enabled: boolean) => {
+    if (enabled) setPrivateLibraryOnly(false);
+    setTvboxOnly(enabled);
+    if (submittedSearchQuery) setForceRefresh(true);
+  };
+  const updatePrivateLibraryOnly = (enabled: boolean) => {
+    setPrivateLibraryOnly(enabled);
+    if (enabled && tvboxOnly) setTvboxOnly(false);
+    if (submittedSearchQuery) setForceRefresh(true);
+  };
   const currentQueryRef = useRef<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -152,6 +165,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const suffixParts = [
       isSpecialSourceContext() ? 'special' : '',
       privateLibraryOnly ? 'private' : '',
+      tvboxOnly ? 'tvbox' : '',
     ].filter(Boolean);
     const suffix = suffixParts.length > 0 ? `_${suffixParts.join('_')}` : '';
     return `search_cache_${query.trim()}${suffix}`;
@@ -218,6 +232,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         `search_cache_${queryText}_special`,
         `search_cache_${queryText}_private`,
         `search_cache_${queryText}_special_private`,
+        `search_cache_${queryText}_tvbox`,
+        `search_cache_${queryText}_special_tvbox`,
+        `search_cache_${queryText}_private_tvbox`,
+        `search_cache_${queryText}_special_private_tvbox`,
       ]);
       keys.forEach((cacheKey) => sessionStorage.removeItem(cacheKey));
     } catch (error) {
@@ -861,6 +879,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   }, [privateLibraryOnly]);
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('searchTvboxOnly', String(tvboxOnly));
+    }
+  }, [tvboxOnly]);
+
+  useEffect(() => {
     if (!advancedOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
@@ -1144,7 +1168,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         'searchPrivateLibraryOnly'
       );
       // /under 特殊源入口只搜影视源，一律关掉「只搜私人影库」（跳过 localStorage 恢复）
-      if (!isSpecialEntry && savedPrivateLibraryOnly !== null) {
+      if (!isSpecialEntry && !tvboxOnly && savedPrivateLibraryOnly !== null) {
         setPrivateLibraryOnly(savedPrivateLibraryOnly === 'true');
       }
       privateLibraryOnlyLoadedRef.current = true;
@@ -1382,7 +1406,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         // 流式搜索：打开新的流式连接
         const searchUrl = `/api/search/ws?q=${encodeURIComponent(trimmed)}${
           privateLibraryOnly ? '&privateOnly=1' : ''
-        }`;
+        }${tvboxOnly ? '&tvboxOnly=1' : ''}`;
         const es = new EventSource(appendSpecialSourceParam(searchUrl));
         eventSourceRef.current = es;
 
@@ -1490,7 +1514,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         // 传统搜索：使用普通接口
         const searchUrl = `/api/search?q=${encodeURIComponent(trimmed)}${
           privateLibraryOnly ? '&privateOnly=1' : ''
-        }`;
+        }${tvboxOnly ? '&tvboxOnly=1' : ''}`;
         fetch(appendSpecialSourceParam(searchUrl))
           .then((response) => response.json())
           .then((data) => {
@@ -1530,6 +1554,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     converterReady,
     privateLibraryOnlyReady,
     privateLibraryOnly,
+    tvboxOnly,
   ]);
 
   useEffect(() => {
@@ -2020,9 +2045,24 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                             type='checkbox'
                             className='peer sr-only'
                             checked={privateLibraryOnly}
-                            onChange={(e) =>
-                              setPrivateLibraryOnly(e.target.checked)
-                            }
+                            onChange={(e) => updatePrivateLibraryOnly(e.target.checked)}
+                          />
+                          <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
+                          <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
+                        </div>
+                      </label>
+                    )}
+                    {!isSpecialEntry && (
+                      <label className='flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-1 py-2'>
+                        <span className='text-sm text-gray-700 dark:text-gray-300'>
+                          只搜 TVBOX
+                        </span>
+                        <div className='relative'>
+                          <input
+                            type='checkbox'
+                            className='peer sr-only'
+                            checked={tvboxOnly}
+                            onChange={(e) => updateTvboxOnly(e.target.checked)}
                           />
                           <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
                           <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
@@ -2260,8 +2300,25 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                                   className='peer sr-only'
                                   checked={privateLibraryOnly}
                                   onChange={(e) =>
-                                    setPrivateLibraryOnly(e.target.checked)
+                                    updatePrivateLibraryOnly(e.target.checked)
                                   }
+                                />
+                                <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
+                                <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>
+                              </div>
+                            </label>
+                          )}
+                          {!isSpecialEntry && (
+                            <label className='flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-1 py-2'>
+                              <span className='text-sm text-gray-700 dark:text-gray-300'>
+                                只搜 TVBOX
+                              </span>
+                              <div className='relative'>
+                                <input
+                                  type='checkbox'
+                                  className='peer sr-only'
+                                  checked={tvboxOnly}
+                                  onChange={(e) => updateTvboxOnly(e.target.checked)}
                                 />
                                 <div className='h-5 w-9 rounded-full bg-gray-300 transition-colors peer-checked:bg-green-500 dark:bg-gray-600'></div>
                                 <div className='absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-4'></div>

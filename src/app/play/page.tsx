@@ -6043,10 +6043,13 @@ function PlayPageClient() {
       try {
         const queryText = query.trim();
         const specialSuffix = isSpecialSourceContext() ? '_special' : '';
+        const tvboxOnly = localStorage.getItem('searchTvboxOnly') === 'true';
         const privateOnly = localStorage.getItem('searchPrivateLibraryOnly') === 'true';
-        const suffixes = privateOnly
-          ? [`${specialSuffix}_private`, specialSuffix]
-          : [specialSuffix, `${specialSuffix}_private`];
+        const suffixes = tvboxOnly
+          ? [`${specialSuffix}_tvbox`]
+          : privateOnly
+            ? [`${specialSuffix}_private`, specialSuffix]
+            : [specialSuffix, `${specialSuffix}_private`];
 
         for (const suffix of suffixes) {
           const cacheKey = `search_cache_${queryText}${suffix}`;
@@ -6073,11 +6076,13 @@ function PlayPageClient() {
       try {
         const queryText = query.trim();
         const specialSuffix = isSpecialSourceContext() ? '_special' : '';
-        const privateSuffix =
-          localStorage.getItem('searchPrivateLibraryOnly') === 'true'
-            ? '_private'
-            : '';
-        const cacheKey = `search_cache_${queryText}${specialSuffix}${privateSuffix}`;
+        const modeSuffix =
+          localStorage.getItem('searchTvboxOnly') === 'true'
+            ? '_tvbox'
+            : localStorage.getItem('searchPrivateLibraryOnly') === 'true'
+              ? '_private'
+              : '';
+        const cacheKey = `search_cache_${queryText}${specialSuffix}${modeSuffix}`;
         const payload: SearchCachePayload = {
           status: 'complete',
           results,
