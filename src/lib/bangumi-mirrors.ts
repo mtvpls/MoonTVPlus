@@ -9,9 +9,9 @@ export interface BangumiMirror {
 }
 
 export const BANGUMI_FALLBACK_MIRROR = {
-  apiUrl: 'https://api.gumiban.cfd',
-  lainUrl: 'https://lain.gumiban.cfd',
-  siteUrl: 'https://gumiban.cfd',
+  apiUrl: 'https://api.agm.lat',
+  lainUrl: 'https://lain.agm.lat',
+  siteUrl: 'https://agm.lat',
 } satisfies BangumiMirror;
 
 export interface BangumiMirrorDirectory {
