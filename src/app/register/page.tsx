@@ -319,7 +319,7 @@ function RegisterPageClient() {
             </button>
           </div>
         ) : (
-        <form onSubmit={handleSubmit} className='space-y-6'>
+        <form onSubmit={handleSubmit} className='space-y-5'>
           <div>
             <label htmlFor='username' className='sr-only'>
               用户名
