@@ -399,3 +399,106 @@ export function getBatchMangaUpdateEmailTemplate(
     </html>
   `;
 }
+
+/**
+ * 邮箱动态验证码邮件模板（用于找回密码）
+ */
+export function getVerificationCodeEmailTemplate(options: {
+  code: string;
+  siteName?: string;
+  purpose?: string;
+  expiryMinutes?: number;
+}): string {
+  const {
+    code,
+    siteName = 'MoonTVPlus',
+    purpose = '找回密码',
+    expiryMinutes = 10,
+  } = options;
+
+  return `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <style>
+        body {
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+          line-height: 1.6;
+          margin: 0;
+          padding: 0;
+          background-color: #f5f5f5;
+        }
+        .container {
+          max-width: 600px;
+          margin: 20px auto;
+          background: white;
+          border-radius: 10px;
+          overflow: hidden;
+          box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .header {
+          padding: 30px 20px;
+          text-align: center;
+          border-bottom: 2px solid #f0f0f0;
+        }
+        .header h1 {
+          margin: 0;
+          font-size: 22px;
+          font-weight: 600;
+          color: #333;
+        }
+        .content {
+          padding: 30px 20px;
+          color: #333;
+        }
+        .code-box {
+          margin: 24px 0;
+          padding: 18px;
+          background: #f3f4f6;
+          border-radius: 8px;
+          text-align: center;
+        }
+        .code {
+          font-size: 34px;
+          font-weight: 700;
+          letter-spacing: 8px;
+          color: #16a34a;
+          font-family: 'Courier New', Courier, monospace;
+        }
+        .tip {
+          color: #666;
+          font-size: 14px;
+        }
+        .footer {
+          padding: 20px;
+          text-align: center;
+          color: #999;
+          font-size: 12px;
+          border-top: 1px solid #eee;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h1>🔐 ${purpose}验证码</h1>
+        </div>
+        <div class="content">
+          <p>您好，</p>
+          <p>您正在进行 <strong>${purpose}</strong> 操作，请使用以下动态验证码：</p>
+          <div class="code-box">
+            <div class="code">${code}</div>
+          </div>
+          <p class="tip">验证码有效期为 <strong>${expiryMinutes} 分钟</strong>，且仅可使用一次。</p>
+          <p class="tip">如非本人操作，请忽略此邮件，您的账号密码不会被修改。</p>
+        </div>
+        <div class="footer">
+          <p>此邮件由 ${siteName} 自动发送，请勿回复</p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+}

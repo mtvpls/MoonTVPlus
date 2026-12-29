@@ -3,6 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
+import {
+  bindUserEmail,
+  isEmailBound,
+  isValidEmail,
+  normalizeEmail,
+} from '@/lib/email-account';
 import { lockManager } from '@/lib/lock';
 import {
   createTelegramBindSession,
@@ -65,7 +71,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { username, password, inviteCode, turnstileToken } = await req.json();
+    const { username, password, inviteCode, turnstileToken, email } = await req.json();
 
     // 验证输入
     if (!username || typeof username !== 'string') {
@@ -92,6 +98,28 @@ export async function POST(req: NextRequest) {
         { error: '密码长度至少为6位' },
         { status: 400 }
       );
+    }
+
+    // 邮箱关联为可选功能：仅在后台开启且邮件服务已配置时生效
+    const wantsEmail = email !== undefined && email !== null && email !== '';
+    let normalizedEmail: string | null = null;
+    if (wantsEmail) {
+      if (!siteConfig.EnableRegistrationEmail || !config.EmailConfig?.enabled) {
+        return NextResponse.json(
+          { error: '注册邮箱功能未开启' },
+          { status: 403 }
+        );
+      }
+      if (typeof email !== 'string' || !isValidEmail(email)) {
+        return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 });
+      }
+      normalizedEmail = normalizeEmail(email);
+      if (await isEmailBound(normalizedEmail)) {
+        return NextResponse.json(
+          { error: '该邮箱已被其他账号绑定' },
+          { status: 409 }
+        );
+      }
     }
 
     // 检查是否与站长同名
@@ -175,6 +203,20 @@ export async function POST(req: NextRequest) {
           : undefined;
 
         await db.createUserV2(username, password, 'user', defaultTags);
+
+        // 绑定可选邮箱；失败时回滚用户，避免留下无邮箱的半成品账号
+        if (normalizedEmail) {
+          try {
+            await bindUserEmail(username, normalizedEmail);
+          } catch (bindError) {
+            console.error('绑定注册邮箱失败', bindError);
+            await db.deleteUserV2(username).catch((cleanupError) => {
+              console.error('回滚用户失败', cleanupError);
+            });
+            const message = bindError instanceof Error ? bindError.message : '绑定邮箱失败';
+            return NextResponse.json({ error: message }, { status: 400 });
+          }
+        }
 
         const telegramConfig = await getTelegramConfig();
         if (telegramConfig.enabled && telegramConfig.bindingEnabled && telegramConfig.botToken) {

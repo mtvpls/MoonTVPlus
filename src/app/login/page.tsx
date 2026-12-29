@@ -2,7 +2,7 @@
 
 'use client';
 
-import { AlertCircle, CheckCircle, Eye, EyeOff, Send, User, Lock } from 'lucide-react';
+import { AlertCircle, CheckCircle, Eye, EyeOff, Lock,Send, User } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 
@@ -111,6 +111,17 @@ function LoginPageClient() {
   const [telegramLoginEnabled, setTelegramLoginEnabled] = useState(false);
   const [telegramLoginLoading, setTelegramLoginLoading] = useState(false);
   const [telegramLoginHint, setTelegramLoginHint] = useState<string | null>(null);
+  // 找回密码弹窗状态
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'email' | 'reset'>('email');
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotCode, setForgotCode] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotMessage, setForgotMessage] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const { siteName } = useSite();
 
@@ -150,6 +161,8 @@ function LoginPageClient() {
         LoginRequireTurnstile: runtimeConfig?.LOGIN_REQUIRE_TURNSTILE || false,
         TurnstileSiteKey: runtimeConfig?.TURNSTILE_SITE_KEY || '',
         EnableRegistration: runtimeConfig?.ENABLE_REGISTRATION || false,
+        EnableEmailLogin: runtimeConfig?.ENABLE_EMAIL_LOGIN || false,
+        EnableForgotPassword: runtimeConfig?.ENABLE_FORGOT_PASSWORD || false,
         EnableOIDCLogin: runtimeConfig?.ENABLE_OIDC_LOGIN || false,
         OIDCButtonText: runtimeConfig?.OIDC_BUTTON_TEXT || '',
       });
@@ -174,6 +187,15 @@ function LoginPageClient() {
       }
     }
   }, []);
+
+  // 找回密码验证码重发倒计时
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((value) => Math.max(0, value - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   // 加载Cloudflare Turnstile脚本
   useEffect(() => {
@@ -212,6 +234,91 @@ function LoginPageClient() {
       setTurnstileWidgetId(widgetId);
     }
   }, [turnstileLoaded, siteConfig]);
+
+  const openForgotPassword = () => {
+    setError(null);
+    setForgotStep('email');
+    setForgotEmail(shouldAskUsername ? username : '');
+    setForgotCode('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    setForgotError(null);
+    setForgotMessage(null);
+    setResendCooldown(0);
+    setShowForgotPassword(true);
+  };
+
+  const handleSendResetCode = async () => {
+    setForgotError(null);
+    setForgotMessage(null);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
+      setForgotError('请输入正确的邮箱地址');
+      return;
+    }
+
+    try {
+      setForgotLoading(true);
+      const res = await fetch('/api/auth/forgot-password/send-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotEmail.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setForgotError(data.error || '验证码发送失败');
+        return;
+      }
+      setForgotMessage(data.message || '验证码已发送，请查收邮件');
+      setForgotStep('reset');
+      setResendCooldown(60);
+    } catch {
+      setForgotError('网络错误，请稍后重试');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setForgotError(null);
+    if (!/^\d{6}$/.test(forgotCode.trim())) {
+      setForgotError('请输入 6 位数字验证码');
+      return;
+    }
+    if (forgotNewPassword.length < 6) {
+      setForgotError('新密码长度至少为 6 位');
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setForgotError('两次输入的新密码不一致');
+      return;
+    }
+
+    try {
+      setForgotLoading(true);
+      const res = await fetch('/api/auth/forgot-password/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: forgotEmail.trim(),
+          code: forgotCode.trim(),
+          newPassword: forgotNewPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setForgotError(data.error || '密码重置失败');
+        return;
+      }
+      setShowForgotPassword(false);
+      setPassword('');
+      setError('密码已重置，请使用新密码登录');
+    } catch {
+      setForgotError('网络错误，请稍后重试');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -368,7 +475,7 @@ function LoginPageClient() {
                   type='text'
                   autoComplete='username'
                   className='block w-full rounded-lg border-0 py-3 pl-10 pr-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-white/60 dark:ring-white/20 placeholder:text-gray-500 dark:placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white/60 dark:bg-zinc-800/60'
-                  placeholder='输入用户名'
+                  placeholder={siteConfig?.EnableEmailLogin ? '输入用户名或邮箱' : '输入用户名'}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                 />
@@ -417,20 +524,31 @@ function LoginPageClient() {
           )}
 
           {/* 记住密码复选框 */}
-          <div className='flex items-center'>
-            <input
-              id='remember-password'
-              type='checkbox'
-              className='h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500 dark:border-gray-600 dark:bg-gray-700'
-              checked={rememberPassword}
-              onChange={(e) => setRememberPassword(e.target.checked)}
-            />
-            <label
-              htmlFor='remember-password'
-              className='ml-2 block text-sm text-gray-700 dark:text-gray-300'
-            >
-              记住密码
-            </label>
+          <div className='flex items-center justify-between'>
+            <div className='flex items-center'>
+              <input
+                id='remember-password'
+                type='checkbox'
+                className='h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500 dark:border-gray-600 dark:bg-gray-700'
+                checked={rememberPassword}
+                onChange={(e) => setRememberPassword(e.target.checked)}
+              />
+              <label
+                htmlFor='remember-password'
+                className='ml-2 block text-sm text-gray-700 dark:text-gray-300'
+              >
+                记住密码
+              </label>
+            </div>
+            {shouldAskUsername && siteConfig?.EnableForgotPassword && (
+              <button
+                type='button'
+                onClick={openForgotPassword}
+                className='text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors'
+              >
+                忘记密码？
+              </button>
+            )}
           </div>
 
           {/* 登录按钮 */}
@@ -505,6 +623,110 @@ function LoginPageClient() {
           </div>
         )}
       </div>
+
+      {/* 找回密码弹窗 */}
+      {showForgotPassword && (
+        <div className='fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/50'>
+          <div className='w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 shadow-2xl p-8 border border-gray-200 dark:border-zinc-700'>
+            <div className='flex items-center justify-between mb-6'>
+              <h2 className='text-xl font-bold text-gray-900 dark:text-gray-100'>
+                找回密码
+              </h2>
+              <button
+                type='button'
+                onClick={() => setShowForgotPassword(false)}
+                className='text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-2xl leading-none'
+                aria-label='关闭'
+              >
+                ×
+              </button>
+            </div>
+
+            {forgotStep === 'email' ? (
+              <div className='space-y-4'>
+                <p className='text-sm text-gray-600 dark:text-gray-400'>
+                  请输入账号绑定的邮箱，我们将发送 6 位动态验证码。
+                </p>
+                <input
+                  type='email'
+                  autoComplete='email'
+                  placeholder='输入绑定邮箱'
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  className='block w-full rounded-lg border-0 py-3 px-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-gray-300 dark:ring-zinc-600 placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white dark:bg-zinc-800'
+                />
+                {forgotError && (
+                  <p className='text-sm text-red-600 dark:text-red-400'>{forgotError}</p>
+                )}
+                <button
+                  type='button'
+                  disabled={forgotLoading || !forgotEmail.trim()}
+                  onClick={handleSendResetCode}
+                  className='inline-flex w-full justify-center rounded-lg bg-green-600 py-3 text-base font-semibold text-white shadow-lg transition-all hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                >
+                  {forgotLoading ? '发送中...' : '获取验证码'}
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleResetPassword} className='space-y-4'>
+                <p className='text-sm text-gray-600 dark:text-gray-400'>
+                  {forgotMessage || '验证码已发送，请查收邮件'}（邮箱：{forgotEmail}）
+                </p>
+                <input
+                  type='text'
+                  inputMode='numeric'
+                  maxLength={6}
+                  placeholder='6 位邮箱验证码'
+                  value={forgotCode}
+                  onChange={(e) => setForgotCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className='block w-full rounded-lg border-0 py-3 px-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-gray-300 dark:ring-zinc-600 placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white dark:bg-zinc-800'
+                />
+                <button
+                  type='button'
+                  disabled={forgotLoading || resendCooldown > 0}
+                  onClick={handleSendResetCode}
+                  className='text-sm text-green-600 dark:text-green-400 hover:text-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                >
+                  {resendCooldown > 0 ? `${resendCooldown} 秒后可重发` : '重新发送验证码'}
+                </button>
+                <input
+                  type='password'
+                  autoComplete='new-password'
+                  placeholder='新密码（至少 6 位）'
+                  value={forgotNewPassword}
+                  onChange={(e) => setForgotNewPassword(e.target.value)}
+                  className='block w-full rounded-lg border-0 py-3 px-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-gray-300 dark:ring-zinc-600 placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white dark:bg-zinc-800'
+                />
+                <input
+                  type='password'
+                  autoComplete='new-password'
+                  placeholder='再次输入新密码'
+                  value={forgotConfirmPassword}
+                  onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                  className='block w-full rounded-lg border-0 py-3 px-4 text-gray-900 dark:text-gray-100 shadow-sm ring-1 ring-gray-300 dark:ring-zinc-600 placeholder:text-gray-400 focus:ring-2 focus:ring-green-500 focus:outline-none sm:text-base bg-white dark:bg-zinc-800'
+                />
+                {forgotError && (
+                  <p className='text-sm text-red-600 dark:text-red-400'>{forgotError}</p>
+                )}
+                <button
+                  type='submit'
+                  disabled={forgotLoading || !forgotCode || !forgotNewPassword || !forgotConfirmPassword}
+                  className='inline-flex w-full justify-center rounded-lg bg-green-600 py-3 text-base font-semibold text-white shadow-lg transition-all hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50'
+                >
+                  {forgotLoading ? '重置中...' : '确认重置密码'}
+                </button>
+                <button
+                  type='button'
+                  onClick={() => setForgotStep('email')}
+                  className='w-full text-center text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+                >
+                  更换邮箱
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 版本信息显示 */}
       <VersionDisplay />
