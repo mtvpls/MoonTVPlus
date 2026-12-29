@@ -118,7 +118,7 @@ import {
   setRecommendationCache,
 } from '@/lib/recommendations/cache';
 import { getIndexedDBVideoPlaybackUrl } from '@/lib/indexeddb-video-cache';
-import { withPlaybackProbeTimeout } from '@/lib/playback-probe.client';
+import { firstPlayableCandidate } from '@/lib/playback-probe.client';
 import {
   convertSubtitleFileToVttObjectUrl,
   CUSTOM_SUBTITLE_ACCEPT,
@@ -6988,6 +6988,7 @@ function PlayPageClient() {
 
     // Share the panel's episode-specific evidence and rank each alternate
     // line independently. Only unverified candidates need a first-frame check.
+    const checkedUrls = new Set<string>();
     const probeEpisode = async (candidate: SearchResult, probeSignal: AbortSignal) => {
       const episodeUrl = candidate.episodes[episodeIndex];
       const playback = isLazyEpisodePlaybackUrl(episodeUrl)
@@ -7011,6 +7012,9 @@ function PlayPageClient() {
           sourceType = 'native';
         }
       }
+      const mediaKey = JSON.stringify([sourceType, url, customAdFilterCodeRef.current ? candidate.source : '']);
+      if (checkedUrls.has(mediaKey)) return;
+      checkedUrls.add(mediaKey);
       const frame = await probeMedia({
         url, sourceType, firstFrameOnly: true,
         deadline: performance.now() + TVBOX_LINE_PROBE_TIMEOUT_MS,
@@ -7029,31 +7033,33 @@ function PlayPageClient() {
       return { playback };
     };
 
+    const takeNext = () => {
+      const results = probes.snapshot();
+      queue.sort((a, b) => compareProbeResults(
+        results.get(sourceProbeKey(a)), results.get(sourceProbeKey(b)), rate
+      ) || (b.weight ?? 0) - (a.weight ?? 0));
+      return queue.shift();
+    };
+
     try {
-      while (queue.length && !signal.aborted) {
-        const results = probes.snapshot();
-        queue.sort((a, b) => compareProbeResults(
-          results.get(sourceProbeKey(a)), results.get(sourceProbeKey(b)), rate
-        ) || (b.weight ?? 0) - (a.weight ?? 0));
-        const candidate = queue.shift()!;
+      const winner = await firstPlayableCandidate(signal, takeNext, async (candidate, next) => {
         if (!candidate.episodes?.length) {
-          const loaded = await withPlaybackProbeTimeout(signal,
-            next => loadSourceChangeDetail(candidate, next), TVBOX_LINE_PROBE_TIMEOUT_MS
-          ).catch(() => undefined);
-          if (loaded && (loaded.episodes?.length || getTVBoxBridgeLines(loaded).length)) {
+          const loaded = await loadSourceChangeDetail(candidate, next);
+          if (!next.aborted && (loaded.episodes?.length || getTVBoxBridgeLines(loaded).length)) {
             seen.delete(sourceProbeKey(candidate));
             addLines(loaded);
           }
-          continue;
+          return;
         }
-        const checked = await withPlaybackProbeTimeout(signal,
-          next => probeEpisode(candidate, next), TVBOX_LINE_PROBE_TIMEOUT_MS
-        ).catch(() => undefined);
-        if (signal.aborted || episodeIndex !== currentEpisodeIndexRef.current) return;
-        if (!checked) continue;
+        const checked = await probeEpisode(candidate, next);
+        return checked && { candidate, playback: checked.playback };
+      });
+      if (signal.aborted || episodeIndex !== currentEpisodeIndexRef.current) return;
+      if (winner) {
+        const { candidate, playback } = winner;
         await handleSourceChange(
           candidate.source, candidate.id, candidate.title, candidate.activeLine, candidate,
-          { playback: checked.playback, signal, episode: episodeIndex }
+          { playback, signal, episode: episodeIndex }
         );
         return;
       }
