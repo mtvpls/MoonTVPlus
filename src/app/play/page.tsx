@@ -132,6 +132,7 @@ import { type AnimeSourceIdentity, createPlaySourceMatcher, matchesAnimeSource, 
 import { createEpisodeProbeStore } from '@/lib/episode-probes';
 import { compareProbeResults, probeSpeedKBps, probeTier, sourceProbeKey } from '@/lib/source-probe-order';
 import { observePlaybackQuality } from '@/lib/playback-quality.client';
+import { filteredBridgeVod, isBridgeStream } from '@/lib/native-bridge-hls.client';
 import { playbackBandwidthRatio, recordPlayingFragment } from '@/lib/playback-bandwidth';
 import { collectQuickSamples, type SampleMedia } from '@/lib/quick-source-preference';
 import { probeMedia, qualityFromWidth, webProbeSourceType, UnsupportedMediaProbeError } from '@/lib/media-probe.client';
@@ -707,6 +708,7 @@ function PlayPageClient() {
   }, [externalPlayerAdBlock]);
 
   // 自定义去广告代码（从服务器获取并缓存）
+  const nativeBridgeRequest = useRef<AbortController | null>(null);
   const customAdFilterCodeRef = useRef<string>('');
 
   // 初始化时获取自定义去广告代码（缓存/版本校验都在 lib/hls-ad-filter.client 里）
@@ -5085,6 +5087,10 @@ function PlayPageClient() {
         url.includes('/api/proxy-m3u8') ||
         url.includes('/api/proxy/vod/m3u8'));
 
+    // Do not start the unfiltered bridge while the custom HLS handler is pending.
+    if (isHlsLikeSource && !isHlsJsActive && blockAdEnabledRef.current &&
+        isTVBoxBridgeSource(currentSourceRef.current) && isBridgeStream(url) &&
+        video.getAttribute('src') !== url) return;
     if (isSafari && isHlsJsActive && isHlsLikeSource) {
       // HLS 由 hls.js 接管时，不能再给 <video> 塞原始 m3u8 source，
       // 否则 Safari 可能切回原生 HLS，和 MSE/hls.js 抢同一个播放器。
@@ -5255,6 +5261,8 @@ function PlayPageClient() {
 
   // 清理播放器资源的统一函数
   const cleanupPlayer = () => {
+    nativeBridgeRequest.current?.abort();
+    nativeBridgeRequest.current = null;
     revokeCustomSubtitle();
     // 位图字幕渲染器可能独立于 customSubtitle 存在（源字幕切换路径），兜底销毁
     clearBitsubSubtitle();
@@ -8458,6 +8466,8 @@ function PlayPageClient() {
       !needsHarmonyHlsModeReinit &&
       !needsNetdiskHlsModeReinit
     ) {
+      nativeBridgeRequest.current?.abort();
+      nativeBridgeRequest.current = null;
       // 显式设置类型，确保代理 URL 能被 HLS.js 正确处理
       const videoType = getVideoType(videoUrl);
       if (videoType) {
@@ -8807,6 +8817,32 @@ function PlayPageClient() {
               const shouldUseCustomLoader = blockAdEnabledRef.current;
               if (isTVBoxBridgeSource(currentSourceRef.current) && supportsNativeHls && !Hls.isSupported()) {
                 delete video.hls;
+                if (shouldUseCustomLoader && isBridgeStream(url)) {
+                  nativeBridgeRequest.current?.abort();
+                  const controller = new AbortController();
+                  nativeBridgeRequest.current = controller;
+                  const { signal } = controller;
+                  const attach = (target: string) => {
+                    if (signal.aborted || artPlayerRef.current?.video !== video) return;
+                    video.src = target;
+                    ensureVideoSource(video, target);
+                    video.load();
+                  };
+                  void filteredBridgeVod(url, currentSourceRef.current, customAdFilterCodeRef.current, signal)
+                    .then(target => {
+                      if (signal.aborted || artPlayerRef.current?.video !== video) return;
+                      if (target !== url) {
+                        // Some native players reject data playlists. Retry the bridge once.
+                        video.addEventListener('error', event => {
+                          if (signal.aborted || video.src !== target) return;
+                          event.stopImmediatePropagation();
+                          attach(url);
+                        }, { capture: true, once: true, signal });
+                      }
+                      attach(target);
+                    });
+                  return;
+                }
                 const nativeUrl = buildNativeHlsPlaybackUrl(url, currentSourceRef.current, shouldUseCustomLoader);
                 video.src = nativeUrl;
                 ensureVideoSource(video, nativeUrl);

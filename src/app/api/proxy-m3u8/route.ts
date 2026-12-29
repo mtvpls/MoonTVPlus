@@ -282,38 +282,22 @@ function resolveM3u8Links(
 
   // 解析基础URL
   const base = new URL(baseUrl);
-  const baseDir = base.href.substring(0, base.href.lastIndexOf('/') + 1);
 
   let isNextLineUrl = false;
 
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
+    const line = lines[i];
 
-    // 处理 EXT-X-KEY 标签中的 URI
-    if (line.startsWith('#EXT-X-KEY:')) {
-      // 提取 URI 部分
-      const uriMatch = line.match(/URI="([^"]+)"/);
-      if (uriMatch && uriMatch[1]) {
-        let keyUri = uriMatch[1];
-
-        // 转换为绝对路径
-        if (!keyUri.startsWith('http://') && !keyUri.startsWith('https://')) {
-          if (keyUri.startsWith('/')) {
-            keyUri = `${base.protocol}//${base.host}${keyUri}`;
-          } else {
-            keyUri = new URL(keyUri, baseDir).href;
-          }
-        }
-
-        // 直链/全量代理模式：通过代理访问密钥，避免 CORS 问题
-        if (source === 'directplay' || proxySegments) {
-          keyUri = `${proxyOrigin}/api/proxy/vod/segment?url=${encodeURIComponent(keyUri)}&source=${encodeURIComponent(source)}`;
-        }
-
-        // 替换原来的 URI
-        line = line.replace(/URI="[^"]+"/, `URI="${keyUri}"`);
-      }
-      resolvedLines.push(line);
+    // fMP4 初始化段与密钥都相对原始清单定位，保留 BYTERANGE 等其他属性。
+    if (/^#EXT-X-(KEY|MAP):/.test(line)) {
+      resolvedLines.push(line.replace(/\bURI="([^"]+)"/, (_, uri: string) => {
+        const absolute = new URL(uri, base);
+        if (!/^https?:$/.test(absolute.protocol)) return _;
+        const target = source === 'directplay' || proxySegments
+          ? `${proxyOrigin}/api/proxy/vod/segment?url=${encodeURIComponent(absolute.href)}&source=${encodeURIComponent(source)}`
+          : absolute.href;
+        return `URI="${target}"`;
+      }));
       continue;
     }
 
@@ -334,18 +318,7 @@ function resolveM3u8Links(
     }
 
     // 处理 URL 行
-    let url = line.trim();
-
-    // 1. 先转换为绝对 URL
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      if (url.startsWith('/')) {
-        // 以 / 开头，相对于域名根目录
-        url = `${base.protocol}//${base.host}${url}`;
-      } else {
-        // 相对于当前目录
-        url = new URL(url, baseDir).href;
-      }
-    }
+    let url = new URL(line.trim(), base).href;
 
     // 2. 检查是否是子 m3u8，如果是，转换为代理链接
     const isM3u8 = url.includes('.m3u8') || isNextLineUrl;
