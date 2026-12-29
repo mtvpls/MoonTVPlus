@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
+import { fetchProxyMedia } from '@/lib/server/fetch-proxy-media';
 
 export const runtime = 'nodejs';
 
@@ -40,14 +40,6 @@ export async function GET(request: NextRequest) {
     }
 
     const DIRECT_PLAY_SOURCE = 'directplay';
-    // 安全校验：防 SSRF / 域名重绑定，只允许合法的公网 URL。对所有经过 proxy-m3u8 的请求强制校验，不仅限于 directplay
-    const isSafeUrl = await validateProxyUrlServerSide(m3u8Url);
-    if (!isSafeUrl) {
-      return NextResponse.json(
-        { error: 'Proxy request to local or invalid network is forbidden' },
-        { status: 403 }
-      );
-    }
 
     // 获取当前请求的 origin
     // 优先级：SITE_BASE 环境变量 > 从请求头构建
@@ -76,18 +68,15 @@ export async function GET(request: NextRequest) {
     }
 
     // 获取原始 m3u8 内容
-    const m3u8UrlObj = new URL(m3u8Url);
-    const response = await fetch(m3u8Url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': '*/*',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'Accept-Encoding': 'gzip, deflate, br',
-        'Referer': `${m3u8UrlObj.protocol}//${m3u8UrlObj.host}/`,
-      },
-    });
-
+    const response = await fetchProxyMedia(m3u8Url, request.signal, 'playlist');
+    if (!response) {
+      return NextResponse.json(
+        { error: 'Proxy request to local or invalid network is forbidden' },
+        { status: 403 }
+      );
+    }
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
       return NextResponse.json(
         { error: '获取 m3u8 文件失败' },
         { status: response.status }
@@ -178,7 +167,7 @@ export async function GET(request: NextRequest) {
     // 处理 m3u8 中的相对链接
     m3u8Content = resolveM3u8Links(
       m3u8Content,
-      m3u8Url,
+      response.url || m3u8Url,
       source,
       origin,
       token || '',

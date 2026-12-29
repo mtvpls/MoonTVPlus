@@ -3,7 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
+import { fetchProxyMedia } from '@/lib/server/fetch-proxy-media';
 import { buildProxyStreamHeaders } from '@/lib/server/proxy-headers';
 
 export const runtime = 'nodejs';
@@ -43,21 +43,10 @@ export async function GET(request: Request) {
 
   try {
     // URLSearchParams 已解码外层参数。保留源站签名和路径里的 %26、%2F 等编码。
-    // 安全校验：防 SSRF 拦截请求内网或非法 URL (强制检查所有代理请求)
-    const isSafeUrl = await validateProxyUrlServerSide(url);
-    if (!isSafeUrl) {
+    response = await fetchProxyMedia(url, request.signal, 'segment', request.headers.get('range'));
+    if (!response) {
       return NextResponse.json({ error: 'Proxy request to local or invalid network is forbidden' }, { status: 403 });
     }
-
-    const range = request.headers.get('range');
-    response = await fetch(url, {
-      signal: request.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': url,
-        ...(range && /^bytes=\d+-\d*$/.test(range) ? { Range: range } : {}),
-      },
-    });
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
