@@ -113,6 +113,7 @@ export async function GET(request: NextRequest) {
         });
       }
 
+      void response.body?.cancel().catch(() => undefined);
       console.warn(`[Proxy-M3U8] 拦截到非文本媒体流 (Content-Type: ${contentType}), 拒绝按文本解析, URL: ${m3u8Url}`);
       return NextResponse.json(
         {
@@ -125,7 +126,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let m3u8Content = await response.text();
+    let m3u8Content: string;
+    try {
+      m3u8Content = await response.text();
+    } catch {
+      return NextResponse.json({ error: '上游播放清单中断或解码失败' }, { status: 502 });
+    }
 
     // 二次内容校验：即使 Content-Type 通过了白名单，检查实际内容是否为有效的 m3u8
     // 有些服务器返回 text/plain 但实际内容是 HTML 错误页或其他格式
