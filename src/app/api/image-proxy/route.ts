@@ -4,6 +4,8 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 import nodeFetch from 'node-fetch';
 import { NextResponse } from 'next/server';
 
+import { BANGUMI_FALLBACK_MIRROR, getBangumiImagePath } from '@/lib/bangumi-mirrors';
+import { getBangumiMirrors } from '@/lib/bangumi-mirrors.server';
 import { getConfig } from '@/lib/config';
 
 export const runtime = 'nodejs';
@@ -64,13 +66,19 @@ async function fetchImage(
   };
 
   const config = isBangumiImage ? await getConfig() : null;
+  const mode = config?.SiteConfig.BangumiServerProxyMode || 'direct';
+  const imagePath = isBangumiImage ? getBangumiImagePath(imageUrl) : null;
+  const mirrorUrls =
+    isBangumiImage && mode === 'sakura' && imagePath
+      ? (await getBangumiMirrors(config?.SiteConfig.BangumiProxy)).mirrors
+          .concat(BANGUMI_FALLBACK_MIRROR)
+          .map((mirror) => `${mirror.lainUrl}${imagePath}`)
+      : [];
   const targetUrl = isBangumiImage
-    ? applyBangumiImageBaseUrl(imageUrl, config?.SiteConfig.BangumiImageBaseUrl)
+    ? mode === 'custom-baseurl'
+      ? applyBangumiImageBaseUrl(imageUrl, config?.SiteConfig.BangumiImageBaseUrl)
+      : imageUrl
     : imageUrl;
-
-  if (!isBangumiImage || isCloudflareEnvironment()) {
-    return fetch(targetUrl, { headers, signal: AbortSignal.timeout(15000) });
-  }
 
   const proxy = config?.SiteConfig.BangumiProxy?.trim();
   const fetchOptions: any = {
@@ -85,7 +93,22 @@ async function fetchImage(
     });
   }
 
-  return nodeFetch(targetUrl, fetchOptions) as unknown as Promise<Response>;
+  const fetchImageUrl = (url: string) =>
+    !isBangumiImage || isCloudflareEnvironment()
+      ? fetch(url, { headers, signal: AbortSignal.timeout(15000) })
+      : (nodeFetch(url, fetchOptions) as unknown as Promise<Response>);
+
+  if (!mirrorUrls.length) return fetchImageUrl(targetUrl);
+  let lastResponse: Response | undefined;
+  for (const mirrorUrl of Array.from(new Set(mirrorUrls))) {
+    try {
+      lastResponse = await fetchImageUrl(mirrorUrl);
+      if (lastResponse.ok) return lastResponse;
+    } catch {
+      // Try the next automatically selected mirror.
+    }
+  }
+  return lastResponse || fetchImageUrl(targetUrl);
 }
 
 // OrionTV 兼容接口

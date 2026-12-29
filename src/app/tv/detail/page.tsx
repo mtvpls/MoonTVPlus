@@ -591,7 +591,7 @@ function TVDetailClient() {
     detail?.poster,
   ]
     .filter((url): url is string => Boolean(url))
-    .map(processImageUrl);
+    .map((url) => processImageUrl(url));
   const artwork = artworkCandidates.find((url) => !failedArtwork.includes(url));
   const hasBackdrop = Boolean(
     metadata?.backdrop && artwork === processImageUrl(metadata.backdrop)

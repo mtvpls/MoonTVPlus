@@ -630,10 +630,12 @@ export async function* streamTVBoxBridgeSearch(
             failed: Number(payload.failed) || 0,
             timedOut: Number(payload.timedOut) || 0,
           };
+          return;
         }
       }
     }
   } finally {
+    await reader.cancel().catch(() => undefined);
     try {
       reader.releaseLock();
     } catch {
@@ -790,19 +792,29 @@ export async function runTVBoxBridgeSearch(input: {
     onSource?.({ site, results, error });
   };
 
-  const endpoint = await getTVBoxBridgeEndpoint();
-  if (!endpoint) {
-    sites.forEach((site) => report(site, []));
-    return;
-  }
-
   const bySiteKey = new Map(sites.map((site) => [site.siteKey, site]));
-
+  // 桥接侧已有 30 秒整轮期限；本地留 5 秒传输余量，兜底连接或响应流卡住。
+  const timeoutController = new AbortController();
+  const timeout = setTimeout(() => timeoutController.abort(), 35_000);
+  const abortFromCaller = () => timeoutController.abort();
+  if (signal) {
+    if (signal.aborted) {
+      timeoutController.abort();
+    } else {
+      signal.addEventListener('abort', abortFromCaller, { once: true });
+    }
+  }
   try {
+    const endpoint = await getTVBoxBridgeEndpoint();
+    if (!endpoint) {
+      sites.forEach((site) => report(site, []));
+      return;
+    }
+
     for await (const event of streamTVBoxBridgeSearch(
       endpoint,
       keyword,
-      signal
+      timeoutController.signal
     )) {
       if (event.type !== 'source') continue;
       const site = bySiteKey.get(event.site?.key);
@@ -821,6 +833,8 @@ export async function runTVBoxBridgeSearch(input: {
   } catch (error) {
     console.warn('[TVBoxBridge] 聚合搜索失败，静默降级:', error);
   } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abortFromCaller);
     // 没回包的站点（超时 / 连接中断）补空结果，避免搜索流永远不 complete
     sites.forEach((site) => report(site, []));
   }
@@ -866,7 +880,7 @@ export function normalizeTVBoxBridgeSearchResults(input: {
       weight: input.weight ?? input.site.weight,
       year: item.year || '',
       desc: '',
-      type_name: item.typeName || '',
+      type_name: String(item.typeName || ''),
       douban_id: 0,
       vod_remarks: item.remarks,
       // 详情才能拿到真实集数，这里先用备注里的「全80集 / 更新至25集」顶着，

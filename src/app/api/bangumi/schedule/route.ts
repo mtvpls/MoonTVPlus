@@ -117,6 +117,7 @@ export async function GET() {
       fetchBangumiFromServer('/calendar', {
         baseUrl: config.SiteConfig.BangumiApiBaseUrl,
         proxy: config.SiteConfig.BangumiProxy,
+        mode: config.SiteConfig.BangumiServerProxyMode,
       }),
       fetchLiveChart(season, year, config.SiteConfig.LiveChartProxy),
     ]);

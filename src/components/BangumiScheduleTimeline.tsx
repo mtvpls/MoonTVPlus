@@ -9,6 +9,7 @@ import {
   GetAniListScheduleData,
   indexBangumiTitles,
 } from '@/lib/anilist-schedule.client';
+import { shouldResolveAnimeScheduleTitle } from '@/lib/anime-schedule-search';
 import { resolveAnimeScheduleDataSourceSetting } from '@/lib/anime-schedule-source';
 import {
   BangumiScheduleData,
@@ -94,12 +95,18 @@ function TimelineVideoCard({
   const bangumiMatch =
     bangumiTitles && findBangumiTitleMatch(item, bangumiTitles);
   const bangumiId = source === 'bangumi' ? Number(item.id) : bangumiMatch?.id;
+  const chineseTitle = item.name_cn?.trim() || bangumiMatch?.name_cn;
+  const title = chineseTitle || item.name;
 
   return (
     <div className='w-32 sm:w-40 shrink-0'>
       <VideoCard
         from='douban'
-        title={item.name_cn || bangumiMatch?.name_cn || item.name}
+        title={title}
+        resolveScheduleTitle={shouldResolveAnimeScheduleTitle(
+          title,
+          Boolean(chineseTitle)
+        )}
         poster={pickPoster(item)}
         posterCaption={
           item.episode !== undefined

@@ -85,7 +85,6 @@ export default async function RootLayout({
   let enableComments = false;
   let danmakuAutoLoadDefault = true;
   let recommendationDataSource = 'Mixed';
-  let tmdbApiKey = '';
   let tmdbImageBaseUrl = 'https://image.tmdb.org';
   let bangumiDataSource =
     (process.env.NEXT_PUBLIC_BANGUMI_DATA_SOURCE as any) || 'direct';
@@ -157,7 +156,9 @@ export default async function RootLayout({
   // 特殊源名单：供客户端按入口隔离收藏与播放记录。
   // 入口开关是本机 cookie，与存储模式无关，所以 localstorage 模式也要注入；
   // getConfig() 有模块级缓存，generateMetadata 里已经调过一次，这里不产生额外读取。
-  const specialSourceApis = (await getConfig()).SpecialSourceApis || [];
+  const config = await getConfig();
+  const specialSourceApis = config.SpecialSourceApis || [];
+  const tmdbConfigured = Boolean(config.SiteConfig.TMDBApiKey?.trim());
   let userFeatureAccess =
     storageType === 'localstorage'
       ? await getUserFeatureAccess(process.env.USERNAME || 'localstorage-owner')
@@ -172,7 +173,6 @@ export default async function RootLayout({
     const authInfo = parseAuthInfo(cookieStore.get('auth')?.value);
     userFeatureAccess = await getUserFeatureAccess(authInfo?.username);
 
-    const config = await getConfig();
     siteName = config.SiteConfig.SiteName;
     announcement = config.SiteConfig.Announcement;
     announcementDisplayMode =
@@ -195,7 +195,6 @@ export default async function RootLayout({
     danmakuAutoLoadDefault = config.SiteConfig.DanmakuAutoLoadDefault !== false;
     recommendationDataSource =
       config.SiteConfig.RecommendationDataSource || 'Mixed';
-    tmdbApiKey = config.SiteConfig.TMDBApiKey || '';
     tmdbImageBaseUrl =
       config.SiteConfig.TMDBImageBaseUrl || 'https://image.tmdb.org';
     bangumiDataSource = config.SiteConfig.BangumiDataSource || 'direct';
@@ -472,7 +471,7 @@ export default async function RootLayout({
             siteName={siteName}
             announcement={announcement}
             announcementDisplayMode={announcementDisplayMode}
-            tmdbApiKey={tmdbApiKey}
+            tmdbConfigured={tmdbConfigured}
           >
             <WatchRoomProvider>
               <DownloadProvider>

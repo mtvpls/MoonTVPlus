@@ -21,6 +21,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
+import type { DanmakuOffsets } from '@/lib/danmaku/offsets';
 import type { DanmakuComment,DanmakuEpisode,DanmakuSelection } from '@/lib/danmaku/types';
 import { generateStorageKey, getCachedPlayRecordsSnapshot } from '@/lib/db.client';
 import { isEpisodeHiddenByFilter } from '@/lib/episode-filter';
@@ -319,6 +320,9 @@ interface EpisodeSelectorProps {
   /** 弹幕相关 */
   onDanmakuSelect?: (selection: DanmakuSelection) => void;
   currentDanmakuSelection?: DanmakuSelection | null;
+  danmakuOffsets?: DanmakuOffsets;
+  onDanmakuOffsetChange?: (field: keyof DanmakuOffsets, value: number) => void;
+  smartSourcesRef?: React.MutableRefObject<SearchResult[]>;
   onUploadDanmaku?: (comments: DanmakuComment[]) => void;
   /** 手动选集弹幕时回传该源的完整分集列表，供刷新分集标题 */
   onDanmakuEpisodesLoaded?: (episodes: DanmakuEpisode[]) => void;
@@ -392,6 +396,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   collapsed,
   onDanmakuSelect,
   currentDanmakuSelection,
+  danmakuOffsets,
+  onDanmakuOffsetChange,
+  smartSourcesRef,
   onUploadDanmaku,
   onDanmakuEpisodesLoaded,
   isRoomMember = false,
@@ -762,6 +769,13 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 详情缓存保存在 ref 中，通过 tick 刷新卡片。
     [availableSources, bridgeExpandTick, getSourceWithBridgeDetail, videoInfoMap, currentSource, currentId, playbackRate]
   );
+
+  // Share hydrated details without starting a new panel session or extra probes.
+  useEffect(() => {
+    if (!smartSourcesRef) return;
+    smartSourcesRef.current = displayedSources;
+    return () => { smartSourcesRef.current = []; };
+  }, [displayedSources, smartSourcesRef]);
 
   const getBridgeDetail = useCallback(
     (source: SearchResult, line?: string, probeSignal?: AbortSignal): Promise<SearchResult | null> => {
@@ -1310,6 +1324,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             currentEpisodeIndex={value - 1}
             onDanmakuSelect={onDanmakuSelect}
             currentSelection={currentDanmakuSelection || null}
+            offsets={danmakuOffsets}
+            onOffsetChange={onDanmakuOffsetChange}
             onUploadDanmaku={onUploadDanmaku}
             onEpisodesLoaded={onDanmakuEpisodesLoaded}
           />

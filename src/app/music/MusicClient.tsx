@@ -28,6 +28,7 @@ import { GripVertical, ImageOff, ListMusic, SlidersHorizontal, Trash2, X } from 
 import AddToPlaylistModal from '@/components/AddToPlaylistModal';
 import Toast, { ToastProps } from '@/components/Toast';
 import LyricsPiPWindow from '@/components/LyricsPiPWindow';
+import MusicCover from '@/components/music/MusicCover';
 import MusicEmpty from '@/components/music/MusicEmpty';
 import MusicSidebarDrawer from '@/components/music/MusicSidebarDrawer';
 import {
@@ -53,6 +54,8 @@ import {
 } from '@/components/music/tokens';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 import { cn } from '@/lib/cn';
+import { toPlaybackSong } from '@/lib/music/playback';
+import { createMusicPlayback } from '@/lib/music/player';
 import { getSourceDisplayLabel, normalizeSource, SourcePill } from '@/lib/music/shared';
 import type { MusicQuality, MusicSource, Song } from '@/lib/music/types';
 import type { MusicQueueItem, MusicSyncState } from '@/types/watch-room';
@@ -145,7 +148,6 @@ function SortablePlaylistRow({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: song.id });
-  const [coverFailed, setCoverFailed] = useState(false);
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -153,7 +155,6 @@ function SortablePlaylistRow({
     zIndex: isDragging ? 10 : undefined,
   };
 
-  const cover = song.pic && !coverFailed ? song.pic : '';
   const sourceLabel = getSourceDisplayLabel(song.platform);
 
   return (
@@ -191,20 +192,17 @@ function SortablePlaylistRow({
       <span className={MUSIC_ROW_INDEX}>{String(index + 1).padStart(2, '0')}</span>
 
       <span className={MUSIC_ROW_ART}>
-        {cover ? (
-          <img
-            src={cover}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => setCoverFailed(true)}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <span className={MUSIC_ART_BROKEN}>
-            <ImageOff className="h-3.5 w-3.5" strokeWidth={1.6} />
-          </span>
-        )}
+        <MusicCover
+          cover={song.pic}
+          alt=""
+          loading="lazy"
+          className="h-full w-full object-cover"
+          fallback={(
+            <span className={MUSIC_ART_BROKEN}>
+              <ImageOff className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </span>
+          )}
+        />
       </span>
 
       <span className={MUSIC_ROW_TEXT}>
@@ -321,11 +319,13 @@ const VINYL_NEEDLE_SVG = `url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3
 
 function VinylTurntable({
   cover,
+  originalCover,
   title,
   isPlaying,
   className = '',
 }: {
   cover?: string;
+  originalCover?: string;
   title: string;
   isPlaying: boolean;
   className?: string;
@@ -363,20 +363,17 @@ function VinylTurntable({
         />
         <div className="pointer-events-none absolute left-[18%] top-[10%] h-[42%] w-[22%] rotate-[-28deg] rounded-full bg-white/10 blur-md" />
         <div className="relative z-10 flex h-[158px] w-[158px] items-center justify-center overflow-hidden rounded-full border-[5px] border-black bg-zinc-800 md:h-[192px] md:w-[192px]">
-          {cover ? (
-            <img
-              src={cover}
-              alt={title}
-              className="h-full w-full rounded-full object-cover"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
-          ) : (
-            <svg className="h-14 w-14 text-zinc-500 md:h-16 md:w-16" fill="currentColor" viewBox="0 0 20 20">
-              <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
-            </svg>
-          )}
+          <MusicCover
+            cover={cover}
+            originalCover={originalCover}
+            alt={title}
+            className="h-full w-full rounded-full object-cover"
+            fallback={(
+              <svg className="h-14 w-14 text-zinc-500 md:h-16 md:w-16" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
+              </svg>
+            )}
+          />
         </div>
         <div className="pointer-events-none absolute z-20 h-3 w-3 rounded-full border border-white/30 bg-zinc-950" />
       </div>
@@ -400,6 +397,8 @@ export default function MusicClient({ children: _children }: { children?: React.
   const watchRoom = useWatchRoomContextSafe();
   const [currentSource, setCurrentSource] = useState<MusicSource>('wy');
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
+  const [playbackSource, setPlaybackSource] = useState<MusicSource | null>(null);
+  const [playbackCover, setPlaybackCover] = useState<string>();
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -411,10 +410,6 @@ export default function MusicClient({ children: _children }: { children?: React.
   const [showPlayer, setShowPlayer] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
   const [mobileLyricsView, setMobileLyricsView] = useState<'lyrics' | 'vinyl'>('lyrics');
-  const [musicProxyEnabled, setMusicProxyEnabled] = useState(() => {
-    if (typeof window === 'undefined') return true;
-    return (window as any).RUNTIME_CONFIG?.MUSIC_PROXY_ENABLED !== false;
-  });
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [currentLyricIndex, setCurrentLyricIndex] = useState(-1);
   const [currentSongUrl, setCurrentSongUrl] = useState('');
@@ -523,11 +518,11 @@ export default function MusicClient({ children: _children }: { children?: React.
   }, [eqGains, equalizerEnabled, loudnessEnabled, reverbEnabled, reverbMix, reverbPreset, reverbMainGain, eqPreset, pitchRate, surroundEnabled, surroundSpeed, surroundDistance]);
 
   const audioRef = useRef<HTMLAudioElement>(null);
+  const playbackRef = useRef<ReturnType<typeof createMusicPlayback> | null>(null);
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const sleepHoursPickerRef = useRef<HTMLDivElement>(null);
   const sleepMinutesPickerRef = useRef<HTMLDivElement>(null);
   const lastSaveTimeRef = useRef<number>(0);
-  const restoredTimeRef = useRef<number>(0);
   const songStartTimeRef = useRef<number>(0); // 歌曲开始播放的时间戳
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -545,7 +540,6 @@ export default function MusicClient({ children: _children }: { children?: React.
   const currentTimeRef = useRef(0);
   const volumeRef = useRef(volume);
   const spectrumSeedRef = useRef(Math.random() * Math.PI * 2);
-  const qualitySwitchRequestRef = useRef(0);
   const currentSongRef = useRef<Song | null>(null);
   const currentSourceRef = useRef(currentSource);
   const plannedNextSongRef = useRef<Song | null>(null);
@@ -622,7 +616,7 @@ export default function MusicClient({ children: _children }: { children?: React.
       type: 'music',
       song: toMusicQueueItem(currentSong),
       nextSong: nextSong ? toMusicQueueItem(nextSong) : null,
-      currentTime: options.currentTime ?? audioRef.current?.currentTime ?? currentTimeRef.current ?? 0,
+      currentTime: options.currentTime ?? playbackRef.current?.getPosition() ?? currentTimeRef.current,
       isPlaying: options.isPlaying ?? isPlaying,
       quality,
       playMode,
@@ -635,61 +629,50 @@ export default function MusicClient({ children: _children }: { children?: React.
     watchRoom.changeMusic(state);
   };
 
-  const buildStreamUrl = (song: Song, source: MusicSource, songQuality: MusicQuality) => {
-    const params = new URLSearchParams({
-      songId: song.id,
-      source,
-      quality: songQuality,
-      songmid: song.songmid || song.id.split('_').slice(1).join('_'),
-      name: song.name,
-      artist: song.artist,
-    });
-
-    if (song.durationText) params.set('durationText', song.durationText);
-
-    return `/api/music/v2/stream?${params.toString()}`;
-  };
-
-  const getMusicProxyEnabled = () => {
-    if (typeof window === 'undefined') return true;
-    return (window as any).RUNTIME_CONFIG?.MUSIC_PROXY_ENABLED !== false;
-  };
-
-  const fetchPlayData = async (
+  const startSongPlayback = async (
     song: Song,
-    source: MusicSource,
     songQuality: MusicQuality,
-    includeUrl = false
+    position = 0,
+    playing = true
   ) => {
-    const response = await fetch('/api/music/v2/play', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        includeUrl,
-        song: {
-          songId: song.id,
-          source,
-          songmid: song.songmid,
-          name: song.name,
-          artist: song.artist,
-          album: song.album,
-          cover: song.pic,
-          durationSec: song.duration,
-          durationText: song.durationText,
-        },
-        quality: songQuality,
-      }),
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    playbackRef.current?.dispose();
+    setResolvingCount(0);
+    setCurrentTime(position);
+    setCurrentSongUrl('');
+    setPlaybackSource(null);
+    setPlaybackCover(undefined);
+    songStartTimeRef.current = Date.now();
+
+    const playback = createMusicPlayback(audio, {
+      song: toPlaybackSong(song),
+      quality: songQuality,
+      proxy: (window as any).RUNTIME_CONFIG?.MUSIC_PROXY_ENABLED !== false,
+      position,
+      playing,
+      onUrl: (url, source) => {
+        setCurrentSongUrl(url);
+        setPlaybackSource(source);
+        setIsBuffering(true);
+        songStartTimeRef.current = Date.now();
+      },
+      onMetadata: ({ song: metadataSong, play, lyric }) => {
+        setPlaybackCover(play?.cover || metadataSong.cover);
+        setLyrics(parseLyric(lyric.lyric, lyric.tlyric));
+      },
+      onPlayingChange: setIsPlaying,
+      onResolving: (resolving) => setResolvingCount(resolving ? 1 : 0),
+      onError: (message) => {
+        setIsBuffering(false);
+        setToast({ message, type: 'error', onClose: () => setToast(null) });
+      },
     });
+    playbackRef.current = playback;
 
-    return response.json();
-  };
-
-  const beginResolving = () => {
-    setResolvingCount((prev) => prev + 1);
-  };
-
-  const endResolving = () => {
-    setResolvingCount((prev) => Math.max(0, prev - 1));
+    await playback.start();
+    return playback;
   };
 
   const saveHistoryRecord = async (
@@ -747,7 +730,7 @@ export default function MusicClient({ children: _children }: { children?: React.
       quality,
       playMode,
       volume,
-      currentTime: audioRef.current?.currentTime || 0,
+      currentTime: playbackRef.current?.getPosition() ?? 0,
       currentSongUrl,
       lyrics,
       playRecords, // 只保存播放记录（平台+ID+播放信息）
@@ -761,6 +744,8 @@ export default function MusicClient({ children: _children }: { children?: React.
   // 清空当前播放状态，并在需要时停止正在播放的音频
   const clearCurrentPlaybackState = () => {
     const audio = audioRef.current;
+    playbackRef.current?.dispose();
+    playbackRef.current = null;
 
     if (audio) {
       audio.pause();
@@ -769,7 +754,11 @@ export default function MusicClient({ children: _children }: { children?: React.
     }
 
     setIsPlaying(false);
+    setIsBuffering(false);
+    setResolvingCount(0);
     setCurrentSong(null);
+    setPlaybackSource(null);
+    setPlaybackCover(undefined);
     setCurrentSongIndex(-1);
     setCurrentSongUrl('');
     setCurrentTime(0);
@@ -780,7 +769,6 @@ export default function MusicClient({ children: _children }: { children?: React.
     setShowLyrics(false);
     setShowPiPLyrics(false);
     setPendingSongToPlay(null);
-    restoredTimeRef.current = 0;
     lastSaveTimeRef.current = 0;
     currentTimeRef.current = 0;
 
@@ -792,16 +780,16 @@ export default function MusicClient({ children: _children }: { children?: React.
     // 此函数已不再使用，所有状态恢复都在 initializePlayState 中完成
   };
 
-  useEffect(() => {
-    setMusicProxyEnabled(getMusicProxyEnabled());
-  }, []);
+  useEffect(() => () => playbackRef.current?.dispose(), []);
 
   // 页面加载时恢复播放状态和数据库记录
   useEffect(() => {
+    const controller = new AbortController();
     const initializePlayState = async () => {
       try {
-        const response = await fetch('/api/music/v2/history');
+        const response = await fetch('/api/music/v2/history', { signal: controller.signal });
         const history = await response.json();
+        if (controller.signal.aborted || playbackRef.current) return;
         const dbRecords = (history.data?.records || []) as DbRecord[];
 
         const queueRecords = dbRecords;
@@ -844,8 +832,6 @@ export default function MusicClient({ children: _children }: { children?: React.
 
         // 4. 使用数据库的最新记录（歌曲和进度都从数据库获取）
         if (sortedRecords.length > 0) {
-          const proxyEnabled = getMusicProxyEnabled();
-          setMusicProxyEnabled(proxyEnabled);
           const latestIndex = queueRecords.reduce((bestIndex, record, index) => {
             if (bestIndex < 0) return index;
             return (record.lastPlayedAt || 0) > (queueRecords[bestIndex].lastPlayedAt || 0) ? index : bestIndex;
@@ -855,66 +841,23 @@ export default function MusicClient({ children: _children }: { children?: React.
           const latestDbSong = sortedSongs[activeIndex];
 
           // 使用数据库的歌曲信息
-          setCurrentSong(latestDbSong);
+          const song: Song = { ...latestDbSong, platform: latestDbSong.platform || 'kw' };
+          setCurrentSong(song);
+          setDuration(latestDbRecord.duration);
           setPlaylistIndex(activeIndex);
           setShowPlayer(true);
 
           // 从数据库恢复播放进度
-          const dbPlayTime = latestDbRecord.playTime || 0;
-          songStartTimeRef.current = Date.now();
-
-          const platform = latestDbSong.platform || 'kw';
           const selectedQuality = playState.quality || '320k';
-
-          const restoreTime = () => {
-            if (audioRef.current && dbPlayTime > 0) {
-              audioRef.current.currentTime = dbPlayTime;
-            }
-          };
-
-          if (proxyEnabled) {
-            const streamUrl = buildStreamUrl(latestDbSong, platform, selectedQuality);
-            setCurrentSongUrl(streamUrl);
-
-            if (audioRef.current) {
-              setIsBuffering(true);
-              audioRef.current.src = streamUrl;
-              audioRef.current.addEventListener('loadedmetadata', restoreTime, { once: true });
-              audioRef.current.load();
-            }
-
-            fetchPlayData(latestDbSong, platform, selectedQuality, false)
-              .then((data) => {
-                if (data.success && data.data?.lyric?.lyric) {
-                  const parsedLyrics = parseLyric(data.data.lyric.lyric, data.data.lyric.tlyric);
-                  setLyrics(parsedLyrics);
-                }
-              })
-              .catch((error) => {
-                console.error('加载歌词失败:', error);
-              });
-          } else {
-            const data = await fetchPlayData(latestDbSong, platform, selectedQuality, true);
-            if (data.success && data.data?.play?.directUrl && audioRef.current) {
-              setCurrentSongUrl(data.data.play.directUrl);
-              setIsBuffering(true);
-              audioRef.current.src = data.data.play.directUrl;
-              audioRef.current.addEventListener('loadedmetadata', restoreTime, { once: true });
-              audioRef.current.load();
-
-              if (data.data.lyric?.lyric) {
-                const parsedLyrics = parseLyric(data.data.lyric.lyric, data.data.lyric.tlyric);
-                setLyrics(parsedLyrics);
-              }
-            }
-          }
+          await startSongPlayback(song, selectedQuality, latestDbRecord.playTime, false);
         }
       } catch (error) {
-        console.error('加载播放记录失败:', error);
+        if (!controller.signal.aborted) console.error('加载播放记录失败:', error);
       }
     };
 
     initializePlayState();
+    return () => controller.abort();
   }, []);
 
   // 恢复 PiP 偏好设置
@@ -973,7 +916,7 @@ export default function MusicClient({ children: _children }: { children?: React.
 
     const interval = window.setInterval(() => {
       watchRoom.updateMusicState(buildMusicRoomState(currentSong, {
-        currentTime: audioRef.current?.currentTime || currentTimeRef.current || 0,
+        currentTime: playbackRef.current?.getPosition() ?? currentTimeRef.current,
         isPlaying: true,
       }));
     }, 5000);
@@ -1070,19 +1013,14 @@ export default function MusicClient({ children: _children }: { children?: React.
 
   // 播放歌曲
   const playSong = async (song: Song, index: number) => {
-    beginResolving();
     try {
       // 使用歌曲自己的平台信息，如果没有则使用当前选择的平台
-          const platform = song.platform || currentSource;
-          const proxyEnabled = getMusicProxyEnabled();
-          setMusicProxyEnabled(proxyEnabled);
-          const syncSong = { ...song, platform };
-
-      // 记录歌曲开始播放的时间
-      songStartTimeRef.current = Date.now();
+      const platform = song.platform || currentSource;
+      const syncSong = { ...song, platform };
 
       // 先设置当前歌曲和显示播放器
-      setCurrentSong(song);
+      setCurrentSong(syncSong);
+      setDuration(song.duration || 0);
       setCurrentSongIndex(index);
       setShowPlayer(true);
       setLyrics([]); // 清空旧歌词
@@ -1126,86 +1064,16 @@ export default function MusicClient({ children: _children }: { children?: React.
         }
       });
 
-      saveHistoryRecordSafely(record, { ...song, platform }, 0, song.duration || 0);
+      saveHistoryRecordSafely(record, syncSong, 0, song.duration || 0);
       emitMusicChange(buildMusicRoomState(syncSong, {
         currentTime: 0,
         isPlaying: true,
       }));
 
-      if (proxyEnabled) {
-        const streamUrl = buildStreamUrl(song, platform, quality);
-        setCurrentSongUrl(streamUrl);
-
-        if (audioRef.current) {
-          setIsBuffering(true);
-          audioRef.current.src = streamUrl;
-          audioRef.current.load();
-          audioRef.current.play().catch(err => {
-            console.error('播放失败:', err);
-            setIsBuffering(false);
-          });
-          setIsPlaying(true);
-        }
-
-        fetchPlayData(song, platform, quality, false)
-          .then((data) => {
-            if (data.success) {
-              if (data.data.song?.cover) {
-                setCurrentSong({
-                  ...song,
-                  pic: data.data.song.cover,
-                  platform,
-                });
-              }
-
-              if (data.data.lyric?.lyric) {
-                const parsedLyrics = parseLyric(data.data.lyric.lyric, data.data.lyric.tlyric);
-                setLyrics(parsedLyrics);
-              }
-            } else {
-              console.error('播放信息获取失败:', data);
-            }
-          })
-          .catch((error) => {
-            console.error('加载歌词失败:', error);
-          });
-      } else {
-        const data = await fetchPlayData(song, platform, quality, true);
-        if (data.success && data.data?.play?.directUrl) {
-          if (data.data.song?.cover) {
-            setCurrentSong({
-              ...song,
-              pic: data.data.song.cover,
-              platform,
-            });
-          }
-
-          if (data.data.lyric?.lyric) {
-            const parsedLyrics = parseLyric(data.data.lyric.lyric, data.data.lyric.tlyric);
-            setLyrics(parsedLyrics);
-          }
-
-          setCurrentSongUrl(data.data.play.directUrl);
-
-          if (audioRef.current) {
-            setIsBuffering(true);
-            audioRef.current.src = data.data.play.directUrl;
-            audioRef.current.load();
-            audioRef.current.play().catch(err => {
-              console.error('播放失败:', err);
-              setIsBuffering(false);
-            });
-            setIsPlaying(true);
-          }
-        } else {
-          console.error('播放信息获取失败:', data);
-        }
-      }
+      await startSongPlayback(syncSong, quality);
     } catch (error) {
       console.error('播放失败:', error);
       setIsBuffering(false);
-    } finally {
-      endResolving();
     }
   };
 
@@ -1256,49 +1124,32 @@ export default function MusicClient({ children: _children }: { children?: React.
 
   // 切换播放/暂停
   const togglePlay = () => {
-    if (audioRef.current) {
-      if (isPlaying) {
-        audioRef.current.pause();
-        setIsPlaying(false);
-        if (isMusicRoomOwner) {
-          if (currentSong) {
-            watchRoom?.pauseMusic(buildMusicRoomState(currentSong, {
-              currentTime: audioRef.current.currentTime || currentTimeRef.current || 0,
-              isPlaying: false,
-            }));
-          }
-        }
-        // 暂停时保存状态到 localStorage 和数据库
-        savePlayState();
+    const audio = audioRef.current;
+    const playback = playbackRef.current;
+    if (!audio || !playback || !currentSong) return;
 
-        // 前5秒不保存（避免加载时的跳转触发保存）
-        if (Date.now() - songStartTimeRef.current < 5000) {
-          return;
-        }
-
-        // 保存到数据库
-        if (currentSong && playlistIndex >= 0 && playRecords[playlistIndex]) {
-          const record = playRecords[playlistIndex];
-          saveHistoryRecord(record, currentSong, audioRef.current.currentTime, audioRef.current.duration || 0).catch(err => {
-            console.error('暂停时保存播放记录失败:', err);
-          });
-        }
-      } else {
-        setIsBuffering(true);
-        audioRef.current.play().catch(err => {
-          console.error('播放失败:', err);
-          setIsBuffering(false);
-        });
-        setIsPlaying(true);
-        if (isMusicRoomOwner) {
-          if (currentSong) {
-            watchRoom?.playMusic(buildMusicRoomState(currentSong, {
-              currentTime: audioRef.current.currentTime || currentTimeRef.current || 0,
-              isPlaying: true,
-            }));
-          }
-        }
+    const position = playback.getPosition();
+    if (isPlaying) {
+      playback.setPlaying(false);
+      if (isMusicRoomOwner) {
+        watchRoom?.pauseMusic(buildMusicRoomState(currentSong, { currentTime: position, isPlaying: false }));
       }
+      savePlayState();
+      const record = playRecords[playlistIndex];
+      if (record && Date.now() - songStartTimeRef.current >= 5000) {
+        saveHistoryRecordSafely(record, currentSong, position, audio.duration || 0);
+      }
+      return;
+    }
+
+    if (playback.failed) {
+      void startSongPlayback(currentSong, quality, position);
+    } else {
+      setIsBuffering(true);
+      playback.setPlaying(true);
+    }
+    if (isMusicRoomOwner) {
+      watchRoom?.playMusic(buildMusicRoomState(currentSong, { currentTime: position, isPlaying: true }));
     }
   };
 
@@ -1323,147 +1174,18 @@ export default function MusicClient({ children: _children }: { children?: React.
   // 切换音质
   const handleQualityChange = async (nextQuality: MusicQuality) => {
     setShowQualityMenu(false);
-
     if (nextQuality === quality) return;
-
-    const targetSong = currentSong;
-    const audio = audioRef.current;
-    const targetPlatform = targetSong?.platform || currentSource;
-
-    currentSongRef.current = targetSong;
-    currentSourceRef.current = currentSource;
-
     setQuality(nextQuality);
 
-    // 没有正在播放的歌曲时，仅保存偏好；下次播放会使用新音质。
-    if (!targetSong || !audio) return;
+    if (!currentSong) return;
+    const song = { ...currentSong, platform: currentSong.platform || currentSource };
+    const position = playbackRef.current?.getPosition() ?? currentTimeRef.current;
+    const playback = await startSongPlayback(song, nextQuality, position, isPlaying);
+    if (!playback || playback.signal.aborted || playback.failed) return;
 
-    const requestId = ++qualitySwitchRequestRef.current;
-    const targetSongKey = `${targetPlatform}:${targetSong.id}`;
-    const resumeTime = Number.isFinite(audio.currentTime) ? audio.currentTime : currentTimeRef.current;
-    const shouldResume = isPlaying || (!audio.paused && !audio.ended);
-
-    const isStillTargetSong = () => {
-      const activeSong = currentSongRef.current;
-      if (!activeSong) return false;
-
-      const activePlatform = activeSong.platform || currentSourceRef.current;
-      return (
-        requestId === qualitySwitchRequestRef.current &&
-        `${activePlatform}:${activeSong.id}` === targetSongKey
-      );
-    };
-
-    beginResolving();
-    try {
-      const proxyEnabled = getMusicProxyEnabled();
-      setMusicProxyEnabled(proxyEnabled);
-
-      let nextSongUrl = '';
-
-      if (proxyEnabled) {
-        nextSongUrl = buildStreamUrl(targetSong, targetPlatform, nextQuality);
-      } else {
-        const data = await fetchPlayData(targetSong, targetPlatform, nextQuality, true);
-        if (!isStillTargetSong()) return;
-
-        if (!data.success || !data.data?.play?.directUrl) {
-          throw new Error(data.error?.message || '获取播放地址失败');
-        }
-
-        nextSongUrl = data.data.play.directUrl;
-
-        if (data.data.song?.cover) {
-          setCurrentSong({
-            ...targetSong,
-            pic: data.data.song.cover,
-            platform: targetPlatform,
-          });
-        }
-
-        if (data.data.lyric?.lyric) {
-          const parsedLyrics = parseLyric(data.data.lyric.lyric, data.data.lyric.tlyric);
-          setLyrics(parsedLyrics);
-        }
-      }
-
-      if (!isStillTargetSong()) return;
-
-      const activeRecord =
-        playRecords[playlistIndex]?.platform === targetPlatform && playRecords[playlistIndex]?.id === targetSong.id
-          ? playRecords[playlistIndex]
-          : playRecords.find((record) => record.platform === targetPlatform && record.id === targetSong.id);
-      const totalDuration =
-        Number.isFinite(audio.duration) && audio.duration > 0
-          ? audio.duration
-          : duration || targetSong.duration || 0;
-
-      if (activeRecord) {
-        saveHistoryRecordSafely(
-          activeRecord,
-          { ...targetSong, platform: targetPlatform },
-          resumeTime,
-          totalDuration,
-          Date.now(),
-          nextQuality
-        );
-      }
-
-      setCurrentSongUrl(nextSongUrl);
-      setCurrentTime(resumeTime);
-      songStartTimeRef.current = Date.now();
-      restoredTimeRef.current = resumeTime;
-
-      const resumeAfterMetadata = () => {
-        if (!isStillTargetSong()) return;
-
-        if (resumeTime > 0) {
-          try {
-            const maxSeekTime =
-              Number.isFinite(audio.duration) && audio.duration > 0
-                ? Math.max(0, audio.duration - 0.25)
-                : resumeTime;
-            const seekTime = Math.min(resumeTime, maxSeekTime);
-
-            if (Math.abs(audio.currentTime - seekTime) > 1) {
-              audio.currentTime = seekTime;
-            }
-          } catch (error) {
-            console.warn('切换音质后恢复播放进度失败:', error);
-          }
-        }
-
-        setCurrentTime(audio.currentTime || resumeTime);
-
-        if (shouldResume) {
-          audio.play()
-            .then(() => setIsPlaying(true))
-            .catch((error) => {
-              console.error('切换音质后播放失败:', error);
-              setIsPlaying(false);
-              setIsBuffering(false);
-            });
-        } else {
-          setIsPlaying(false);
-        }
-      };
-
-      audio.pause();
-      setIsBuffering(true);
-      audio.src = nextSongUrl;
-      audio.addEventListener('loadedmetadata', resumeAfterMetadata, { once: true });
-      audio.load();
-      setIsPlaying(shouldResume);
-    } catch (error) {
-      console.error('切换音质失败:', error);
-      setIsBuffering(false);
-      setToast({
-        message: (error as Error).message || '切换音质失败',
-        type: 'error',
-        onClose: () => setToast(null),
-      });
-    } finally {
-      endResolving();
+    const record = playRecords.find((item) => item.platform === song.platform && item.id === song.id);
+    if (record) {
+      saveHistoryRecordSafely(record, song, playback.getPosition(), duration || song.duration || 0, Date.now(), nextQuality);
     }
   };
 
@@ -1676,7 +1398,8 @@ export default function MusicClient({ children: _children }: { children?: React.
     if (!audio) return;
 
     const handleTimeUpdate = () => {
-      setCurrentTime(audio.currentTime);
+      if (audio.readyState < 1 || audio.error) return;
+      setCurrentTime(playbackRef.current?.getPosition() ?? audio.currentTime);
 
       // 更新当前歌词索引
       if (lyrics.length > 0) {
@@ -1726,11 +1449,7 @@ export default function MusicClient({ children: _children }: { children?: React.
     };
 
     const handleLoadedMetadata = () => {
-      // 恢复播放进度
-      if (restoredTimeRef.current > 0) {
-        audio.currentTime = restoredTimeRef.current;
-        restoredTimeRef.current = 0; // 清除标记
-      }
+      setCurrentTime(playbackRef.current?.getPosition() ?? audio.currentTime);
     };
 
     const handleBufferingStart = () => {
@@ -1744,6 +1463,7 @@ export default function MusicClient({ children: _children }: { children?: React.
     };
 
     const handleDurationChange = () => {
+      if (!Number.isFinite(audio.duration)) return;
       setDuration(audio.duration);
 
       // 前5秒不保存（避免加载时的跳转触发保存）
@@ -1774,8 +1494,8 @@ export default function MusicClient({ children: _children }: { children?: React.
     const handleEnded = () => {
       setIsBuffering(false);
       if (playMode === 'single') {
-        audio.currentTime = 0;
-        audio.play();
+        playbackRef.current?.seek(0);
+        playbackRef.current?.setPlaying(true);
       } else if (playMode === 'random') {
         if (playlist.length > 0) {
           const randomIndex = Math.floor(Math.random() * playlist.length);
@@ -1834,9 +1554,7 @@ export default function MusicClient({ children: _children }: { children?: React.
   const handleProgressChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newTime = (parseFloat(e.target.value) / 100) * duration;
     setCurrentTime(newTime);
-    if (audioRef.current) {
-      audioRef.current.currentTime = newTime;
-    }
+    playbackRef.current?.seek(newTime);
     if (isMusicRoomOwner) {
       const syncSong = currentSongRef.current || currentSong;
       if (syncSong) {
@@ -1858,7 +1576,7 @@ export default function MusicClient({ children: _children }: { children?: React.
         : line.time;
     const nextTime = Math.max(0, Math.min(line.time, maxSeekTime));
 
-    audio.currentTime = nextTime;
+    playbackRef.current?.seek(nextTime);
     setCurrentTime(nextTime);
     setCurrentLyricIndex(index);
     if (isMusicRoomOwner) {
@@ -2069,9 +1787,8 @@ export default function MusicClient({ children: _children }: { children?: React.
       setSleepTimerEndAt(null);
       setShowSleepTimerMenu(false);
 
-      if (audioRef.current && !audioRef.current.paused) {
-        audioRef.current.pause();
-        setIsPlaying(false);
+      if (playbackRef.current) {
+        playbackRef.current.setPlaying(false);
         savePlayState();
       }
 
@@ -2564,26 +2281,22 @@ export default function MusicClient({ children: _children }: { children?: React.
                   className="w-12 h-12 rounded-lg bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center cursor-pointer hover:opacity-80 transition-opacity"
                   onClick={() => setShowLyrics(true)}
                 >
-                  {currentSong.pic ? (
-                    <img
-                      src={currentSong.pic}
-                      alt={currentSong.name}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        // 图片加载失败时显示默认图标
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                  ) : (
-                    <svg className="w-6 h-6 text-zinc-600" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
-                    </svg>
-                  )}
+                  <MusicCover
+                    cover={playbackCover}
+                    originalCover={currentSong.pic}
+                    alt={currentSong.name}
+                    className="w-full h-full object-cover"
+                    fallback={(
+                      <svg className="w-6 h-6 text-zinc-600" fill="currentColor" viewBox="0 0 20 20">
+                        <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
+                      </svg>
+                    )}
+                  />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <div className="min-w-0 truncate text-sm font-bold text-white">{currentSong.name}</div>
-                    <SourcePill source={currentSong.platform} variant="accent" className="hidden sm:inline-flex" />
+                    <SourcePill source={playbackSource ?? currentSong.platform} variant="accent" className="hidden sm:inline-flex" />
                   </div>
                   <div className="text-xs text-zinc-500 truncate">{currentSong.artist}</div>
                 </div>
@@ -2710,10 +2423,11 @@ export default function MusicClient({ children: _children }: { children?: React.
             <div className="flex flex-1 min-h-0 flex-col md:flex-row">
               {/* Cover / Meta */}
               <div className="relative h-32 md:h-auto md:w-[380px] lg:w-[430px] xl:w-[480px] bg-gradient-to-b from-zinc-800 to-zinc-900 shrink-0 overflow-hidden">
-                {currentSong.pic && (
+                {(playbackCover || currentSong.pic) && (
                   <div className="absolute inset-0">
-                    <img
-                      src={currentSong.pic}
+                    <MusicCover
+                      cover={playbackCover}
+                      originalCover={currentSong.pic}
                       alt={currentSong.name}
                       className="w-full h-full object-cover opacity-30 blur-xl"
                     />
@@ -2727,26 +2441,31 @@ export default function MusicClient({ children: _children }: { children?: React.
                     }}
                     className="w-16 h-16 md:hidden rounded-xl overflow-hidden shadow-2xl mb-2"
                   >
-                    {currentSong.pic ? (
-                      <img
-                        src={currentSong.pic}
-                        alt={currentSong.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-zinc-800 flex items-center justify-center">
-                        <svg className="w-8 h-8 text-zinc-600" fill="currentColor" viewBox="0 0 20 20">
-                          <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
-                        </svg>
-                      </div>
-                    )}
+                    <MusicCover
+                      cover={playbackCover}
+                      originalCover={currentSong.pic}
+                      alt={currentSong.name}
+                      className="w-full h-full object-cover"
+                      fallback={(
+                        <div className="w-full h-full bg-zinc-800 flex items-center justify-center">
+                          <svg className="w-8 h-8 text-zinc-600" fill="currentColor" viewBox="0 0 20 20">
+                            <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
+                          </svg>
+                        </div>
+                      )}
+                    />
                   </div>
                   <div className="hidden md:block w-full">
-                    <VinylTurntable cover={currentSong.pic} title={currentSong.name} isPlaying={isPlaying} />
+                    <VinylTurntable
+                      cover={playbackCover}
+                      originalCover={currentSong.pic}
+                      title={currentSong.name}
+                      isPlaying={isPlaying}
+                    />
                   </div>
                   <div className="mb-1 flex min-w-0 items-center justify-center gap-1.5">
                     <h2 className="min-w-0 truncate text-center text-base md:text-xl lg:text-2xl font-bold text-white">{currentSong.name}</h2>
-                    <SourcePill source={currentSong.platform} variant="accent" />
+                    <SourcePill source={playbackSource ?? currentSong.platform} variant="accent" />
                   </div>
                   <p className="pb-px text-center text-xs leading-5 text-zinc-400 line-clamp-1 md:text-sm md:leading-6 lg:text-base lg:leading-7">{currentSong.artist}</p>
                 </div>
@@ -2754,17 +2473,23 @@ export default function MusicClient({ children: _children }: { children?: React.
 
               {mobileLyricsView === 'vinyl' && (
                 <div className="relative md:hidden flex-1 min-h-0 overflow-hidden bg-gradient-to-b from-zinc-800 to-zinc-900">
-                  {currentSong.pic && (
+                  {(playbackCover || currentSong.pic) && (
                     <div className="absolute inset-0">
-                      <img
-                        src={currentSong.pic}
+                      <MusicCover
+                        cover={playbackCover}
+                        originalCover={currentSong.pic}
                         alt={currentSong.name}
                         className="w-full h-full object-cover opacity-30 blur-xl"
                       />
                     </div>
                   )}
                   <div className="relative h-full flex items-center justify-center p-4">
-                    <VinylTurntable cover={currentSong.pic} title={currentSong.name} isPlaying={isPlaying} />
+                    <VinylTurntable
+                      cover={playbackCover}
+                      originalCover={currentSong.pic}
+                      title={currentSong.name}
+                      isPlaying={isPlaying}
+                    />
                   </div>
                 </div>
               )}

@@ -7,8 +7,17 @@ interface SearchCache {
   results: SearchResult[];
 }
 
+// Scope follows the clicked result, so another search tab cannot change this playback.
+function searchScope() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('tvboxOnly') === '1') return 'tvbox';
+  if (!isSpecialSourceContext() && params.get('privateOnly') === '1') return 'private';
+  return '';
+}
+
 function cacheKey(query: string) {
-  return `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}`;
+  const scope = searchScope();
+  return `search_cache_${query.trim()}${isSpecialSourceContext() ? '_special' : ''}${scope ? '_' + scope : ''}`;
 }
 
 export function readPlaySearchCache(query: string): SearchCache | null {
@@ -34,6 +43,8 @@ export function writePlaySearchCache(query: string, results: SearchResult[], sta
 
 export async function fetchPlaySearch(query: string, signal: AbortSignal, onBatch?: (items: SearchResult[]) => void, retry = false) {
   const params = new URLSearchParams({ q: query.trim() });
+  const scope = searchScope();
+  if (scope) params.set(scope + 'Only', '1');
   if (retry) params.set('retry', String(Date.now()));
   const fluid = localStorage.getItem('fluidSearch');
   const found = new Map<string, SearchResult>();

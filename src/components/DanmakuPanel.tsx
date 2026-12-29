@@ -1,10 +1,14 @@
 'use client';
 
-import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AdjustmentsHorizontalIcon,
+  MagnifyingGlassIcon,
+} from '@heroicons/react/24/outline';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { getEpisodes, searchAnime } from '@/lib/danmaku/api';
 import { stripDanmakuSource } from '@/lib/danmaku/format';
+import type { DanmakuOffsets } from '@/lib/danmaku/offsets';
 import type {
   DanmakuAnime,
   DanmakuComment,
@@ -17,9 +21,110 @@ interface DanmakuPanelProps {
   currentEpisodeIndex: number;
   onDanmakuSelect: (selection: DanmakuSelection) => void;
   currentSelection: DanmakuSelection | null;
+  offsets?: DanmakuOffsets;
+  onOffsetChange?: (field: keyof DanmakuOffsets, value: number) => void;
   onUploadDanmaku?: (comments: DanmakuComment[]) => void;
   // 手动选集时回传该弹幕源的完整分集列表，供选集面板刷新分集标题
   onEpisodesLoaded?: (episodes: DanmakuEpisode[]) => void;
+}
+
+function DanmakuOffsetInput({
+  label,
+  hint,
+  value,
+  isSeconds = false,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  value: number;
+  isSeconds?: boolean;
+  onChange: (value: number) => void;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+
+  const draftValue = draft.trim() === '' ? NaN : Number(draft);
+  const commit = () => {
+    const valid = isSeconds
+      ? Number.isFinite(draftValue)
+      : Number.isSafeInteger(draftValue);
+    setDraft(String(valid ? draftValue : value));
+    if (valid) onChange(draftValue);
+  };
+
+  const stepButtonClass =
+    'h-full w-1/4 max-w-9 shrink-0 bg-gray-100 text-xs font-medium tabular-nums text-green-700 hover:bg-green-50 active:bg-green-100 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-green-600 motion-safe:transition-colors dark:bg-gray-800 dark:text-green-300 dark:hover:bg-green-950 dark:active:bg-green-900 dark:focus-visible:outline-green-400';
+  const stepSeconds = (delta: number) => {
+    const base = Number.isFinite(draftValue) ? draftValue : value;
+    const next = Number((base + delta).toPrecision(15));
+    setDraft(String(next));
+    onChange(next);
+  };
+
+  return (
+    <div className='grid min-w-0 grid-cols-1 items-center gap-2 p-2 [@container(min-width:15rem)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:15rem)]:px-3'>
+      <div className='min-w-0'>
+        <label htmlFor={id} className='block text-sm font-medium text-gray-900 dark:text-gray-100'>
+          {label}
+        </label>
+        <p id={`${id}-hint`} className='text-xs text-gray-600 dark:text-gray-400'>
+          {hint}
+        </p>
+      </div>
+      <div
+        className={`flex h-9 max-w-full items-center overflow-hidden justify-self-end rounded-lg border border-gray-300 bg-white focus-within:border-green-600 dark:border-gray-600 dark:bg-gray-900 dark:focus-within:border-green-400 ${
+          isSeconds ? 'w-36' : 'w-24'
+        }`}
+      >
+        {isSeconds && (
+          <button
+            type='button'
+            className={stepButtonClass}
+            aria-label='提前 0.5 秒'
+            onClick={() => stepSeconds(-0.5)}
+          >
+            −0.5
+          </button>
+        )}
+        <div
+          className={`flex h-full min-w-0 flex-1 items-center gap-1 focus-within:bg-green-50 dark:focus-within:bg-green-950/40 ${
+            isSeconds ? 'border-x border-gray-200 px-1 dark:border-gray-700' : 'px-2'
+          }`}
+        >
+          <input
+            id={id}
+            type='number'
+            aria-describedby={`${id}-hint`}
+            step={isSeconds ? 'any' : 1}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+            className={`h-full w-full min-w-0 border-0 bg-transparent p-0 text-right text-sm font-medium tabular-nums text-gray-900 focus:ring-0 dark:text-gray-100 ${
+              isSeconds ? '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none' : ''
+            }`}
+          />
+          <span aria-hidden='true' className='shrink-0 text-xs text-gray-500 dark:text-gray-400'>
+            {isSeconds ? '秒' : '集'}
+          </span>
+        </div>
+        {isSeconds && (
+          <button
+            type='button'
+            className={stepButtonClass}
+            aria-label='延后 0.5 秒'
+            onClick={() => stepSeconds(0.5)}
+          >
+            +0.5
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function DanmakuPanel({
@@ -27,6 +132,8 @@ export default function DanmakuPanel({
   currentEpisodeIndex,
   onDanmakuSelect,
   currentSelection,
+  offsets,
+  onOffsetChange,
   onUploadDanmaku,
   onEpisodesLoaded,
 }: DanmakuPanelProps) {
@@ -37,6 +144,9 @@ export default function DanmakuPanel({
   const [isSearching, setIsSearching] = useState(false);
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [isOffsetSettingsOpen, setIsOffsetSettingsOpen] = useState(false);
+  const offsetSettingsId = useId();
+  const contentRef = useRef<HTMLDivElement>(null);
   const initializedRef = useRef(false); // 标记是否已初始化过
   const fileInputRef = useRef<HTMLInputElement>(null);
   const episodeGroupContainerRef = useRef<HTMLDivElement>(null);
@@ -318,31 +428,49 @@ export default function DanmakuPanel({
             spellCheck='false'
             data-form-type='other'
             data-lpignore='true'
-            className='flex-1 min-w-[220px] rounded-lg border border-gray-300 px-3 py-2 text-sm
+            className='min-w-0 flex-[1_1_10rem] rounded-lg border border-gray-300 px-3 py-2 text-sm
                      transition-colors focus:border-green-500 focus:outline-none
                      focus:ring-2 focus:ring-green-500/20
                      dark:border-gray-600 dark:bg-gray-800 dark:text-white
                      sm:px-4'
             disabled={isSearching}
           />
-          <button
-            onClick={() => handleSearch(searchKeyword)}
-            disabled={isSearching}
-            className='flex flex-shrink-0 items-center justify-center gap-2 rounded-lg bg-green-500 px-3 py-2
-                     text-sm font-medium text-white transition-colors
-                     hover:bg-green-600 disabled:cursor-not-allowed
-                     disabled:opacity-50 dark:bg-green-600 dark:hover:bg-green-700
-                     lg:px-4 min-w-[44px]'
-          >
-            {isSearching ? (
-              <div className='h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent' />
-            ) : (
-              <MagnifyingGlassIcon className='h-4 w-4' />
+          <div className='ml-auto flex shrink-0 gap-2'>
+            <button
+              type='button'
+              aria-label='搜索弹幕'
+              onClick={() => handleSearch(searchKeyword)}
+              disabled={isSearching}
+              className='flex min-h-9 w-11 items-center justify-center rounded-lg bg-green-500 text-white transition-colors
+                         hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50
+                         dark:bg-green-600 dark:hover:bg-green-700'
+            >
+              {isSearching ? (
+                <div className='h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent' />
+              ) : (
+                <MagnifyingGlassIcon className='h-4 w-4' />
+              )}
+            </button>
+            {offsets && onOffsetChange && (
+              <button
+                type='button'
+                aria-label='弹幕偏移设置'
+                title='弹幕偏移设置'
+                aria-expanded={isOffsetSettingsOpen}
+                aria-controls={offsetSettingsId}
+                onClick={() => {
+                  if (!isOffsetSettingsOpen) contentRef.current?.scrollTo(0, 0);
+                  setIsOffsetSettingsOpen(!isOffsetSettingsOpen);
+                }}
+                className='flex min-h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-700 text-white
+                           hover:bg-sky-800 active:bg-sky-900 motion-safe:transition-colors
+                           focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white
+                           aria-expanded:bg-sky-800 aria-expanded:ring-1 aria-expanded:ring-inset aria-expanded:ring-white/50'
+              >
+                <AdjustmentsHorizontalIcon aria-hidden='true' className='h-5 w-5' />
+              </button>
             )}
-            <span className='hidden lg:inline'>
-              {isSearching ? '搜索中...' : '搜索'}
-            </span>
-          </button>
+          </div>
         </div>
 
         {/* 错误提示 */}
@@ -357,7 +485,31 @@ export default function DanmakuPanel({
       </div>
 
       {/* 可滚动内容区域 */}
-      <div className='flex-1 overflow-y-auto min-h-0'>
+      <div ref={contentRef} className='flex-1 overflow-y-auto min-h-0'>
+        {offsets && onOffsetChange && (
+          <div
+            id={offsetSettingsId}
+            hidden={!isOffsetSettingsOpen}
+            className='mb-3 divide-y divide-gray-200 rounded-xl border border-gray-200 bg-gray-50 [container-type:inline-size] dark:divide-gray-700 dark:border-gray-700 dark:bg-gray-800/40'
+          >
+            <DanmakuOffsetInput
+              key={`${videoTitle}-episodes`}
+              label='集数偏移'
+              hint='自动匹配弹幕时，偏移x集查找'
+              value={offsets.episodes}
+              onChange={(value) => onOffsetChange('episodes', value)}
+            />
+            <DanmakuOffsetInput
+              key={`${videoTitle}-seconds`}
+              label='秒数偏移'
+              hint='让弹幕整体提前或延后出现'
+              value={offsets.seconds}
+              isSeconds
+              onChange={(value) => onOffsetChange('seconds', value)}
+            />
+          </div>
+        )}
+
         {/* 当前选择的弹幕信息 */}
         {currentSelection && (
           <div

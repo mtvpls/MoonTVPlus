@@ -423,6 +423,7 @@ interface SiteConfig {
     | 'sakura';
   BangumiCustomBaseUrl?: string;
   BangumiCustomImageBaseUrl?: string;
+  BangumiServerProxyMode?: 'direct' | 'custom-baseurl' | 'sakura';
   BangumiApiBaseUrl?: string;
   BangumiImageBaseUrl?: string;
   BangumiProxy?: string;
@@ -11514,6 +11515,7 @@ const SiteConfigComponent = ({
     BangumiDataSource: 'direct',
     BangumiCustomBaseUrl: '',
     BangumiCustomImageBaseUrl: '',
+    BangumiServerProxyMode: 'direct',
     BangumiApiBaseUrl: 'https://api.bgm.tv',
     BangumiImageBaseUrl: '',
     BangumiProxy: '',
@@ -11636,6 +11638,8 @@ const SiteConfigComponent = ({
         BangumiCustomBaseUrl: config.SiteConfig.BangumiCustomBaseUrl || '',
         BangumiCustomImageBaseUrl:
           config.SiteConfig.BangumiCustomImageBaseUrl || '',
+        BangumiServerProxyMode:
+          config.SiteConfig.BangumiServerProxyMode || 'direct',
         BangumiApiBaseUrl:
           config.SiteConfig.BangumiApiBaseUrl || 'https://api.bgm.tv',
         BangumiImageBaseUrl: config.SiteConfig.BangumiImageBaseUrl || '',
@@ -12532,6 +12536,109 @@ const SiteConfigComponent = ({
             在部分国内网络环境下可能无法直连，可按部署环境选择合适的数据源。
           </p>
 
+          <div className='space-y-4 border-t border-gray-200 pt-4 dark:border-gray-700'>
+            <h3 className='text-sm font-semibold text-gray-900 dark:text-gray-100'>
+              服务器代理配置
+            </h3>
+            <div>
+              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                服务器代理连接方式
+              </label>
+              <div className='inline-flex rounded-lg bg-gray-100 p-1 dark:bg-gray-800'>
+                {[
+                  { value: 'direct', label: '直连' },
+                  { value: 'custom-baseurl', label: '自定义' },
+                  { value: 'sakura', label: '镜像站' },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    type='button'
+                    onClick={() =>
+                      setSiteSettings((prev) => ({
+                        ...prev,
+                        BangumiServerProxyMode: option.value as
+                          | 'direct'
+                          | 'custom-baseurl'
+                          | 'sakura',
+                      }))
+                    }
+                    className={`rounded-md px-3 py-1.5 text-sm transition-colors ${(siteSettings.BangumiServerProxyMode || 'direct') === option.value ? 'bg-white text-green-600 shadow-sm dark:bg-gray-700 dark:text-green-400' : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                服务器代理使用的 Bangumi 上游；镜像站会自动选择可用地址。
+              </p>
+            </div>
+            {(siteSettings.BangumiServerProxyMode || 'direct') ===
+              'custom-baseurl' && (
+              <>
+                <div>
+                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                    Bangumi Base URL
+                  </label>
+                  <input
+                    type='text'
+                    placeholder='https://api.bgm.tv'
+                    value={siteSettings.BangumiApiBaseUrl || ''}
+                    onChange={(e) =>
+                      setSiteSettings((prev) => ({
+                        ...prev,
+                        BangumiApiBaseUrl: e.target.value,
+                      }))
+                    }
+                    className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+                  />
+                  <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                    服务器代理请求使用的 Bangumi API 地址。
+                  </p>
+                </div>
+                <div>
+                  <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                    Bangumi 图片 Base URL
+                  </label>
+                  <input
+                    type='text'
+                    placeholder='例如: https://proxy.example.com'
+                    value={siteSettings.BangumiImageBaseUrl || ''}
+                    onChange={(e) =>
+                      setSiteSettings((prev) => ({
+                        ...prev,
+                        BangumiImageBaseUrl: e.target.value,
+                      }))
+                    }
+                    className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+                  />
+                  <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                    只填写图片代理基础地址；留空时通过服务器图片代理获取。
+                  </p>
+                </div>
+              </>
+            )}
+            <div>
+              <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
+                Bangumi 系统代理
+              </label>
+              <input
+                type='text'
+                placeholder='例如: http://127.0.0.1:7890'
+                value={siteSettings.BangumiProxy || ''}
+                onChange={(e) =>
+                  setSiteSettings((prev) => ({
+                    ...prev,
+                    BangumiProxy: e.target.value,
+                  }))
+                }
+                className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
+              />
+              <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
+                用于服务器代理访问 Bangumi；Cloudflare 部署环境下不会使用该代理。
+              </p>
+            </div>
+          </div>
+
           <div>
             <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
               默认动漫数据源
@@ -12624,72 +12731,6 @@ const SiteConfigComponent = ({
               </div>
             </>
           )}
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              Bangumi Base URL
-            </label>
-            <input
-              type='text'
-              placeholder='https://api.bgm.tv'
-              value={siteSettings.BangumiApiBaseUrl || ''}
-              onChange={(e) =>
-                setSiteSettings((prev) => ({
-                  ...prev,
-                  BangumiApiBaseUrl: e.target.value,
-                }))
-              }
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
-            />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              用于服务器代理及番剧时刻表的 Bangumi API 请求，可填写官方或自建反代地址，例如
-              https://api.bgm.tv。
-            </p>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              Bangumi 图片 Base URL
-            </label>
-            <input
-              type='text'
-              placeholder='例如: https://proxy.example.com'
-              value={siteSettings.BangumiImageBaseUrl || ''}
-              onChange={(e) =>
-                setSiteSettings((prev) => ({
-                  ...prev,
-                  BangumiImageBaseUrl: e.target.value,
-                }))
-              }
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
-            />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              用于服务器代理访问 Bangumi 图片。只需填写代理基础地址，请求格式为
-              {'基础地址/原始图片完整 URL'}，留空时请求原始图片地址。
-            </p>
-          </div>
-
-          <div>
-            <label className='block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2'>
-              Bangumi 系统代理
-            </label>
-            <input
-              type='text'
-              placeholder='例如: http://127.0.0.1:7890'
-              value={siteSettings.BangumiProxy || ''}
-              onChange={(e) =>
-                setSiteSettings((prev) => ({
-                  ...prev,
-                  BangumiProxy: e.target.value,
-                }))
-              }
-              className='w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-green-500 focus:border-transparent'
-            />
-            <p className='mt-1 text-xs text-gray-500 dark:text-gray-400'>
-              用于服务器代理访问 Bangumi API。Cloudflare
-              部署环境下不会使用该代理。
-            </p>
-          </div>
 
           <div>
             <label
@@ -17680,6 +17721,7 @@ const MusicConfigComponent = ({
   const [baseUrl, setBaseUrl] = useState('');
   const [token, setToken] = useState('');
   const [proxyEnabled, setProxyEnabled] = useState(true);
+  const [crossPlatformFallback, setCrossPlatformFallback] = useState(false);
   const [showMusicDisclaimer, setShowMusicDisclaimer] = useState(false);
   const [musicCountdown, setMusicCountdown] = useState(10);
 
@@ -17689,6 +17731,7 @@ const MusicConfigComponent = ({
       setBaseUrl(config.MusicConfig.BaseUrl || '');
       setToken(config.MusicConfig.Token || '');
       setProxyEnabled(config.MusicConfig.ProxyEnabled ?? true);
+      setCrossPlatformFallback(config.MusicConfig.CrossPlatformFallback === true);
     }
   }, [config]);
 
@@ -17717,6 +17760,7 @@ const MusicConfigComponent = ({
             BaseUrl: normalizedBaseUrl,
             Token: token.trim(),
             ProxyEnabled: proxyEnabled,
+            CrossPlatformFallback: crossPlatformFallback,
           }),
         });
 
@@ -17867,10 +17911,10 @@ const MusicConfigComponent = ({
         <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
           <div>
             <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
-              启用播放代理
+              音乐页播放代理
             </h3>
             <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
-              开启后走服务器代理并设置浏览器永久缓存，关闭后将每次都解析播放链接
+              开启后，本站音乐页通过服务器转发音频。关闭后，音乐页直接连接音源。
             </p>
           </div>
           <label className='relative inline-flex items-center cursor-pointer'>
@@ -17878,6 +17922,27 @@ const MusicConfigComponent = ({
               type='checkbox'
               checked={proxyEnabled}
               onChange={(e) => setProxyEnabled(e.target.checked)}
+              className='sr-only peer'
+            />
+            <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>
+          </label>
+        </div>
+
+        <div className='flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700'>
+          <div>
+            <h3 className='text-sm font-medium text-gray-900 dark:text-gray-100'>
+              播放失败时自动跨平台换源
+            </h3>
+            <p className='text-xs text-gray-500 dark:text-gray-400 mt-1'>
+              开启后，播放失败时会在其他音乐平台查找同一首歌并尝试播放
+            </p>
+          </div>
+          <label className='relative inline-flex shrink-0 items-center cursor-pointer'>
+            <input
+              type='checkbox'
+              aria-label='播放失败时自动跨平台换源'
+              checked={crossPlatformFallback}
+              onChange={(e) => setCrossPlatformFallback(e.target.checked)}
               className='sr-only peer'
             />
             <div className="w-14 h-7 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-green-300 dark:peer-focus:ring-green-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:start-[4px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all dark:border-gray-600 peer-checked:bg-green-600"></div>

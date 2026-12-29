@@ -37,6 +37,7 @@ async function getRelease(id: string, hint: string) {
   const res = await fetchBangumiFromServer(`/v0/subjects/${id}`, {
     baseUrl: config.SiteConfig.BangumiApiBaseUrl,
     proxy: config.SiteConfig.BangumiProxy,
+    mode: config.SiteConfig.BangumiServerProxyMode,
     signal: AbortSignal.timeout(2500),
   });
   if (!res.ok) return;

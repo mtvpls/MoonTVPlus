@@ -51,6 +51,7 @@ export interface AdminConfig {
       | 'sakura';
     BangumiCustomBaseUrl?: string;
     BangumiCustomImageBaseUrl?: string;
+    BangumiServerProxyMode?: 'direct' | 'custom-baseurl' | 'sakura';
     BangumiApiBaseUrl?: string;
     BangumiImageBaseUrl?: string;
     BangumiProxy?: string;
@@ -448,12 +449,7 @@ export interface AdminConfig {
     BaseUrl?: string; // lxserver 地址
     Token?: string; // lxserver x-user-token
     ProxyEnabled?: boolean; // 是否走 stream 代理
-    OpenListCacheEnabled?: boolean;
-    OpenListCacheURL?: string;
-    OpenListCacheUsername?: string;
-    OpenListCachePassword?: string;
-    OpenListCachePath?: string;
-    OpenListCacheProxyEnabled?: boolean;
+    CrossPlatformFallback?: boolean;
   };
   AnimeSubscriptionConfig?: {
     Enabled: boolean; // 是否启用追番功能
