@@ -2612,13 +2612,13 @@ function PlayPageClient() {
     setSourceSearchError(null);
     setSourceSearchLoading(true);
     try {
-      await fetchSourcesData(searchTitle || videoTitle);
+      await fetchSourcesData(searchTitle || initialEpisodeProgressTitle || videoTitle);
     } catch (err) {
       console.error('[Play] 重新搜索失败:', err);
     } finally {
       sourceRetryInFlightRef.current = false;
     }
-  }, [searchTitle, videoTitle]);
+  }, [searchTitle, initialEpisodeProgressTitle, videoTitle]);
   const [fallbackRecommendations, setFallbackRecommendations] = useState<PlayFallbackRecommendation[]>([]);
   const [hasCompletedSearchRequest, setHasCompletedSearchRequest] = useState(false);
   const [backgroundSourcesLoading, setBackgroundSourcesLoading] = useState(false);
@@ -5141,7 +5141,9 @@ function PlayPageClient() {
     setPlayerReady(false);
   };
 
-  const buildNativeHlsPlaybackUrl = (url: string, source = currentSourceRef.current) => {
+  const buildNativeHlsPlaybackUrl = (
+    url: string, source = currentSourceRef.current, filterAds = nativeHlsAdBlockEnabled
+  ) => {
     if (!url || typeof window === 'undefined') return url;
 
     try {
@@ -5150,7 +5152,7 @@ function PlayPageClient() {
 
       // 已经走服务端去广告代理时，只切换过滤参数，避免重复嵌套代理。
       if (parsedUrl.pathname === '/api/proxy-m3u8') {
-        if (nativeHlsAdBlockEnabled) {
+        if (filterAds) {
           parsedUrl.searchParams.delete('adblock');
         } else {
           parsedUrl.searchParams.set('adblock', 'false');
@@ -5160,7 +5162,7 @@ function PlayPageClient() {
           : `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`;
       }
 
-      if (!nativeHlsAdBlockEnabled) return url;
+      if (!filterAds) return url;
 
       let originalUrl = url;
       let proxySegments = false;
@@ -5862,8 +5864,8 @@ function PlayPageClient() {
         for (const item of items) seen.set(buildSourceTestKey(item.source, item.id), item);
         return matchBatch(items);
       };
-      const search = async (term: string) => {
-        const cached = refresh ? null : readPlaySearchCache(term);
+      const search = async (term: string, privateQuery = term) => {
+        const cached = refresh ? null : readPlaySearchCache(privateQuery);
         const cachedMatches = cached && receive(cached.results);
         if (cached?.status === 'complete') {
           const matches = await cachedMatches;
@@ -5876,10 +5878,13 @@ function PlayPageClient() {
           matchBatch = createMatcher();
         }
         requestedTerms.add(term);
-        const results = await fetchPlaySearch(term, signal, onBatch ? items => { void receive(items); } : undefined, refresh || cached?.status === 'complete');
+        const results = await fetchPlaySearch(
+          term, signal, onBatch ? items => { void receive(items); } : undefined,
+          refresh || cached?.status === 'complete', privateQuery
+        );
         const matches = await receive(results);
         await cachedMatches;
-        if (!signal.aborted) writePlaySearchCache(term, results, 'complete');
+        if (!signal.aborted) writePlaySearchCache(privateQuery, results, 'complete');
         return matches;
       };
       try {
@@ -5954,7 +5959,7 @@ function PlayPageClient() {
           await Promise.all(searches.values());
           if (searchError) throw searchError;
         } else if (refresh) {
-          orderedResults = await search(videoSearchTerm(query));
+          orderedResults = await search(videoSearchTerm(query), query);
         } else if (isHongguoEntry || animeSeriesQuery(query) || (!initialLoadParams.source && !initialLoadParams.id && !searchTitle)) {
           orderedResults = await searchCatalogTitle(query, signal, search, preferStrategy);
         } else {
@@ -5984,7 +5989,7 @@ function PlayPageClient() {
     fetchSourcesDataRef.current = query => fetchSourcesData(query, () => undefined, true);
 
     const getCachedSourcesData = (query: string): SearchResult[] => {
-      const cachedPayload = readPlaySearchCache(videoSearchTerm(query)) ?? readPlaySearchCache(query);
+      const cachedPayload = readPlaySearchCache(query) ?? readPlaySearchCache(videoSearchTerm(query));
       if (!cachedPayload) {
         return [];
       }
@@ -8415,9 +8420,9 @@ function PlayPageClient() {
       // 如果 URL 路径中已包含 .m3u8 扩展名，Artplayer 可自动检测，无需显式设置
       const urlPath = url.split('?')[0];
       if (urlPath.includes('.m3u8')) return undefined;
-      // TVBox 也会返回 /m3u8/数字 这样的签名地址。Safari 可原生播放，其余浏览器交给 HLS.js。
+      // Extensionless TVBox streams need the HLS loader when filtering ads.
       if (isTVBoxBridgeSource(currentSourceRef.current) && videoMediaTypeRef.current === 'hls' &&
-          !(isWebkit && supportsNativeHls)) {
+          (blockAdEnabled || !isWebkit || !supportsNativeHls)) {
         return 'm3u8';
       }
       // 代理 URL 返回的是 m3u8 内容，需要显式声明类型
@@ -8799,8 +8804,15 @@ function PlayPageClient() {
                 video.hls.destroy();
               }
 
-              // 每次创建HLS实例时，都读取最新的blockAdEnabled状态
               const shouldUseCustomLoader = blockAdEnabledRef.current;
+              if (isTVBoxBridgeSource(currentSourceRef.current) && supportsNativeHls && !Hls.isSupported()) {
+                delete video.hls;
+                const nativeUrl = buildNativeHlsPlaybackUrl(url, currentSourceRef.current, shouldUseCustomLoader);
+                video.src = nativeUrl;
+                ensureVideoSource(video, nativeUrl);
+                video.load();
+                return;
+              }
 
               // 从localStorage读取缓冲策略
               const bufferStrategy = typeof window !== 'undefined'

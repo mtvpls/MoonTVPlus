@@ -41,10 +41,19 @@ export function writePlaySearchCache(query: string, results: SearchResult[], sta
   } catch { /* Search and playback also work without session storage. */ }
 }
 
-export async function fetchPlaySearch(query: string, signal: AbortSignal, onBatch?: (items: SearchResult[]) => void, retry = false) {
+export async function fetchPlaySearch(
+  query: string,
+  signal: AbortSignal,
+  onBatch?: (items: SearchResult[]) => void,
+  retry = false,
+  privateQuery = query
+) {
   const params = new URLSearchParams({ q: query.trim() });
   const scope = searchScope();
   if (scope) params.set(scope + 'Only', '1');
+  if (scope !== 'tvbox' && privateQuery.trim() !== query.trim()) {
+    params.set('privateQuery', privateQuery.trim());
+  }
   if (retry) params.set('retry', String(Date.now()));
   const fluid = localStorage.getItem('fluidSearch');
   const found = new Map<string, SearchResult>();

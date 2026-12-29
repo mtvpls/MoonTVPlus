@@ -25,6 +25,24 @@ export function normalizeBangumiBaseUrl(baseUrl?: string): string {
   return normalized || DEFAULT_BANGUMI_BASE_URL;
 }
 
+// The directory lookup is shared. Cancel only this caller's wait.
+async function waitForMirrors(proxy?: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const directory = getBangumiMirrors(proxy);
+  if (!signal) return directory;
+
+  let abort: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([directory, cancelled]);
+  } finally {
+    signal.removeEventListener('abort', abort!);
+  }
+}
+
 export async function fetchBangumiFromServer(
   path: string,
   options?: {
@@ -39,7 +57,7 @@ export async function fetchBangumiFromServer(
   const mode = options?.mode || 'direct';
   const mirrors =
     mode === 'sakura'
-      ? (await getBangumiMirrors(proxy)).mirrors.concat(BANGUMI_FALLBACK_MIRROR)
+      ? (await waitForMirrors(proxy, options?.signal)).mirrors.concat(BANGUMI_FALLBACK_MIRROR)
       : [];
   const baseUrls =
     mode === 'sakura'
