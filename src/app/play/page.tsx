@@ -708,6 +708,7 @@ function PlayPageClient() {
   }, [externalPlayerAdBlock]);
 
   // 自定义去广告代码（从服务器获取并缓存）
+  const bridgePlayback = useRef<{ seq: number; url: string } | null>(null);
   const nativeBridgeRequest = useRef<AbortController | null>(null);
   const customAdFilterCodeRef = useRef<string>('');
 
@@ -4670,6 +4671,12 @@ function PlayPageClient() {
     const isEpisodeSwitchRequest = lastVideoRequestKeyRef.current !== requestKey;
     lastVideoRequestKeyRef.current = requestKey;
     const requestSeq = ++videoUrlRequestSeqRef.current;
+    // WebKit reuses the video while the next episode's URL is still resolving.
+    if (isEpisodeSwitchRequest) {
+      bridgePlayback.current = null;
+      nativeBridgeRequest.current?.abort();
+      nativeBridgeRequest.current = null;
+    }
     setCurrentSourceVideoInfo(null);
     videoErrorRetryRef.current = null;
     videoMediaTypeRef.current = '';
@@ -4942,6 +4949,9 @@ function PlayPageClient() {
       if (requestSeq !== videoUrlRequestSeqRef.current) {
         return;
       }
+      bridgePlayback.current = isTVBoxBridgeSource(detailData.source)
+        ? { seq: requestSeq, url: newUrl }
+        : null;
       setVideoUrl(newUrl);
       setResolvedVideoKey(requestKey);
     }
@@ -8818,24 +8828,33 @@ function PlayPageClient() {
               if (isTVBoxBridgeSource(currentSourceRef.current) && supportsNativeHls && !Hls.isSupported()) {
                 delete video.hls;
                 if (shouldUseCustomLoader && isBridgeStream(url)) {
+                  const playback = bridgePlayback.current;
+                  if (!playback || playback.url !== url) return;
                   nativeBridgeRequest.current?.abort();
                   const controller = new AbortController();
                   nativeBridgeRequest.current = controller;
                   const { signal } = controller;
+                  const isCurrent = () => !signal.aborted &&
+                    bridgePlayback.current?.seq === playback.seq &&
+                    artPlayerRef.current?.video === video;
                   const attach = (target: string) => {
-                    if (signal.aborted || artPlayerRef.current?.video !== video) return;
+                    if (!isCurrent()) return;
                     video.src = target;
                     ensureVideoSource(video, target);
                     video.load();
                   };
                   void filteredBridgeVod(url, currentSourceRef.current, customAdFilterCodeRef.current, signal)
                     .then(target => {
-                      if (signal.aborted || artPlayerRef.current?.video !== video) return;
+                      if (!isCurrent()) return;
                       if (target !== url) {
                         // Some native players reject data playlists. Retry the bridge once.
                         video.addEventListener('error', event => {
-                          if (signal.aborted || video.src !== target) return;
+                          if (!isCurrent() || video.src !== target) return;
                           event.stopImmediatePropagation();
+                          const position = video.currentTime;
+                          if (Number.isFinite(position) && position > 0) {
+                            resumeTimeRef.current ??= position;
+                          }
                           attach(url);
                         }, { capture: true, once: true, signal });
                       }
