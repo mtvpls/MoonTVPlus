@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
-      return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 502 });
     }
 
     const headers = buildProxyStreamHeaders(
@@ -63,6 +63,6 @@ export async function GET(request: Request) {
     return new Response(response.body, { status: response.status, headers });
   } catch (error) {
     void response?.body?.cancel().catch(() => undefined);
-    return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 502 });
   }
 }
