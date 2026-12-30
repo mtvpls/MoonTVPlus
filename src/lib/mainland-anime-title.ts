@@ -57,6 +57,24 @@ export function sameAnimeEdition(displayTitle: string, title: string) {
     edition.remake === candidate.remake;
 }
 
+// Only a known format can rule out a film with the same title and year.
+export function animeMovieType(type?: string): boolean | undefined {
+  switch (type?.trim().toLowerCase()) {
+    case 'movie':
+    case '剧场版':
+    case '劇場版':
+    case '电影':
+      return true;
+    case 'tv':
+    case 'web':
+    case 'ova':
+    case 'ona':
+      return false;
+    default:
+      return undefined;
+  }
+}
+
 export async function getMainlandAnimeTitle(id: string, month: string, displayTitle: string, signal: AbortSignal) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -65,7 +83,7 @@ export async function getMainlandAnimeTitle(id: string, month: string, displayTi
   // Catalogue metadata is optional. A display-title search can start while this runs.
   const timeout = setTimeout(cancel, 12000);
   try {
-    const params = new URLSearchParams({ month, v: '3' });
+    const params = new URLSearchParams({ month, v: '4' });
     const res = await fetch(`/api/bangumi/mainland-title/${id}?${params}`, { signal: controller.signal });
     if (!res.ok) return;
     const data = await res.json();
@@ -73,7 +91,7 @@ export async function getMainlandAnimeTitle(id: string, month: string, displayTi
     if (!sameAnimeEdition(displayTitle, data.title)) return;
     const releaseTitle = typeof data.releaseTitle === 'string' && data.releaseTitle.length <= 160 &&
       sameAnimeEdition(displayTitle, data.releaseTitle) ? data.releaseTitle.trim() : undefined;
-    return { title: data.title.trim() as string, movie: data.type === 'movie', releaseTitle };
+    return { title: data.title.trim() as string, movie: animeMovieType(data.type), releaseTitle };
   } catch {
     return;
   } finally {

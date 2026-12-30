@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { findDoubanAnimeTitle } from '@/lib/bangumi-douban.server';
 import { fetchBangumiFromServer } from '@/lib/bangumi.server';
 import { getConfig } from '@/lib/config';
+import { animeMovieType } from '@/lib/mainland-anime-title';
 
 export const runtime = 'nodejs';
 
@@ -52,7 +53,7 @@ async function getRelease(id: string, hint: string) {
   return {
     title: subject.name,
     begin: subject.date,
-    type: subject.platform === '剧场版' ? 'movie' : 'tv',
+    type: subject.platform || '',
     titleTranslate: { 'zh-Hans': [subject.name_cn] },
   } as Release;
 }
@@ -67,12 +68,13 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     return NextResponse.json({ title: null }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
+  const movie = animeMovieType(release.type);
   const verified = await findDoubanAnimeTitle(
-    title, release.title, release.begin.slice(0, 4), release.type === 'movie'
+    title, release.title, release.begin.slice(0, 4), movie
   ).catch(() => undefined);
   return NextResponse.json({
     title: verified || title,
-    type: release.type,
+    type: movie === undefined ? undefined : movie ? 'movie' : 'tv',
     releaseTitle: verified && verified !== title ? title : undefined,
   }, {
     headers: { 'Cache-Control': verified ? 'public, max-age=86400' : 'public, max-age=60' },

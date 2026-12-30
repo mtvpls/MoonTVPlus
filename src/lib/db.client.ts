@@ -576,12 +576,8 @@ async function handleDatabaseOperationFailure(
 
       switch (dataType) {
         case 'playRecords':
-          freshData = await fetchFromApi<Record<string, PlayRecord>>(
-            `/api/playrecords`
-          );
-          cacheManager.cachePlayRecords(freshData);
-          eventName = 'playRecordsUpdated';
-          break;
+          await refreshPlayRecords(true);
+          return;
         case 'favorites':
           freshData = await fetchFromApi<Record<string, Favorite>>(
             `/api/favorites`
@@ -745,60 +741,128 @@ export function generateStorageKey(source: string, id: string): string {
 }
 
 // ---- API ----
-/**
- * 读取全部播放记录。
- * 非本地存储模式下使用混合缓存策略：优先返回缓存数据，后台异步同步最新数据。
- * 在服务端渲染阶段 (window === undefined) 时返回空对象，避免报错。
- */
-async function getAllPlayRecordsRaw(): Promise<Record<string, PlayRecord>> {
-  // 服务器端渲染阶段直接返回空，交由客户端 useEffect 再行请求
-  if (typeof window === 'undefined') {
-    return {};
+type RecordsByKey = Record<string, PlayRecord>;
+type RecordSession = {
+  username?: string;
+  writes: Map<string, Promise<void>>;
+  read?: { result: Promise<RecordsByKey>; touched: Set<string> };
+};
+let recordSession: RecordSession | undefined;
+
+function currentRecordSession(): RecordSession {
+  const username = getAuthInfoFromBrowserCookie()?.username;
+  if (!recordSession || recordSession.username !== username) {
+    recordSession = { username, writes: new Map() };
   }
+  return recordSession;
+}
 
-  // 数据库存储模式：使用混合缓存策略（包括 redis 和 upstash）
-  if (STORAGE_TYPE !== 'localstorage') {
-    // 优先从缓存获取数据
-    const cachedData = cacheManager.getCachedPlayRecords();
-
-    if (cachedData) {
-      // 返回缓存数据，同时后台异步更新
-      fetchFromApi<Record<string, PlayRecord>>(`/api/playrecords`)
-        .then((freshData) => {
-          // 只有数据真正不同时才更新缓存
-          if (JSON.stringify(cachedData) !== JSON.stringify(freshData)) {
-            cacheManager.cachePlayRecords(freshData);
-            // 触发数据更新事件，供组件监听
-            window.dispatchEvent(
-              new CustomEvent('playRecordsUpdated', {
-                detail: freshData,
-              })
-            );
-          }
-        })
-        .catch((err) => {
-          console.warn('后台同步播放记录失败:', err);
-          triggerGlobalError('后台同步播放记录失败');
-        });
-
-      return cachedData;
-    } else {
-      // 缓存为空，直接从 API 获取并缓存
-      try {
-        const freshData = await fetchFromApi<Record<string, PlayRecord>>(
-          `/api/playrecords`
-        );
-        cacheManager.cachePlayRecords(freshData);
-        return freshData;
-      } catch (err) {
-        console.error('获取播放记录失败:', err);
-        triggerGlobalError('获取播放记录失败');
-        return {};
-      }
+// Serialize only overlapping keys. A migration reserves both keys until the
+// new record has been written and the old one removed.
+function queueRecordMutation(
+  keys: string[],
+  write: (session: RecordSession) => Promise<void>,
+  remoteQueue?: { current: Promise<void> }
+) {
+  const session = currentRecordSession();
+  const pending = new Set<Promise<void>>();
+  if (remoteQueue) pending.add(remoteQueue.current);
+  for (const key of keys) {
+    session.read?.touched.add(key);
+    const prior = session.writes.get(key);
+    if (prior) pending.add(prior);
+  }
+  const run = async () => {
+    if (session !== currentRecordSession()) throw new Error('播放记录用户已变更');
+    await write(session);
+  };
+  const operation = pending.size ? Promise.all(pending).then(run) : run();
+  const tail = operation.catch(() => undefined);
+  for (const key of keys) session.writes.set(key, tail);
+  if (remoteQueue) remoteQueue.current = tail;
+  return operation.finally(() => {
+    for (const key of keys) {
+      if (session.writes.get(key) === tail) session.writes.delete(key);
     }
-  }
+  });
+}
 
-  return readLocalPlayRecords();
+// A slow refresh may overlap a save, deletion or source switch. Only merge
+// untouched keys, including when the refresh came from the login preloader.
+function refreshPlayRecords(force = false): Promise<RecordsByKey> {
+  const session = currentRecordSession();
+  if (session.read && !force) return session.read.result;
+  const touched = new Set(session.writes.keys());
+  const before = getCachedPlayRecordsSnapshotRaw();
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 8000);
+  const result = fetchWithAuth('/api/playrecords', { signal: controller.signal, cache: 'no-store' })
+    .then(response => response.json() as Promise<RecordsByKey>)
+    .then(fresh => {
+      if (session !== currentRecordSession()) return {};
+      if (!fresh || typeof fresh !== 'object' || Array.isArray(fresh)) {
+        throw new Error('播放记录响应格式错误');
+      }
+      const current = getCachedPlayRecordsSnapshotRaw();
+      if (session.read?.touched !== touched) return current;
+      const keys = new Set([...Object.keys(before), ...Object.keys(current), ...Array.from(touched)]);
+      keys.forEach(key => {
+        const local = current[key];
+        if (touched.has(key) || local?.save_time !== before[key]?.save_time ||
+            (local && fresh[key] && local.save_time > fresh[key].save_time)) {
+          if (local) fresh[key] = local;
+          else delete fresh[key];
+        }
+      });
+      const changed = JSON.stringify(current) !== JSON.stringify(fresh);
+      cacheManager.cachePlayRecords(fresh);
+      if (changed) {
+        window.dispatchEvent(new CustomEvent('playRecordsUpdated', { detail: fresh }));
+      }
+      return fresh;
+    })
+    .finally(() => {
+      window.clearTimeout(timeout);
+      if (session.read?.touched === touched) session.read = undefined;
+    });
+  session.read = { result, touched };
+  return result;
+}
+
+async function getAllPlayRecordsRaw(): Promise<RecordsByKey> {
+  if (typeof window === 'undefined') return {};
+  if (STORAGE_TYPE === 'localstorage') return readLocalPlayRecords();
+  const cached = cacheManager.getCachedPlayRecords();
+  const refresh = refreshPlayRecords().catch(err => {
+    console.warn('同步播放记录失败:', err);
+    return getCachedPlayRecordsSnapshotRaw();
+  });
+  return cached ?? refresh;
+}
+
+// One deadline per playback entry, shared by all candidates. Leave the
+// bounded background sync running, but never change the playing episode later.
+export async function getPlaybackRecords(): Promise<RecordsByKey | null> {
+  if (typeof window === 'undefined' || STORAGE_TYPE === 'localstorage') {
+    return getCachedPlayRecordsSnapshot();
+  }
+  const cached = cacheManager.getCachedPlayRecords();
+  const session = currentRecordSession();
+  const refresh = refreshPlayRecords().catch(() => null);
+  if (cached) return filterRecordsBySpecialSourceContext(cached);
+  let timer: number | undefined;
+  try {
+    const records = await Promise.race([
+      refresh,
+      new Promise<null>(resolve => { timer = window.setTimeout(() => resolve(null), 800); }),
+    ]);
+    if (session !== currentRecordSession()) return null;
+    if (records) return filterRecordsBySpecialSourceContext(records);
+    const snapshot = getCachedPlayRecordsSnapshot();
+    return Object.keys(snapshot).length ? snapshot : null;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 function readLocalPlayRecords(): Record<string, PlayRecord> {
@@ -905,15 +969,21 @@ export function getCachedMangaReadRecordsSnapshot(): Record<
 
 // A queued move must finish its POST before DELETE. Retry only the failed
 // operation and bound each attempt so one hung request cannot block later saves.
-async function persistPlayRecordRequest(url: string, options: RequestInit) {
+async function persistPlayRecordRequest(
+  url: string, options: RequestInit, session = currentRecordSession()
+) {
   const attempt = async () => {
+    if (session !== currentRecordSession()) throw new Error('播放记录用户已变更');
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 10000);
-    try { await fetchWithAuth(url, { ...options, signal: controller.signal }); }
-    finally { window.clearTimeout(timer); }
+    try {
+      const response = await fetchWithAuth(url, { ...options, signal: controller.signal });
+      if (!response.ok) throw new Error(`写入播放记录失败: ${response.status}`);
+    } finally { window.clearTimeout(timer); }
   };
   try { await attempt(); }
-  catch {
+  catch (error) {
+    if (session !== currentRecordSession()) throw error;
     await new Promise(resolve => window.setTimeout(resolve, 3000));
     await attempt();
   }
@@ -938,7 +1008,7 @@ export async function savePlayRecord(
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
     // 立即更新缓存
-    const cachedRecords = cacheManager.getCachedPlayRecords() || {};
+    const cachedRecords = getCachedPlayRecordsSnapshotRaw();
     cachedRecords[key] = record;
     cacheManager.cachePlayRecords(cachedRecords);
 
@@ -958,13 +1028,7 @@ export async function savePlayRecord(
         },
         body: JSON.stringify({ key, record }),
       });
-      if (remoteQueue) {
-        const next = remoteQueue.current.then(persist);
-        remoteQueue.current = next.catch(() => undefined);
-        await next;
-      } else {
-        await persist();
-      }
+      await queueRecordMutation([key], persist, remoteQueue);
     } catch (err) {
       // 播放记录以用户体验为优先：保留已经写入的本地缓存，避免切集后记忆进度被回滚。
       console.warn('同步播放记录重试失败，保留本地缓存:', err);
@@ -1010,7 +1074,7 @@ export async function deletePlayRecord(
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
     // 立即更新缓存
-    const cachedRecords = cacheManager.getCachedPlayRecords() || {};
+    const cachedRecords = getCachedPlayRecordsSnapshotRaw();
     delete cachedRecords[key];
     cacheManager.cachePlayRecords(cachedRecords);
 
@@ -1023,9 +1087,9 @@ export async function deletePlayRecord(
 
     // 异步同步到数据库
     try {
-      await fetchWithAuth(`/api/playrecords?key=${encodeURIComponent(key)}`, {
-        method: 'DELETE',
-      });
+      await queueRecordMutation([key], () => persistPlayRecordRequest(
+        `/api/playrecords?key=${encodeURIComponent(key)}`, { method: 'DELETE' }
+      ));
     } catch (err) {
       await handleDatabaseOperationFailure('playRecords', err);
       triggerGlobalError('删除播放记录失败');
@@ -1066,7 +1130,7 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
 
   // 数据库存储模式：一次性乐观更新 + 一次 API 请求
   if (STORAGE_TYPE !== 'localstorage') {
-    const cachedRecords = cacheManager.getCachedPlayRecords() || {};
+    const cachedRecords = getCachedPlayRecordsSnapshotRaw();
     uniqueKeys.forEach((key) => {
       delete cachedRecords[key];
     });
@@ -1079,11 +1143,11 @@ export async function deletePlayRecords(keys: string[]): Promise<void> {
     );
 
     try {
-      await fetchWithAuth('/api/playrecords', {
+      await queueRecordMutation(uniqueKeys, () => persistPlayRecordRequest('/api/playrecords', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ keys: uniqueKeys }),
-      });
+      }));
     } catch (err) {
       await handleDatabaseOperationFailure('playRecords', err);
       triggerGlobalError('删除播放记录失败');
@@ -1136,9 +1200,7 @@ export async function migratePlayRecord(
   }
 
   if (STORAGE_TYPE !== 'localstorage') {
-    const cachedRecords = {
-      ...(cacheManager.getCachedPlayRecords() || {}),
-    };
+    const cachedRecords = getCachedPlayRecordsSnapshotRaw();
 
     delete cachedRecords[fromKey];
     cachedRecords[toKey] = record;
@@ -1150,13 +1212,15 @@ export async function migratePlayRecord(
       })
     );
 
-    await persistPlayRecordRequest('/api/playrecords', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: toKey, record }),
-    });
-    await persistPlayRecordRequest(`/api/playrecords?key=${encodeURIComponent(fromKey)}`, {
-      method: 'DELETE',
+    await queueRecordMutation([fromKey, toKey], async session => {
+      await persistPlayRecordRequest('/api/playrecords', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: toKey, record }),
+      }, session);
+      await persistPlayRecordRequest(`/api/playrecords?key=${encodeURIComponent(fromKey)}`, {
+        method: 'DELETE',
+      }, session);
     });
     return;
   }
@@ -2108,6 +2172,7 @@ export async function clearAllMangaReadRecords(): Promise<void> {
  */
 export function clearUserCache(): void {
   if (STORAGE_TYPE !== 'localstorage') {
+    recordSession = undefined;
     cacheManager.clearUserCache();
   }
 }
@@ -2124,29 +2189,19 @@ export async function refreshAllCache(): Promise<void> {
     await cacheManager.getOrCreateRequest('refresh-all-cache', async () => {
       // 并行刷新所有数据
       const [
-        playRecords,
         favorites,
         mangaShelf,
         mangaHistory,
         searchHistory,
         skipConfigs,
       ] = await Promise.allSettled([
-        fetchFromApi<Record<string, PlayRecord>>(`/api/playrecords`),
         fetchFromApi<Record<string, Favorite>>(`/api/favorites`),
         fetchFromApi<Record<string, MangaShelfItem>>(`/api/manga/shelf`),
         fetchFromApi<Record<string, MangaReadRecord>>(`/api/manga/history`),
         fetchFromApi<string[]>(`/api/searchhistory`),
         fetchFromApi<Record<string, SkipConfig>>(`/api/skipconfigs`),
+        refreshPlayRecords(),
       ]);
-
-      if (playRecords.status === 'fulfilled') {
-        cacheManager.cachePlayRecords(playRecords.value);
-        window.dispatchEvent(
-          new CustomEvent('playRecordsUpdated', {
-            detail: playRecords.value,
-          })
-        );
-      }
 
       if (favorites.status === 'fulfilled') {
         cacheManager.cacheFavorites(favorites.value);

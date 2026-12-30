@@ -45,7 +45,7 @@ import {
 import {
   type PlayRecord,
   generateStorageKey,
-  getAllPlayRecords,
+  getPlaybackRecords,
   getSkipConfig,
   savePlayRecord,
 } from '@/lib/db.client';
@@ -546,9 +546,9 @@ function TVPlayClient() {
         if (!alive) return;
         let record: PlayRecord | undefined;
         try {
-          const records = await getAllPlayRecords();
+          const records = await getPlaybackRecords();
           record =
-            records[generateStorageKey(data.detail.source, data.detail.id)];
+            records?.[generateStorageKey(data.detail.source, data.detail.id)];
         } catch {
           // 播放记录不可用时使用请求指定的线路与集数。
         }
@@ -1154,8 +1154,8 @@ function TVPlayClient() {
       }
       let record: PlayRecord | undefined;
       try {
-        const records = await getAllPlayRecords();
-        record = records[generateStorageKey(next.source, next.id)];
+        const records = await getPlaybackRecords();
+        record = records?.[generateStorageKey(next.source, next.id)];
       } catch {
         // 读取播放记录失败时保留当前集数，避免切源失败。
       }

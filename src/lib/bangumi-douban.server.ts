@@ -21,7 +21,7 @@ export async function findDoubanAnimeTitle(
   query: string,
   original: string,
   year: string,
-  movie: boolean
+  movie: boolean | undefined
 ) {
   if (!query || !original || !/^\d{4}$/.test(year)) return;
   const url = `https://m.douban.com/rexxar/api/v2/search/movie?q=${encodeURIComponent(query)}&count=8`;
@@ -39,7 +39,8 @@ export async function findDoubanAnimeTitle(
       `https://m.douban.com/rexxar/api/v2/subject/${id}`, 4500
     ).catch(() => undefined);
     if (!detail || String(detail.id) !== id || String(detail.year) !== year ||
-        !detail.genres?.includes('动画') || detail.subtype !== (movie ? 'movie' : 'tv') ||
+        !detail.genres?.includes('动画') || !['movie', 'tv'].includes(detail.subtype) ||
+        (movie !== undefined && detail.subtype !== (movie ? 'movie' : 'tv')) ||
         !detail.title?.trim() || !sameAnimeEdition(query, detail.title)) return;
     if (!detail.original_title || animeTitleKey(detail.original_title) !== animeTitleKey(original)) return;
     return detail.title.trim();

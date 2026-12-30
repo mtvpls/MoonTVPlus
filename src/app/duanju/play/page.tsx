@@ -17,7 +17,7 @@ import { useDownload } from '@/contexts/DownloadContext';
 import {
   deleteFavorite,
   generateStorageKey,
-  getAllPlayRecords,
+  getPlaybackRecords,
   isFavorited,
   saveFavorite,
   savePlayRecord,
@@ -539,7 +539,7 @@ function EpisodeSlide({
             else if (!handleFatal()) onFatal();
           });
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (playRef.current) video.play().catch(() => {});
+            if (playRef.current) video.play().catch(() => undefined);
           });
           hls.loadSource(mediaUrl);
           hls.attachMedia(video);
@@ -553,7 +553,7 @@ function EpisodeSlide({
         return;
       }
       video.src = mediaUrl;
-      if (playRef.current) video.play().catch(() => {});
+      if (playRef.current) video.play().catch(() => undefined);
     })().catch(() => { if (!cancelled && !handleFatal()) onFatal(); });
     return () => {
       cancelled = true;
@@ -580,7 +580,7 @@ function EpisodeSlide({
     } catch {
       /* noop */
     }
-    if (shouldPlay) video.play().catch(() => {});
+    if (shouldPlay) video.play().catch(() => undefined);
     else video.pause();
   }, [shouldPlay, speed]);
 
@@ -815,8 +815,8 @@ function DuanjuPlayClient() {
           startTime = resumeTimeFor(contentTypeKey, startIndex);
         } else {
           try {
-            const records = await getAllPlayRecords();
-            const rec = records[generateStorageKey(data.source, data.id)];
+            const records = await getPlaybackRecords();
+            const rec = records?.[generateStorageKey(data.source, data.id)];
             if (rec && rec.index >= 1 && rec.index <= data.episodes.length) {
               startIndex = rec.index - 1;
               // 全局记录也可能停在结尾附近，同样按「看完」规则从头开始
@@ -1115,7 +1115,7 @@ function DuanjuPlayClient() {
         } catch {
           /* noop */
         }
-        v.play().catch(() => {});
+        v.play().catch(() => undefined);
         return;
       }
       if (episodeIndexRef.current < total - 1) {
@@ -1188,7 +1188,7 @@ function DuanjuPlayClient() {
         } catch {
           /* noop */
         }
-        v.play().catch(() => {});
+        v.play().catch(() => undefined);
       } else {
         v.pause();
       }
@@ -1370,7 +1370,7 @@ function DuanjuPlayClient() {
       } else if (request) {
         const p = request.call(el);
         // 老 webkit 的 request* 返回 undefined，新的是 Promise
-        if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (p && typeof p.catch === 'function') p.catch(() => undefined);
       }
       // 既没进过全屏、又没有 API（如 iOS 上的老 WebView）：什么都不做
     } catch {
@@ -1395,7 +1395,7 @@ function DuanjuPlayClient() {
       videoRefs.current[episodeIndexRef.current] ||
       (preplayRef.current != null ? videoRefs.current[preplayRef.current] : null);
     if (!v) return;
-    if (v.paused) v.play().catch(() => {});
+    if (v.paused) v.play().catch(() => undefined);
     else v.pause();
   }, []);
 
