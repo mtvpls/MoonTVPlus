@@ -64,6 +64,8 @@ import {
   generateStorageKey,
   getCachedPlayRecordsSnapshot,
   getPlaybackRecords,
+  unconfirmedEpisode,
+  type UnconfirmedEpisode,
   getDanmakuFilterConfig,
   getEpisodeFilterConfig,
   getSkipConfig,
@@ -1182,6 +1184,7 @@ function PlayPageClient() {
   const pendingSwitch = useRef<number | null>(null);
   const skipWrites = useRef(Promise.resolve());
   const recordWrites = useRef(Promise.resolve());
+  const fallbackRecord = useRef<UnconfirmedEpisode>(null);
   const pendingRecovery = useRef<{
     fromSource: string;
     fromId: string;
@@ -6125,7 +6128,7 @@ function PlayPageClient() {
       // 测速和续播共用本次进入页面时的记录，避免测了第一集却播放另一集。
       const startupRecords = getPlaybackRecords();
       const requestedEpisode = searchParams.get('episode');
-      const startupEpisode = async (source: SearchResult, count: number, probe = false) => {
+      const startupEpisode = async (source: SearchResult, count: number, probe = false, snapshot?: Record<string, PlayRecord>) => {
         const forced = requestedEpisode ? currentEpisodeIndex : fallbackEpisode;
         if (forced !== undefined) {
           if (forced >= 0 && forced < count) return forced;
@@ -6133,7 +6136,8 @@ function PlayPageClient() {
           // the eventual trial must still start at a valid index.
           return probe ? -1 : 0;
         }
-        const record = (await startupRecords)?.[generateStorageKey(source.source, source.id)];
+        const records = snapshot ?? (await startupRecords).snapshot().records;
+        const record = records[generateStorageKey(source.source, source.id)];
         const index = source.initialEpisodeIndex ?? ((record?.index ?? 1) - 1);
         return index >= 0 && index < count ? index : 0;
       };
@@ -6207,7 +6211,7 @@ function PlayPageClient() {
         // A saved ID can expire or have been truncated by an older client.
         // Search once with the original title and keep the saved episode.
         if (!detailData?.episodes?.length && !needsPrivateSourceCrossOrigin(currentSource)) {
-          recoveryRecord = (await startupRecords)?.[generateStorageKey(currentSource, currentId)];
+          recoveryRecord = (await startupRecords).snapshot().records[generateStorageKey(currentSource, currentId)];
           if (signal.aborted) return;
           if (recoveryRecord) {
             fallbackEpisode = Math.max(0, recoveryRecord.index - 1);
@@ -6370,7 +6374,7 @@ function PlayPageClient() {
       detailData = await restoreTVBoxBridgePlaybackLine(
         detailData,
         requestedLine || selectedLine || null,
-        async () => (await startupRecords)?.[generateStorageKey(selectedSource, selectedId)]?.line
+        async () => (await startupRecords).snapshot().records[generateStorageKey(selectedSource, selectedId)]?.line
       );
 
       // 自动优选在恢复历史线路后执行，以实测线路为准。
@@ -6450,8 +6454,13 @@ function PlayPageClient() {
       setVideoCover(detailData.poster);
       setVideoDoubanId(detailData.douban_id || 0);
 
-      const initialIndex = await startupEpisode(detailData, detailData.episodes.length);
+      const history = (await startupRecords).snapshot();
+      const initialIndex = await startupEpisode(detailData, detailData.episodes.length, false, history.records);
       if (signal.aborted) return;
+      fallbackRecord.current = unconfirmedEpisode(
+        history.confirmed || !!requestedEpisode || !!recoveryRecord,
+        detailData.source, detailData.id, initialIndex
+      );
       setCurrentEpisodeIndex(initialIndex);
       currentEpisodeIndexRef.current = initialIndex;
       detailRef.current = detailData;
@@ -6496,8 +6505,7 @@ function PlayPageClient() {
       setLoadingMessage(trial ? '测速未确认，正在试播备选线路...' : '✨ 准备就绪，即将开始播放...');
 
       // Never let a missing remote snapshot overwrite saved progress with zero.
-      const allRecords = await startupRecords;
-      if (signal.aborted) return;
+      const allRecords = history.records;
       try {
         const detailEpisodeProgressContentKey = buildEpisodeProgressContentKey({
           doubanId: detailData.douban_id,
@@ -6528,7 +6536,7 @@ function PlayPageClient() {
           playing: false,
         };
       }
-      if (!trial && !recoveryRecord && allRecords) {
+      if (!trial && !recoveryRecord && history.confirmed) {
         const selected = detailData;
         const previous = allRecords[generateStorageKey(selected.source, selected.id)];
         void queuePlayerWrite(recordWrites, () => persistTVBoxPlaybackLine(selected, initialIndex, previous));
@@ -6899,7 +6907,9 @@ function PlayPageClient() {
           line: newDetail.activeLine || undefined,
         };
 
-        recordWrite = () => previousSource && previousId
+        const preserveSource = fallbackRecord.current?.key === generateStorageKey(previousSource, previousId) &&
+          fallbackRecord.current.index === previousEpisodeIndex + 1;
+        recordWrite = () => previousSource && previousId && !preserveSource
           ? migratePlayRecord(previousSource, previousId, newSource, newId, migratedRecord)
           : savePlayRecord(newSource, newId, migratedRecord);
       }
@@ -7235,6 +7245,7 @@ function PlayPageClient() {
             : item
         )
       );
+      const fallback = fallbackRecord.current;
       // 立即把线路写进播放记录：选集沿用原记录，只换线路
       void queuePlayerWrite(recordWrites, async () => {
         const allRecords = getCachedPlayRecordsSnapshot();
@@ -7253,7 +7264,7 @@ function PlayPageClient() {
           search_title: searchTitle,
           save_time: Date.now(),
           line: lineInfo.name,
-        });
+        }, undefined, fallback);
       }).catch(err => console.warn('[Play] 保存线路到播放记录失败:', err));
     } catch (err) {
       if (request !== switchRequest.current) return;
@@ -7351,6 +7362,7 @@ function PlayPageClient() {
     if (episodeTransitionRef.current?.key === key) return;
     switchRequest.current++;
     prepareEpisodeSwitch();
+    fallbackRecord.current = null;
     primeEpisodeResumeState(episodeNumber);
     episodeTransitionRef.current = { key, attached: false };
     setNeedsPlaybackGesture(false);
@@ -8193,13 +8205,14 @@ function PlayPageClient() {
         // 记住线路，下次续播还从这条线路进
         line: getActiveTVBoxBridgeLine(detailRef.current)?.name,
       };
+      const fallback = fallbackRecord.current;
       await queuePlayerWrite(recordWrites, async () => {
         // Concurrent playing/pause/timeupdate callbacks share the same queue.
         if (recovery && pendingRecovery.current === recovery) {
           await migratePlayRecord(recovery.fromSource, recovery.fromId, source, id, record);
           pendingRecovery.current = null;
         } else {
-          await savePlayRecord(source, id, record);
+          await savePlayRecord(source, id, record, undefined, fallback);
         }
       });
 

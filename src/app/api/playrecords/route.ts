@@ -78,6 +78,7 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { key, record }: { key: string; record: PlayRecord } = body;
+    const preserveResume = body.preserveResume === true;
 
     if (!key || !record) {
       return NextResponse.json(
@@ -103,9 +104,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const previous = source.startsWith('tvbox:') && !record.line
+    const previous = preserveResume || (source.startsWith('tvbox:') && !record.line)
       ? await db.getPlayRecord(authInfo.username, source, id)
       : null;
+    // The player started on a fallback episode while history was unavailable.
+    // A 204 acknowledges the check without replacing the client's cached record.
+    if (preserveResume && previous &&
+        (previous.index !== record.index || previous.play_time > record.play_time)) {
+      return new NextResponse(null, { status: 204 });
+    }
     const finalRecord = {
       ...record,
       line: record.line || previous?.line,

@@ -761,7 +761,7 @@ function currentRecordSession(): RecordSession {
 // new record has been written and the old one removed.
 function queueRecordMutation(
   keys: string[],
-  write: (session: RecordSession) => Promise<void>,
+  write: (session: RecordSession) => Promise<unknown>,
   remoteQueue?: { current: Promise<void> }
 ) {
   const session = currentRecordSession();
@@ -840,29 +840,49 @@ async function getAllPlayRecordsRaw(): Promise<RecordsByKey> {
   return cached ?? refresh;
 }
 
-// One deadline per playback entry, shared by all candidates. Leave the
-// bounded background sync running, but never change the playing episode later.
-export async function getPlaybackRecords(): Promise<RecordsByKey | null> {
+// A timeout permits playback, but is not evidence that the user's history
+// is empty. The returned reader can see a response received while loading detail.
+export async function getPlaybackRecords() {
   if (typeof window === 'undefined' || STORAGE_TYPE === 'localstorage') {
-    return getCachedPlayRecordsSnapshot();
+    const records = getCachedPlayRecordsSnapshot();
+    return { snapshot: () => ({ records, confirmed: true }) };
   }
-  const cached = cacheManager.getCachedPlayRecords();
   const session = currentRecordSession();
-  const refresh = refreshPlayRecords().catch(() => null);
-  if (cached) return filterRecordsBySpecialSourceContext(cached);
-  let timer: number | undefined;
-  try {
-    const records = await Promise.race([
-      refresh,
-      new Promise<null>(resolve => { timer = window.setTimeout(() => resolve(null), 800); }),
-    ]);
-    if (session !== currentRecordSession()) return null;
-    if (records) return filterRecordsBySpecialSourceContext(records);
-    const snapshot = getCachedPlayRecordsSnapshot();
-    return Object.keys(snapshot).length ? snapshot : null;
-  } finally {
-    window.clearTimeout(timer);
+  let records = cacheManager.getCachedPlayRecords();
+  const refresh = refreshPlayRecords().then(fresh => {
+    records = fresh;
+  }).catch(() => undefined);
+  if (!records) {
+    let timer: number | undefined;
+    try {
+      await Promise.race([
+        refresh,
+        new Promise<void>(resolve => { timer = window.setTimeout(resolve, 800); }),
+      ]);
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
+  return {
+    snapshot() {
+      if (session !== currentRecordSession()) return { records: {} as RecordsByKey, confirmed: false };
+      return {
+        records: records ? filterRecordsBySpecialSourceContext(records) : getCachedPlayRecordsSnapshot(),
+        confirmed: records !== null,
+      };
+    },
+  };
+}
+
+export type UnconfirmedEpisode = { key: string; index: number } | null;
+
+export function unconfirmedEpisode(
+  confirmed: boolean,
+  source: string,
+  id: string,
+  episodeIndex: number
+): UnconfirmedEpisode {
+  return confirmed ? null : { key: generateStorageKey(source, id), index: episodeIndex + 1 };
 }
 
 function readLocalPlayRecords(): Record<string, PlayRecord> {
@@ -979,13 +999,14 @@ async function persistPlayRecordRequest(
     try {
       const response = await fetchWithAuth(url, { ...options, signal: controller.signal });
       if (!response.ok) throw new Error(`写入播放记录失败: ${response.status}`);
+      return response.status;
     } finally { window.clearTimeout(timer); }
   };
-  try { await attempt(); }
+  try { return await attempt(); }
   catch (error) {
     if (session !== currentRecordSession()) throw error;
     await new Promise(resolve => window.setTimeout(resolve, 3000));
-    await attempt();
+    return attempt();
   }
 }
 
@@ -997,7 +1018,8 @@ export async function savePlayRecord(
   source: string,
   id: string,
   record: PlayRecord,
-  remoteQueue?: { current: Promise<void> }
+  remoteQueue?: { current: Promise<void> },
+  fallback?: UnconfirmedEpisode
 ): Promise<void> {
   const key = generateStorageKey(source, id);
   if (source.startsWith('tvbox:') && !record.line) {
@@ -1007,28 +1029,36 @@ export async function savePlayRecord(
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
-    // 立即更新缓存
-    const cachedRecords = getCachedPlayRecordsSnapshotRaw();
-    cachedRecords[key] = record;
-    cacheManager.cachePlayRecords(cachedRecords);
+    const protectResume = fallback?.key === key && fallback.index === record.index;
+    const session = currentRecordSession();
+    if (protectResume) {
+      // Do not occupy the write queue while the initial GET is still pending.
+      if (record.play_time < 1 || session.read) return;
+      const previous = getCachedPlayRecordsSnapshotRaw()[key];
+      if (previous && (previous.index !== record.index || previous.play_time > record.play_time)) return;
+    }
 
-    // 触发立即更新事件
-    window.dispatchEvent(
-      new CustomEvent('playRecordsUpdated', {
-        detail: cachedRecords,
-      })
-    );
-
-    // 异步同步到数据库
+    const publish = () => {
+      const cachedRecords = getCachedPlayRecordsSnapshotRaw();
+      cachedRecords[key] = record;
+      cacheManager.cachePlayRecords(cachedRecords);
+      window.dispatchEvent(new CustomEvent('playRecordsUpdated', { detail: cachedRecords }));
+    };
+    // For an unconfirmed episode only publish after the server has checked
+    // the previous record. This also covers a failed or aborted history GET.
+    if (!protectResume) publish();
     try {
-      const persist = () => persistPlayRecordRequest('/api/playrecords', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ key, record }),
-      });
-      await queueRecordMutation([key], persist, remoteQueue);
+      await queueRecordMutation([key], async () => {
+        const status = await persistPlayRecordRequest('/api/playrecords', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, record, preserveResume: protectResume || undefined }),
+        }, session);
+        if (protectResume && status !== 204 && session === currentRecordSession()) {
+          const current = getCachedPlayRecordsSnapshotRaw()[key];
+          if (!current || current.save_time <= record.save_time) publish();
+        }
+      }, remoteQueue);
     } catch (err) {
       // 播放记录以用户体验为优先：保留已经写入的本地缓存，避免切集后记忆进度被回滚。
       console.warn('同步播放记录重试失败，保留本地缓存:', err);

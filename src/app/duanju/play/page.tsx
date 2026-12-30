@@ -18,6 +18,8 @@ import {
   deleteFavorite,
   generateStorageKey,
   getPlaybackRecords,
+  unconfirmedEpisode,
+  type UnconfirmedEpisode,
   isFavorited,
   saveFavorite,
   savePlayRecord,
@@ -635,6 +637,7 @@ function DuanjuPlayClient() {
 
   const [detail, setDetail] = useState<SearchResult | null>(null);
   const [episodeIndex, setEpisodeIndex] = useState(0);
+  const fallbackRecord = useRef<UnconfirmedEpisode>(null);
   const [preplay, setPreplay] = useState<number | null>(null);
   const [videoTick, setVideoTick] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -806,6 +809,7 @@ function DuanjuPlayClient() {
         // 初始集数：只有 URL 显式带了 episode（换源/指定集跳转）才算指定，
         // 否则回上次观看记录。注意不能用 Number(episodeParam) 直接判断——
         // 参数缺失时 Number(null)===0，会把「没指定」误判成「指定第 1 集」。
+        let confirmed = true;
         let startIndex = 0;
         let startTime = 0;
         const forced =
@@ -815,18 +819,21 @@ function DuanjuPlayClient() {
           startTime = resumeTimeFor(contentTypeKey, startIndex);
         } else {
           try {
-            const records = await getPlaybackRecords();
-            const rec = records?.[generateStorageKey(data.source, data.id)];
+            const history = (await getPlaybackRecords()).snapshot();
+            if (cancelled) return;
+            confirmed = history.confirmed;
+            const rec = history.records[generateStorageKey(data.source, data.id)];
             if (rec && rec.index >= 1 && rec.index <= data.episodes.length) {
               startIndex = rec.index - 1;
               // 全局记录也可能停在结尾附近，同样按「看完」规则从头开始
               startTime = tailResumeTime(rec.play_time || 0, rec.total_time || 0);
             }
           } catch {
-            /* 忽略 */
+            confirmed = false;
           }
           if (!startTime) startTime = resumeTimeFor(contentTypeKey, startIndex);
         }
+        fallbackRecord.current = unconfirmedEpisode(confirmed, data.source, data.id, startIndex);
         pendingSeekRef.current = startTime > 2 ? startTime : 0;
         setEpisodeIndex(startIndex);
         // 触发当前集 video 重新绑定，好把续播位置应用上去
@@ -944,7 +951,7 @@ function DuanjuPlayClient() {
       search_title: titleParam || d.title,
       is_duanju: true,
       line: d.activeLine,
-    });
+    }, undefined, fallbackRecord.current);
   }, [titleParam]);
 
   useEffect(() => {
