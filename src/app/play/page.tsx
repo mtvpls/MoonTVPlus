@@ -64,6 +64,7 @@ import {
   generateStorageKey,
   getCachedPlayRecordsSnapshot,
   getPlaybackRecords,
+  queuePlaybackSnapshot,
   unconfirmedEpisode,
   type UnconfirmedEpisode,
   getDanmakuFilterConfig,
@@ -6554,7 +6555,8 @@ function PlayPageClient() {
       if (!trial && !recoveryRecord && history.confirmed) {
         const selected = detailData;
         const previous = allRecords[generateStorageKey(selected.source, selected.id)];
-        void queuePlayerWrite(recordWrites, () => persistTVBoxPlaybackLine(selected, initialIndex, previous));
+        void queuePlaybackSnapshot(recordWrites, [generateStorageKey(selected.source, selected.id)],
+          () => persistTVBoxPlaybackLine(selected, initialIndex, previous));
       }
       if (isTVBoxBridgeSource(detailData.source)) {
         printLinePreferenceLog('播放线路已应用', {
@@ -6957,7 +6959,9 @@ function PlayPageClient() {
       );
       // The URL and player can switch now. Persist one history entry for this transition.
       const selected = newDetail;
-      void queuePlayerWrite(recordWrites, recordWrite ?? (() => persistTVBoxPlaybackLine(selected, targetIndex)))
+      const recordKeys = [generateStorageKey(newSource, newId)];
+      if (recordWrite && previousSource && previousId) recordKeys.push(generateStorageKey(previousSource, previousId));
+      void queuePlaybackSnapshot(recordWrites, recordKeys, recordWrite ?? (() => persistTVBoxPlaybackLine(selected, targetIndex)))
         .catch(error => console.warn('[Play] 保存换源记录失败:', error));
       if (previousSource && previousId && (previousSource !== newSource || previousId !== newId)) {
         const config = { ...skipConfigRef.current };
@@ -7262,7 +7266,7 @@ function PlayPageClient() {
       );
       const fallback = fallbackRecord.current;
       // 立即把线路写进播放记录：选集沿用原记录，只换线路
-      void queuePlayerWrite(recordWrites, async () => {
+      void queuePlaybackSnapshot(recordWrites, [generateStorageKey(source, id)], async () => {
         const allRecords = getCachedPlayRecordsSnapshot();
         const existing = allRecords[generateStorageKey(source, id)];
         const sameRecord = existing?.index === targetIndex + 1;
@@ -8221,7 +8225,9 @@ function PlayPageClient() {
         line: getActiveTVBoxBridgeLine(detailRef.current)?.name,
       };
       const fallback = fallbackRecord.current;
-      await queuePlayerWrite(recordWrites, async () => {
+      const recordKeys = [generateStorageKey(source, id)];
+      if (recovery) recordKeys.push(generateStorageKey(recovery.fromSource, recovery.fromId));
+      await queuePlaybackSnapshot(recordWrites, recordKeys, async () => {
         // Concurrent playing/pause/timeupdate callbacks share the same queue.
         if (recovery && pendingRecovery.current === recovery) {
           await migratePlayRecord(recovery.fromSource, recovery.fromId, source, id, record);

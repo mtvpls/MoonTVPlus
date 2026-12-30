@@ -745,6 +745,7 @@ type RecordsByKey = Record<string, PlayRecord>;
 type RecordSession = {
   username?: string;
   writes: Map<string, Promise<void>>;
+  queued: Set<readonly string[]>;
   read?: { result: Promise<RecordsByKey>; touched: Set<string> };
 };
 let recordSession: RecordSession | undefined;
@@ -752,9 +753,35 @@ let recordSession: RecordSession | undefined;
 function currentRecordSession(): RecordSession {
   const username = getAuthInfoFromBrowserCookie()?.username;
   if (!recordSession || recordSession.username !== username) {
-    recordSession = { username, writes: new Map() };
+    recordSession = { username, writes: new Map(), queued: new Set() };
   }
   return recordSession;
+}
+
+// Register snapshots when the player captures them, even if the preceding
+// write is still waiting on the network. A later delete wins over queued work.
+export function queuePlaybackSnapshot(
+  queue: { current: Promise<void> },
+  keys: readonly string[],
+  work: () => Promise<void>
+) {
+  const session = currentRecordSession();
+  const ticket = [...keys];
+  session.queued.add(ticket);
+  const next = queue.current.then(() => {
+    if (!session.queued.delete(ticket) || session !== currentRecordSession()) return;
+    return work();
+  });
+  queue.current = next.catch(() => undefined);
+  return next;
+}
+
+function discardQueuedSnapshots(keys: string[]) {
+  const { queued } = currentRecordSession();
+  const removed = new Set(keys);
+  queued.forEach(ticket => {
+    if (ticket.some(key => removed.has(key))) queued.delete(ticket);
+  });
 }
 
 // Serialize only overlapping keys. A migration reserves both keys until the
@@ -1102,6 +1129,7 @@ export async function deletePlayRecord(
   id: string
 ): Promise<void> {
   const key = generateStorageKey(source, id);
+  discardQueuedSnapshots([key]);
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
   if (STORAGE_TYPE !== 'localstorage') {
@@ -1159,6 +1187,7 @@ export async function deletePlayRecord(
 export async function deletePlayRecords(keys: string[]): Promise<void> {
   const uniqueKeys = Array.from(new Set(keys)).filter(Boolean);
   if (uniqueKeys.length === 0) return;
+  discardQueuedSnapshots(uniqueKeys);
 
   // 数据库存储模式：一次性乐观更新 + 一次 API 请求
   if (STORAGE_TYPE !== 'localstorage') {

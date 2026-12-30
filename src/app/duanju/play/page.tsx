@@ -737,7 +737,11 @@ function DuanjuPlayClient() {
     detailRef.current = detail;
   }, [detail]);
   useEffect(() => {
+    // Keep the outgoing episode protected until the slide has committed.
     episodeIndexRef.current = episodeIndex;
+    if (fallbackRecord.current && fallbackRecord.current.index !== episodeIndex + 1) {
+      fallbackRecord.current = null;
+    }
   }, [episodeIndex]);
 
   const showToast = useCallback((msg: string) => {
@@ -987,7 +991,6 @@ function DuanjuPlayClient() {
         searchType: 'tv',
       });
       saveCurrentProgress();
-      fallbackRecord.current = null;
       pendingSeekRef.current = resumeTimeFor(key, to);
       pendingSeekRatioRef.current = null;
       setPendingSeekRatio(null);

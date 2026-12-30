@@ -46,6 +46,7 @@ import {
   type PlayRecord,
   generateStorageKey,
   getPlaybackRecords,
+  queuePlaybackSnapshot,
   unconfirmedEpisode,
   type UnconfirmedEpisode,
   getSkipConfig,
@@ -899,9 +900,11 @@ function TVPlayClient() {
         line,
       };
       // 旧线路的清理保存先完成，避免覆盖刚选中的线路记录。
-      progressSaveQueueRef.current = progressSaveQueueRef.current
-        .then(() => savePlayRecord(detail.source, detail.id, record, undefined, fallbackRecord))
-        .catch(() => undefined);
+      void queuePlaybackSnapshot(
+        progressSaveQueueRef,
+        [generateStorageKey(detail.source, detail.id)],
+        () => savePlayRecord(detail.source, detail.id, record, undefined, fallbackRecord)
+      ).catch(() => undefined);
     };
 
     if (line) saveProgress(true);
