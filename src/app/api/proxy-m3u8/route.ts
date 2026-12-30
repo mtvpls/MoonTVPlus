@@ -278,6 +278,13 @@ function resolveM3u8Links(
   // 解析基础URL
   const base = new URL(baseUrl);
   const variables = new Map<string, string>();
+  const resolveUri = (uri: string) => {
+    const expanded = uri.replace(/\{\$([\w-]+)\}/g, (ref, name) => variables.get(name) ?? ref);
+    // A player may know imported variables that are absent from this playlist.
+    // Neither URL nor encodeURIComponent may consume their literal braces.
+    if (/\{\$[\w-]+\}/.test(expanded)) return null;
+    return new URL(expanded, base);
+  };
 
   let isNextLineUrl = false;
 
@@ -301,11 +308,8 @@ function resolveM3u8Links(
     // fMP4 初始化段与密钥都相对原始清单定位，保留 BYTERANGE 等其他属性。
     if (/^#EXT-X-(KEY|MAP):/.test(line)) {
       resolvedLines.push(line.replace(/\bURI="([^"]+)"/, (_, uri: string) => {
-        // URL would encode the braces. Leave imported references to the player.
-        const expanded = uri.replace(/\{\$([\w-]+)\}/g, (ref, name) => variables.get(name) ?? ref);
-        if (/\{\$[\w-]+\}/.test(expanded)) return _;
-        const absolute = new URL(expanded, base);
-        if (!/^https?:$/.test(absolute.protocol)) return _;
+        const absolute = resolveUri(uri);
+        if (!absolute || !/^https?:$/.test(absolute.protocol)) return _;
         const target = source === 'directplay' || proxySegments
           ? `${proxyOrigin}/api/proxy/vod/segment?url=${encodeURIComponent(absolute.href)}&source=${encodeURIComponent(source)}`
           : absolute.href;
@@ -331,7 +335,13 @@ function resolveM3u8Links(
     }
 
     // 处理 URL 行
-    let url = new URL(line.trim(), base).href;
+    const absolute = resolveUri(line.trim());
+    if (!absolute) {
+      resolvedLines.push(line);
+      isNextLineUrl = false;
+      continue;
+    }
+    let url = absolute.href;
 
     // 2. 检查是否是子 m3u8，如果是，转换为代理链接
     const isM3u8 = url.includes('.m3u8') || isNextLineUrl;
