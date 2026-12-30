@@ -2,19 +2,56 @@ import type { LookupAddress } from 'dns';
 import http from 'http';
 import https from 'https';
 import type { LookupFunction } from 'net';
-import { pipeline, Readable } from 'stream';
-import { createBrotliDecompress, createGunzip, createInflate } from 'zlib';
+import { PassThrough, pipeline, Readable } from 'stream';
+import {
+  createBrotliDecompress,
+  createGunzip,
+  createInflate,
+  createInflateRaw,
+} from 'zlib';
 
-function contentDecoder(encoding: string) {
+// Some servers label raw DEFLATE as HTTP deflate. Peek at both zlib
+// header bytes, even when they arrive in separate packets.
+function decodeDeflate(message: http.IncomingMessage): Readable {
+  const output = new PassThrough();
+  const fail = (error: Error) => output.destroy(error);
+  const incomplete = () => fail(new Error('Incomplete deflate header'));
+  const start = () => {
+    const prefix: Buffer | null = message.read(2);
+    if (!prefix) return;
+    if (prefix.length < 2) {
+      incomplete();
+      return;
+    }
+    message.off('readable', start);
+    message.off('error', fail);
+    message.off('end', incomplete);
+    message.unshift(prefix);
+    const zlibWrapped =
+      (prefix[0] & 15) === 8 &&
+      prefix[0] >> 4 <= 7 &&
+      prefix.readUInt16BE(0) % 31 === 0;
+    const decoder = zlibWrapped ? createInflate() : createInflateRaw();
+    pipeline(message, decoder, output, () => undefined);
+  };
+  // Cancellation must also close the socket before the header is available.
+  output.once('close', () => message.destroy());
+  message.once('error', fail);
+  message.once('end', incomplete);
+  message.on('readable', start);
+  return output;
+}
+
+function decodeContent(message: http.IncomingMessage, encoding: string) {
   switch (encoding) {
     case 'br':
-      return createBrotliDecompress();
+      return pipeline(message, createBrotliDecompress(), () => undefined);
     case 'gzip':
     case 'x-gzip':
-      return createGunzip();
+      return pipeline(message, createGunzip(), () => undefined);
     case 'deflate':
     case 'x-deflate':
-      return createInflate();
+      return decodeDeflate(message);
     default:
       return null;
   }
@@ -41,14 +78,11 @@ function mediaResponse(message: http.IncomingMessage, url: string): Response {
   } else {
     const encoding = headers.get('content-encoding')?.trim().toLowerCase();
     if (encoding && encoding !== 'identity') {
-      const decoder = contentDecoder(encoding);
-      if (!decoder) {
+      body = decodeContent(message, encoding);
+      if (!body) {
         message.destroy();
         return new Response(null, { status: 502 });
       }
-      // pipeline propagates a truncated HTTP response into the decoder and
-      // destroys the HTTP stream when the downstream reader cancels.
-      body = pipeline(message, decoder, () => undefined);
       headers.delete('content-encoding');
       headers.delete('content-length');
     }

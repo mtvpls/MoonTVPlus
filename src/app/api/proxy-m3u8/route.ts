@@ -277,16 +277,34 @@ function resolveM3u8Links(
 
   // 解析基础URL
   const base = new URL(baseUrl);
+  const variables = new Map<string, string>();
 
   let isNextLineUrl = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
 
+    if (line.startsWith('#EXT-X-DEFINE:')) {
+      // A quoted VALUE may contain commas. Keep the original tag for the player.
+      const attrs = new Map<string, string>();
+      const fields = /(?:^|,)\s*([A-Z-]+)="([^"]*)"/g;
+      const definition = line.slice('#EXT-X-DEFINE:'.length);
+      let field;
+      while ((field = fields.exec(definition))) attrs.set(field[1], field[2]);
+      const name = attrs.get('NAME');
+      const value = attrs.get('VALUE');
+      if (name && value !== undefined) variables.set(name, value);
+      resolvedLines.push(line);
+      continue;
+    }
+
     // fMP4 初始化段与密钥都相对原始清单定位，保留 BYTERANGE 等其他属性。
     if (/^#EXT-X-(KEY|MAP):/.test(line)) {
       resolvedLines.push(line.replace(/\bURI="([^"]+)"/, (_, uri: string) => {
-        const absolute = new URL(uri, base);
+        // URL would encode the braces. Leave imported references to the player.
+        const expanded = uri.replace(/\{\$([\w-]+)\}/g, (ref, name) => variables.get(name) ?? ref);
+        if (/\{\$[\w-]+\}/.test(expanded)) return _;
+        const absolute = new URL(expanded, base);
         if (!/^https?:$/.test(absolute.protocol)) return _;
         const target = source === 'directplay' || proxySegments
           ? `${proxyOrigin}/api/proxy/vod/segment?url=${encodeURIComponent(absolute.href)}&source=${encodeURIComponent(source)}`
