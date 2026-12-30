@@ -26,6 +26,7 @@ import { createPortal } from 'react-dom';
 
 import { isAnimeCategoryText } from '@/lib/anime-keyword-expr';
 import { getAuthInfoFromBrowserCookie } from '@/lib/auth';
+import { searchTitleText, videoSearchTerm } from '@/lib/catalog-title-search';
 import {
   addSearchHistory,
   clearSearchHistory,
@@ -33,6 +34,7 @@ import {
   getSearchHistory,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { inferPlayType, normalizePlayTitle } from '@/lib/play-source-search';
 import { SearchResult } from '@/lib/types';
 import {
   appendSpecialSourceParam,
@@ -113,17 +115,17 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const searchParams = useSearchParams();
   const submittedSearchQuery = searchParams.get('q')?.trim() || '';
   const [tvboxOnly, setTvboxOnly] = useState(
-    searchParams.get('tvboxOnly') === '1'
+    !isSpecialEntry && searchParams.get('tvboxOnly') === '1'
   );
   const updateTvboxOnly = (enabled: boolean) => {
     if (enabled) setPrivateLibraryOnly(false);
     setTvboxOnly(enabled);
-    if (submittedSearchQuery) setForceRefresh(true);
+    if (submittedSearchQuery) setRefreshVersion(version => version + 1);
   };
   const updatePrivateLibraryOnly = (enabled: boolean) => {
     setPrivateLibraryOnly(enabled);
     if (enabled && tvboxOnly) setTvboxOnly(false);
-    if (submittedSearchQuery) setForceRefresh(true);
+    if (submittedSearchQuery) setRefreshVersion(version => version + 1);
   };
   const currentQueryRef = useRef<string>('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -147,8 +149,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       { douban_id?: number; episodes?: number; source_names: string[] }
     >
   >(new Map());
-  // 强制刷新状态
-  const [forceRefresh, setForceRefresh] = useState(false);
+  // Consume each click once. Resetting a boolean in the search effect would
+  // immediately start an ordinary request and close the refresh stream.
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const handledRefresh = useRef(0);
   // 是否使用了缓存结果
   const [isFromCache, setIsFromCache] = useState(false);
   // 精确搜索开关
@@ -159,6 +163,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   const privateLibraryOnlyLoadedRef = useRef(false);
   const advancedButtonRefs = useRef<HTMLButtonElement[]>([]);
   const advancedDropdownRefs = useRef<HTMLDivElement[]>([]);
+
+  const searchScope = tvboxOnly ? 'tvboxOnly' : privateLibraryOnly ? 'privateOnly' : undefined;
+  const scopeParam = searchScope ? `&${searchScope}=1` : '';
 
   // 生成缓存键
   const getCacheKey = (query: string) => {
@@ -363,10 +370,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
   // 在“无排序”场景用于每个源批次的预排序：完全匹配标题优先，其次年份倒序，未知年份最后
   const sortBatchForNoOrder = (items: SearchResult[]) => {
-    const q = currentQueryRef.current.trim();
+    const q = searchTitleText(currentQueryRef.current);
     return items.slice().sort((a, b) => {
-      const aExact = (a.title || '').trim() === q;
-      const bExact = (b.title || '').trim() === q;
+      const aExact = searchTitleText(a.title || '') === q;
+      const bExact = searchTitleText(b.title || '') === q;
       if (aExact && !bExact) return -1;
       if (!aExact && bExact) return 1;
 
@@ -405,66 +412,13 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     return order === 'asc' ? aNum - bNum : bNum - aNum;
   };
 
-  // 规范化标题用于聚合（去除特殊符号、括号、空格和全角空格）
-  const normalizeTitle = (title: string) => {
-    return title
-      .replace(/[\s\u3000]/g, '') // 去除空格和全角空格
-      .replace(/[()（）[\]【】{}「」『』<>《》]/g, '') // 去除各种括号
-      .replace(/[^\w\u4e00-\u9fa5]/g, ''); // 去除特殊符号，保留字母、数字、下划线和中文
-  };
-
-  // 辅助函数：获取视频类型
-  const getType = (item: SearchResult): 'movie' | 'tv' => {
-    // 1. Emby 和 OpenList 源：使用 type_name（基于 TMDB，最可靠）
-    if (
-      item.source === 'emby' ||
-      item.source?.startsWith('emby_') ||
-      item.source === 'openlist'
-    ) {
-      return item.type_name === '电影' ? 'movie' : 'tv';
-    }
-
-    // 2. API 采集源：综合判断
-    const typeName = item.type_name?.toLowerCase() || '';
-
-    // 2.1 明确包含"电影"或"movie"或"片"的，判断为电影
-    if (
-      typeName.includes('电影') ||
-      typeName.includes('movie') ||
-      (typeName.endsWith('片') && !typeName.includes('动漫'))
-    ) {
-      return 'movie';
-    }
-
-    // 2.2 包含"剧"、"动漫"、"综艺"等关键词的，判断为剧集
-    if (
-      typeName.includes('剧') ||
-      typeName.includes('动漫') ||
-      typeName.includes('综艺') ||
-      typeName.includes('anime')
-    ) {
-      return 'tv';
-    }
-
-    // 2.3 检查 episodes_titles：如果包含"第X集"，判断为剧集
-    if (item.episodes_titles && item.episodes_titles.length > 0) {
-      const firstTitle = item.episodes_titles[0] || '';
-      if (/第\d+集|第\d+话|EP?\d+/i.test(firstTitle)) {
-        return 'tv';
-      }
-    }
-
-    // 2.4 兜底：使用集数（最不可靠；懒详情源用备注里解析出的集数）
-    return getEpisodeCount(item) === 1 ? 'movie' : 'tv';
-  };
-
   // 辅助函数：检查标题是否包含搜索词（用于精确搜索）
   const titleContainsQuery = (title: string, query: string): boolean => {
     if (!exactSearch) return true; // 如果未开启精确搜索，不过滤
     if (!query || !title) return true; // 如果没有搜索词或标题，不过滤
 
-    const normalizedTitle = title.toLowerCase();
-    const normalizedQuery = query.toLowerCase();
+    const normalizedTitle = searchTitleText(title);
+    const normalizedQuery = searchTitleText(query);
 
     return normalizedTitle.includes(normalizedQuery);
   };
@@ -483,9 +437,9 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     const preliminaryMap = new Map<string, SearchResult[]>();
 
     allExactSearchResults.forEach((item) => {
-      const normalizedTitle = normalizeTitle(item.title);
-      const type = getType(item);
-      const preliminaryKey = `${normalizedTitle}-${type}`;
+      const normalizedTitle = normalizePlayTitle(item.title);
+      const type = inferPlayType(item);
+      const preliminaryKey = `${normalizedTitle}-${type ?? 'unknown'}`;
 
       const arr = preliminaryMap.get(preliminaryKey) || [];
       arr.push(item);
@@ -775,8 +729,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a.title === searchQuery.trim();
-      const bExactMatch = b.title === searchQuery.trim();
+      const aExactMatch = searchTitleText(a.title) === searchTitleText(searchQuery);
+      const bExactMatch = searchTitleText(b.title) === searchTitleText(searchQuery);
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -815,8 +769,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       if (yearComp !== 0) return yearComp;
 
       // 年份相同时，精确匹配在前
-      const aExactMatch = a[1][0].title === searchQuery.trim();
-      const bExactMatch = b[1][0].title === searchQuery.trim();
+      const aExactMatch = searchTitleText(a[1][0].title) === searchTitleText(searchQuery);
+      const bExactMatch = searchTitleText(b[1][0].title) === searchTitleText(searchQuery);
       if (aExactMatch && !bExactMatch) return -1;
       if (!aExactMatch && bExactMatch) return 1;
 
@@ -879,12 +833,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
   }, [privateLibraryOnly]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('searchTvboxOnly', String(tvboxOnly));
-    }
-  }, [tvboxOnly]);
-
-  useEffect(() => {
     if (!advancedOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
@@ -928,16 +876,16 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       return appendSpecialSourceParam(
         `/play?title=${encodeURIComponent(
           params.title.trim()
-        )}${yearParam}${typeParam}${preferParam}${queryParam}`
+        )}${yearParam}${typeParam}${preferParam}${queryParam}${scopeParam}`
       );
     }
 
     return appendSpecialSourceParam(
-      `/play?source=${params.source}&id=${
-        params.id
+      `/play?source=${encodeURIComponent(params.source)}&id=${
+        encodeURIComponent(params.id)
       }&title=${encodeURIComponent(
         params.title.trim()
-      )}${yearParam}${preferParam}${queryParam}${typeParam}`
+      )}${yearParam}${preferParam}${queryParam}${typeParam}${scopeParam}`
     );
   };
 
@@ -954,7 +902,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     title: string;
     poster: string;
     year?: string;
-    type: 'movie' | 'tv';
+    type?: 'movie' | 'tv';
     episodes?: number;
     sourceName?: string;
     sourceNames?: string[];
@@ -1026,7 +974,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                   {item.title}
                 </h3>
                 <div className='mt-2 flex flex-wrap gap-2'>
-                  {renderTag(
+                  {item.type && renderTag(
                     item.type === 'movie' ? '电影' : '剧集',
                     'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300'
                   )}
@@ -1295,6 +1243,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       }
     }
 
+    // A scope switch can repeat the same query while a previous response is in flight.
+    const controller = new AbortController();
+    const { signal } = controller;
+    const forceRefresh = handledRefresh.current !== refreshVersion;
+    handledRefresh.current = refreshVersion;
     currentQueryRef.current = query.trim();
 
     const typeParam = searchParams.get('type');
@@ -1326,9 +1279,6 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         setShowResults(false);
         setShowSuggestions(false);
       }
-      if (forceRefresh) {
-        setForceRefresh(false);
-      }
       return;
     }
 
@@ -1336,6 +1286,12 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       setSearchQuery(query);
 
       const trimmed = query.trim();
+      const term = privateLibraryOnly ? trimmed : videoSearchTerm(trimmed);
+      const params = new URLSearchParams({ q: term });
+      if (term !== trimmed) params.set('privateQuery', trimmed);
+      if (privateLibraryOnly) params.set('privateOnly', '1');
+      if (tvboxOnly) params.set('tvboxOnly', '1');
+      if (forceRefresh) params.set('retry', String(Date.now()));
 
       // 检查是否有缓存且不是强制刷新
       if (!forceRefresh) {
@@ -1356,10 +1312,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       }
 
       // 如果是强制刷新，清除缓存
-      if (forceRefresh) {
-        clearCachedResults(trimmed);
-        setForceRefresh(false);
-      }
+      if (forceRefresh) clearCachedResults(trimmed);
 
       // 开始新搜索时，重置缓存标记
       setIsFromCache(false);
@@ -1404,17 +1357,22 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
 
       if (currentFluidSearch) {
         // 流式搜索：打开新的流式连接
-        const searchUrl = `/api/search/ws?q=${encodeURIComponent(trimmed)}${
-          privateLibraryOnly ? '&privateOnly=1' : ''
-        }${tvboxOnly ? '&tvboxOnly=1' : ''}`;
+        const searchUrl = `/api/search/ws?${params}`;
         const es = new EventSource(appendSpecialSourceParam(searchUrl));
         eventSourceRef.current = es;
+        signal.addEventListener('abort', () => {
+          es.close();
+          if (eventSourceRef.current === es) eventSourceRef.current = null;
+          if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+          pendingResultsRef.current = [];
+        }, { once: true });
 
         es.onmessage = (event) => {
           if (!event.data) return;
           try {
             const payload = JSON.parse(event.data);
-            if (currentQueryRef.current !== trimmed) return;
+            if (signal.aborted || currentQueryRef.current !== trimmed) return;
             switch (payload.type) {
               case 'start':
                 setTotalSources(payload.totalSources || 0);
@@ -1490,6 +1448,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         };
 
         es.onerror = () => {
+          if (signal.aborted) return;
           setIsLoading(false);
           // 错误时也清空缓冲
           if (pendingResultsRef.current.length > 0) {
@@ -1512,13 +1471,11 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
         };
       } else {
         // 传统搜索：使用普通接口
-        const searchUrl = `/api/search?q=${encodeURIComponent(trimmed)}${
-          privateLibraryOnly ? '&privateOnly=1' : ''
-        }${tvboxOnly ? '&tvboxOnly=1' : ''}`;
-        fetch(appendSpecialSourceParam(searchUrl))
+        const searchUrl = `/api/search?${params}`;
+        fetch(appendSpecialSourceParam(searchUrl), { signal })
           .then((response) => response.json())
           .then((data) => {
-            if (currentQueryRef.current !== trimmed) return;
+            if (signal.aborted || currentQueryRef.current !== trimmed) return;
 
             if (data.results && Array.isArray(data.results)) {
               const activeYearOrder =
@@ -1537,7 +1494,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
             setIsLoading(false);
           })
           .catch(() => {
-            setIsLoading(false);
+            if (!signal.aborted) setIsLoading(false);
           });
       }
       setShowSuggestions(false);
@@ -1548,9 +1505,10 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       setShowResults(false);
       setShowSuggestions(false);
     }
+    return () => controller.abort();
   }, [
     searchParams,
-    forceRefresh,
+    refreshVersion,
     converterReady,
     privateLibraryOnlyReady,
     privateLibraryOnly,
@@ -1651,7 +1609,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
     // 否则 effect 不会重新执行，播放页还可能继续读取上一轮结果。
     if (activeTab === 'video' && trimmed === searchParams.get('q')?.trim()) {
       clearCachedResults(trimmed);
-      setForceRefresh(true);
+      setRefreshVersion(version => version + 1);
+      return;
     }
 
     // 根据当前选项卡执行不同的搜索
@@ -1700,7 +1659,8 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
       processedSuggestion.trim() === searchParams.get('q')?.trim()
     ) {
       clearCachedResults(processedSuggestion);
-      setForceRefresh(true);
+      setRefreshVersion(version => version + 1);
+      return;
     }
 
     // 根据当前选项卡执行不同的搜索
@@ -2212,7 +2172,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                       {searchQuery && (
                         <button
                           onClick={() => {
-                            setForceRefresh(true);
+                            setRefreshVersion(version => version + 1);
                           }}
                           disabled={isLoading}
                           className='flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-gray-600 transition-colors hover:bg-green-50 hover:text-green-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400 dark:hover:bg-gray-700/50 dark:hover:text-green-400'
@@ -2394,20 +2354,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                               const { episodes, source_names, douban_id } =
                                 computeGroupStats(group);
 
-                              const lastDashIndex = mapKey.lastIndexOf('-');
-                              const secondLastDashIndex = mapKey.lastIndexOf(
-                                '-',
-                                lastDashIndex - 1
-                              );
-                              const type =
-                                secondLastDashIndex > 0
-                                  ? (mapKey.substring(
-                                      secondLastDashIndex + 1,
-                                      lastDashIndex
-                                    ) as 'movie' | 'tv')
-                                  : episodes === 1
-                                  ? 'movie'
-                                  : 'tv';
+                              const type = inferPlayType(group[0]);
 
                               if (!groupStatsRef.current.has(mapKey)) {
                                 groupStatsRef.current.set(mapKey, {
@@ -2442,6 +2389,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                                   <VideoCard
                                     ref={getGroupRef(mapKey)}
                                     from='search'
+                                    searchScope={searchScope}
                                     onBeforeNavigate={
                                       savePartialCacheForPlayback
                                     }
@@ -2471,8 +2419,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                               );
                             })
                           : filteredAllResults.map((item) => {
-                              const type =
-                                getEpisodeCount(item) > 1 ? 'tv' : 'movie';
+                              const type = inferPlayType(item);
                               const itemIsAnime = isAnimeCategoryText(
                                 item.type_name,
                                 item.class
@@ -2522,6 +2469,7 @@ export function SearchPageClient({ searchBase = '/search' }: { searchBase?: stri
                                     }
                                     year={item.year}
                                     from='search'
+                                    searchScope={searchScope}
                                     type={type}
                                     isAnime={itemIsAnime}
                                     typeName={item.type_name || item.class}

@@ -92,8 +92,13 @@ export default function BannerCarousel({
   };
 
   // 跳转到播放页面
-  const handlePlay = (title: string) => {
-    router.push(`/play?title=${encodeURIComponent(title)}`);
+  const handlePlay = (item: BannerItem) => {
+    const params = new URLSearchParams({ title: item.title });
+    // TX uses a placeholder TV type even for films.
+    if (dataSource !== 'TX' && item.media_type) params.set('stype', item.media_type);
+    const year = item.release_date?.match(/^\d{4}/)?.[0];
+    if (year) params.set('year', year);
+    router.push(`/play?${params}`);
   };
 
   // 切换音量
@@ -513,7 +518,7 @@ export default function BannerCarousel({
       onClick={() => {
         // 移动端点击整个轮播图跳转
         if (window.innerWidth < 768) {
-          handlePlay(currentItem.title);
+          handlePlay(currentItem);
         }
       }}
     >
@@ -641,7 +646,7 @@ export default function BannerCarousel({
           <button
             onClick={(e) => {
               e.stopPropagation();
-              handlePlay(currentItem.title);
+              handlePlay(currentItem);
             }}
             className='hidden md:flex items-center gap-2 px-6 py-3 bg-gray-500/30 hover:bg-gray-500/50 backdrop-blur-sm text-white font-semibold rounded-lg transition-all pointer-events-auto'
           >

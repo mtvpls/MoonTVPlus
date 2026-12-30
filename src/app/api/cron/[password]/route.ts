@@ -18,13 +18,16 @@ import { fetchVideoDetail } from '@/lib/fetchVideoDetail';
 import {
   getLastGlobalLiveRefreshTime,
   getLiveRefreshIntervalHours,
-  refreshLiveChannels,
+  refreshEnabledLiveChannelCounts,
   setLastGlobalLiveRefreshTime,
 } from '@/lib/live';
 import { MangaChapter, MangaShelfItem } from '@/lib/manga.types';
 import { startOpenListRefresh } from '@/lib/openlist-refresh';
 import { getSuwayomiConfig, loginWithSimpleAuth, SuwayomiClient } from '@/lib/suwayomi.client';
 import { SearchResult } from '@/lib/types';
+import { parsePlayRecordKey } from '@/lib/play-record-key';
+import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
+import { createTVBoxHistoryRefresh } from '@/lib/tvbox-history.server';
 import { syncTVBoxLiveSources } from '@/lib/tvbox-live.server';
 
 export const runtime = 'nodejs';
@@ -259,26 +262,8 @@ async function refreshAllLiveChannels() {
   try { await syncTVBoxLiveSources(true); } catch (error) {
     console.warn('同步 TVBox 直播源失败:', error);
   }
-  // 并发刷新所有启用的直播源
-  const refreshPromises = (config.LiveConfig || [])
-    .filter(liveInfo => !liveInfo.disabled && (!liveInfo.tvbox || config.TVBoxBridgeConfig?.Enabled))
-    .map(async (liveInfo) => {
-      try {
-        const nums = await refreshLiveChannels(liveInfo);
-        liveInfo.channelNumber = nums;
-      } catch (error) {
-        console.error(`刷新直播源失败 [${liveInfo.name || liveInfo.key}]:`, error);
-        liveInfo.channelNumber = 0;
-      }
-    });
-
-  // 等待所有刷新任务完成
-  await Promise.all(refreshPromises);
-
+  await refreshEnabledLiveChannelCounts();
   setLastGlobalLiveRefreshTime(Date.now());
-
-  // 保存配置
-  await db.saveAdminConfig(config);
 }
 
 async function refreshConfig() {
@@ -352,6 +337,7 @@ async function refreshRecordAndFavorites() {
       return source.startsWith('emby') || source === 'openlist' || source === 'xiaoya' || source.startsWith('live');
     };
 
+    const tvboxHistory = createTVBoxHistoryRefresh();
     // 函数级缓存：key 为 `${source}+${id}`，值为 Promise<VideoDetail | null>
     const detailCache = new Map<string, Promise<SearchResult | null>>();
     const mangaDetailCache = new Map<
@@ -451,7 +437,7 @@ async function refreshRecordAndFavorites() {
 
         for (const [key, record] of Object.entries(playRecords)) {
           try {
-            const [source, id] = key.split('+');
+            const { source, id } = parsePlayRecordKey(key);
             if (!source || !id) {
               console.warn(`跳过无效的播放记录键: ${key}`);
               continue;
@@ -460,6 +446,12 @@ async function refreshRecordAndFavorites() {
             // 检查是否应该跳过该源
             if (shouldSkipSource(source)) {
               console.log(`跳过播放记录 (源被过滤): ${key}`);
+              processedRecords++;
+              continue;
+            }
+
+            if (isTVBoxBridgeSource(source)) {
+              tvboxHistory.enqueue(user, key, record);
               processedRecords++;
               continue;
             }
@@ -528,7 +520,7 @@ async function refreshRecordAndFavorites() {
 
         for (const [key, fav] of Object.entries(favorites)) {
           try {
-            const [source, id] = key.split('+');
+            const { source, id } = parsePlayRecordKey(key);
             if (!source || !id) {
               console.warn(`跳过无效的收藏键: ${key}`);
               continue;
@@ -595,7 +587,7 @@ async function refreshRecordAndFavorites() {
 
               // 收集更新信息用于邮件
               const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-              const playUrl = `${siteUrl}/play?source=${source}&id=${id}&title=${encodeURIComponent(fav.title)}`;
+              const playUrl = `${siteUrl}/play?${new URLSearchParams({ source, id, title: fav.title })}`;
               userUpdates.push({
                 title: fav.title,
                 oldEpisodes: fav.total_episodes,
@@ -809,6 +801,8 @@ async function refreshRecordAndFavorites() {
       await Promise.all(batch.map(user => processUser(user)));
     }
 
+    await tvboxHistory.finish();
+    console.log('TVBox 历史检查完成', JSON.stringify(tvboxHistory.stats));
     console.log('刷新播放记录/收藏任务完成');
   } catch (err) {
     console.error('刷新播放记录/收藏任务启动失败', err);

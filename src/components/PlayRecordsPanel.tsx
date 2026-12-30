@@ -11,7 +11,9 @@ import {
   getAllPlayRecords,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { parsePlayRecordKey } from '@/lib/play-record-key';
 
+import EpisodeUpdateBadge from '@/components/EpisodeUpdateBadge';
 import VideoCard from '@/components/VideoCard';
 
 type PlayRecordItem = PlayRecord & {
@@ -22,11 +24,6 @@ interface PlayRecordsPanelProps {
   isOpen: boolean;
   onClose: () => void;
 }
-
-const parseKey = (key: string) => {
-  const [source, id] = key.split('+');
-  return { source, id };
-};
 
 const getProgress = (record: PlayRecord) => {
   if (record.total_time === 0) return 0;
@@ -251,7 +248,7 @@ export default function PlayRecordsPanel({
           ) : (
             <div className='grid grid-cols-3 gap-x-2 gap-y-14 sm:gap-y-20 px-0 sm:px-2 sm:grid-cols-[repeat(auto-fill,_minmax(11rem,_1fr))] sm:gap-x-8'>
               {playRecords.map((record) => {
-                const { source, id } = parseKey(record.key);
+                const { source, id } = parsePlayRecordKey(record.key);
                 const checked = selectedKeys.has(record.key);
 
                 return (
@@ -280,6 +277,7 @@ export default function PlayRecordsPanel({
                       totalTime={record.total_time}
                       isDuanju={Boolean(record.is_duanju)}
                     />
+                    <EpisodeUpdateBadge count={record.new_episodes} />
                     {editMode && (
                       <button
                         type='button'

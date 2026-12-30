@@ -1,11 +1,8 @@
-import { createAdFilteringHlsLoader } from './hls-ad-filter.client';
+const PLAYBACK_PROBE_TIMEOUT_MS = 6000;
 
-const PLAYBACK_PROBE_TIMEOUT_MS = 4000;
-
-export async function withPlaybackProbeTimeout<T>(
+async function withPlaybackProbeTimeout<T>(
   signal: AbortSignal,
-  probe: (signal: AbortSignal) => Promise<T>,
-  timeoutMs = PLAYBACK_PROBE_TIMEOUT_MS
+  probe: (signal: AbortSignal) => Promise<T>
 ): Promise<T | undefined> {
   if (signal.aborted) return;
 
@@ -17,7 +14,7 @@ export async function withPlaybackProbeTimeout<T>(
     });
   });
   signal.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, timeoutMs);
+  const timer = setTimeout(abort, PLAYBACK_PROBE_TIMEOUT_MS);
 
   try {
     return await Promise.race([cancelled, probe(controller.signal)]);
@@ -28,79 +25,43 @@ export async function withPlaybackProbeTimeout<T>(
   }
 }
 
-/** HLS 只检查播放列表，原生媒体读到元数据即通过。 */
-export async function probePlaybackUrl(
-  url: string,
-  useHls: boolean,
+/** Let the best candidate start first. After a stall, allow a second
+ * check while retaining the first one's full deadline. Detail lookups
+ * may add more lines to the same queue. */
+export async function firstPlayableCandidate<Candidate, Result>(
   signal: AbortSignal,
-  {
-    adFilter,
-    timeoutMs = PLAYBACK_PROBE_TIMEOUT_MS,
-  }: { adFilter?: { source: string; code: string }; timeoutMs?: number } = {}
-): Promise<boolean> {
-  const Hls = useHls ? (await import('hls.js')).default : null;
-  if (signal.aborted) return false;
-
-  return new Promise((resolve) => {
-    const loadPolicy = {
-      default: {
-        maxTimeToFirstByteMs: timeoutMs,
-        maxLoadTimeMs: timeoutMs,
-        timeoutRetry: null,
-        errorRetry: null,
-      },
-    };
-    const hls = Hls?.isSupported()
-      ? new Hls({
-          autoStartLoad: false,
-          manifestLoadPolicy: loadPolicy,
-          ...(adFilter && {
-            loader: createAdFilteringHlsLoader(
-              Hls,
-              () => adFilter.source,
-              () => adFilter.code
-            ),
-          }),
-        })
-      : null;
-    const video = hls ? null : document.createElement('video');
-
-    let settled = false;
-    const finish = (available: boolean) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', onAbort);
-      hls?.destroy();
-      if (video) {
-        video.onloadedmetadata = null;
-        video.onerror = null;
-        video.removeAttribute('src');
-        video.load();
+  takeNext: () => Candidate | undefined,
+  check: (candidate: Candidate, signal: AbortSignal) => Promise<Result | undefined>
+): Promise<Result | undefined> {
+  if (signal.aborted) return;
+  const checks = new AbortController();
+  const cancel = () => checks.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  let winner: Result | undefined;
+  const worker = async () => {
+    while (!checks.signal.aborted) {
+      const candidate = takeNext();
+      if (candidate === undefined) return;
+      const result = await withPlaybackProbeTimeout(checks.signal,
+        current => check(candidate, current)
+      ).catch(() => undefined);
+      if (result !== undefined && !checks.signal.aborted) {
+        winner = result;
+        cancel();
       }
-      resolve(available);
-    };
-    const onAbort = () => finish(false);
-    signal.addEventListener('abort', onAbort, { once: true });
-
-    try {
-      if (hls && Hls) {
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal) queueMicrotask(() => finish(false));
-        });
-        hls.on(Hls.Events.MANIFEST_LOADED, () => {
-          queueMicrotask(() => finish(true));
-        });
-        hls.loadSource(url);
-      } else if (video) {
-        video.preload = 'metadata';
-        video.onloadedmetadata = () => finish(true);
-        video.onerror = () => finish(false);
-        // 原生媒体不设置 crossOrigin，可读取未提供 CORS 许可的直链。
-        video.src = url;
-        video.load();
-      }
-    } catch {
-      finish(false);
     }
-  });
+  };
+
+  let second: Promise<void> | undefined;
+  const timer = setTimeout(() => { second = worker(); }, 800);
+  try {
+    await worker();
+    clearTimeout(timer);
+    await second;
+    return signal.aborted ? undefined : winner;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+    cancel();
+  }
 }

@@ -155,6 +155,8 @@ function LivePageClient() {
   >('loading');
   const [loadingMessage, setLoadingMessage] = useState('正在加载直播源...');
   const [error, setError] = useState<string | null>(null);
+  const [playlistError, setPlaylistError] = useState<{ key: string; message: string } | null>(null);
+  const channelRequestRef = useRef(0);
 
   // 直播源相关
   const [liveSources, setLiveSources] = useState<LiveSource[]>([]);
@@ -457,24 +459,41 @@ function LivePageClient() {
   };
 
   // 获取频道列表
-  const fetchChannels = async (source: LiveSource) => {
+  const historyWrites = useRef(Promise.resolve());
+  const saveChannelHistory = (source: LiveSource, channel: LiveChannel) => {
+    if (!isLivePlayRecordSavingEnabled()) return;
+    const selectedAt = Date.now();
+    void savePlayRecord(`live_${source.key}`, `live_${channel.id}`, {
+      title: channel.name,
+      source_name: source.name,
+      cover: getLogoUrl(channel.logo, source.key),
+      year: '',
+      index: 1,
+      total_episodes: 1,
+      play_time: 0,
+      total_time: 0,
+      save_time: selectedAt,
+      search_title: '',
+      origin: 'live',
+    }, historyWrites).catch(err => console.error('保存播放记录失败:', err));
+  };
+
+  const fetchChannels = async (source: LiveSource, requestId = ++channelRequestRef.current) => {
+    setPlaylistError(null);
     try {
       setIsVideoLoading(true);
 
       // 从 cachedLiveChannels 获取频道信息
       const response = await fetch(`/api/live/channels?source=${source.key}`);
-      if (!response.ok) {
-        throw new Error('获取频道列表失败');
-      }
-
-      const result = await response.json();
-      if (!result.success) {
+      const result = await response.json().catch(() => ({}));
+      if (requestId !== channelRequestRef.current) return;
+      if (!response.ok || !result.success) {
         throw new Error(result.error || '获取频道列表失败');
       }
 
       const channelsData = result.data;
       if (!channelsData || channelsData.length === 0) {
-        // 不抛出错误，而是设置空频道列表
+        setPlaylistError({ key: source.key, message: '此直播列表没有可识别的频道' });
         setCurrentChannels([]);
         setGroupedChannels({});
         setFilteredChannels([]);
@@ -521,7 +540,7 @@ function LivePageClient() {
             setVideoUrl(foundChannel.url);
             // 延迟滚动到选中的频道
             setTimeout(() => {
-              scrollToChannel(foundChannel);
+              if (requestId === channelRequestRef.current) scrollToChannel(foundChannel);
             }, 200);
           } else {
             selectedChannel = channels[0];
@@ -538,27 +557,9 @@ function LivePageClient() {
         if (selectedChannel) {
           fetchEpgData(selectedChannel, source);
 
-          // 保存播放记录（由本地设置控制，默认关闭）
-          if (isLivePlayRecordSavingEnabled()) {
-            try {
-              await savePlayRecord(`live_${source.key}`, `live_${selectedChannel.id}`, {
-                title: selectedChannel.name,
-                source_name: source.name,
-                year: '',
-                cover: getLogoUrl(selectedChannel.logo, source.key),
-                index: 1,
-                total_episodes: 1,
-                play_time: 0,
-                total_time: 0,
-                save_time: Date.now(),
-                search_title: '',
-                origin: 'live',
-              });
-            } catch (err) {
-              console.error('保存播放记录失败:', err);
-            }
-          }
+          saveChannelHistory(source, selectedChannel);
 
+          if (requestId !== channelRequestRef.current) return;
           // 更新URL参数
           const newSearchParams = new URLSearchParams(searchParams.toString());
           newSearchParams.set('source', source.key);
@@ -605,14 +606,15 @@ function LivePageClient() {
 
         // 使用更长的延迟，确保状态更新和DOM渲染完成
         setTimeout(() => {
-          simulateGroupClick(targetGroup);
+          if (requestId === channelRequestRef.current) simulateGroupClick(targetGroup);
         }, 500); // 增加延迟时间，确保状态更新和DOM渲染完成
       }
 
       setIsVideoLoading(false);
     } catch (err) {
+      if (requestId !== channelRequestRef.current) return;
       console.error('获取频道列表失败:', err);
-      // 不设置错误，而是设置空频道列表
+      setPlaylistError({ key: source.key, message: err instanceof Error ? err.message : '获取频道列表失败' });
       setCurrentChannels([]);
       setGroupedChannels({});
       setFilteredChannels([]);
@@ -630,6 +632,7 @@ function LivePageClient() {
 
   // 切换直播源
   const handleSourceChange = async (source: LiveSource) => {
+    const requestId = ++channelRequestRef.current;
     try {
       // 设置切换状态，锁住频道切换器
       setIsSwitchingSource(true);
@@ -647,7 +650,8 @@ function LivePageClient() {
       setSearchKeyword('');
 
       setCurrentSource(source);
-      await fetchChannels(source);
+      await fetchChannels(source, requestId);
+      if (requestId !== channelRequestRef.current) return;
 
       // 更新URL参数 - 切换直播源时清除频道id，因为新的直播源会有不同的频道列表
       const newSearchParams = new URLSearchParams(searchParams.toString());
@@ -660,10 +664,10 @@ function LivePageClient() {
       console.error('切换直播源失败:', err);
       // 不设置错误，保持当前状态
     } finally {
-      // 切换完成，解锁频道切换器
-      setIsSwitchingSource(false);
-      // 自动切换到频道 tab
-      setActiveTab('channels');
+      if (requestId === channelRequestRef.current) {
+        setIsSwitchingSource(false);
+        setActiveTab('channels');
+      }
     }
   };
 
@@ -725,30 +729,9 @@ function LivePageClient() {
       scrollToChannel(channel);
     }, 100);
 
-    // 获取节目单信息
     if (currentSource) {
+      saveChannelHistory(currentSource, channel);
       await fetchEpgData(channel, currentSource);
-    }
-
-    // 保存播放记录（由本地设置控制，默认关闭）
-    if (currentSource && isLivePlayRecordSavingEnabled()) {
-      try {
-        await savePlayRecord(`live_${currentSource.key}`, `live_${channel.id}`, {
-          title: channel.name,
-          source_name: currentSource.name,
-          year: '',
-          cover: getLogoUrl(channel.logo, currentSource.key),
-          index: 1,
-          total_episodes: 1,
-          play_time: 0,
-          total_time: 0,
-          save_time: Date.now(),
-          search_title: '',
-          origin: 'live',
-        });
-      } catch (err) {
-        console.error('保存播放记录失败:', err);
-      }
     }
   };
 
@@ -777,11 +760,12 @@ function LivePageClient() {
   };
 
   // 模拟点击分组的函数
-  const simulateGroupClick = (group: string, retryCount = 0) => {
+  const simulateGroupClick = (group: string, retryCount = 0, requestId = channelRequestRef.current) => {
+    if (requestId !== channelRequestRef.current) return;
     if (!groupContainerRef.current) {
       if (retryCount < 10) {
         setTimeout(() => {
-          simulateGroupClick(group, retryCount + 1);
+          simulateGroupClick(group, retryCount + 1, requestId);
         }, 200);
         return;
       } else {
@@ -2195,7 +2179,7 @@ function LivePageClient() {
           container: artRef.current,
           url: targetUrl,
           poster: currentChannel.logo,
-          volume: 0.7,
+          volume: 1,
           isLive: true, // 设置为直播模式
           muted: false,
           autoplay: true,
@@ -2665,6 +2649,16 @@ function LivePageClient() {
                   ref={artRef}
                   className='bg-black w-full h-full rounded-xl overflow-hidden shadow-lg border border-white/0 dark:border-white/30'
                 ></div>
+
+                {playlistError && playlistError.key === currentSource?.key && (
+                  <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/90 p-6 text-center text-white">
+                    <p>{playlistError.message}</p>
+                    <button type="button" className="rounded bg-white/15 px-4 py-2" onClick={() => {
+                      setIsChannelListCollapsed(false);
+                      setActiveTab('sources');
+                    }}>切换直播源</button>
+                  </div>
+                )}
 
                 {/* 不支持的直播类型提示 */}
                 {unsupportedType && (

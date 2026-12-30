@@ -268,6 +268,20 @@ export function loadLocalEpisodeProgressRecord(
   return episodes[String(episodeIndex)] || null;
 }
 
+/** 播放记录按整秒保存。保留看完标记，但不把片尾当作下次的起播位置。 */
+export function getEpisodeResumeTime(
+  playTime: number,
+  totalTime: number,
+  outroTime = 0
+): number | null {
+  if (!Number.isFinite(playTime) || playTime <= 0) return null;
+  if (Number.isFinite(totalTime) && totalTime > 0) {
+    const end = totalTime + Math.min(0, outroTime);
+    if (playTime >= Math.floor(end)) return null;
+  }
+  return playTime;
+}
+
 export function loadLocalEpisodeProgress(
   contentKey: string | null,
   episodeIndex: number
@@ -277,8 +291,8 @@ export function loadLocalEpisodeProgress(
     return null;
   }
 
-  return Number.isFinite(record.playTime) && record.playTime > 1
-    ? Math.floor(record.playTime)
+  return record.playTime > 1
+    ? getEpisodeResumeTime(record.playTime, record.totalTime)
     : null;
 }
 

@@ -25,11 +25,8 @@ export function getActiveTVBoxBridgeConfigUrl(
   return selectedDepotUrl || configUrl;
 }
 
-/** 多源优选时单个站点最多测速的线路数；单源线路优选不受此限制。 */
+/** 网页快速优选每站优先测速的线路数，也是 TV 端每站的测速上限。 */
 export const TVBOX_BRIDGE_MAX_TEST_LINES = 5;
-
-/** 优选阶段最多参与测速的 tvbox 源数量（进入播放后的线路测速不受此限制） */
-export const TVBOX_BRIDGE_MAX_SEARCH_SOURCES = 10;
 
 export const TVBOX_BRIDGE_PROBE_BATCH_SIZE = 100;
 
@@ -135,6 +132,16 @@ export interface TVBoxBridgeLine {
 
 export function buildTVBoxBridgeSourceValue(siteKey: string) {
   return `${TVBOX_BRIDGE_SOURCE_PREFIX}${siteKey}`;
+}
+
+/** Only format display text. TVBox requests and cache keys need the original site and line IDs. */
+export function formatTVBoxDisplayName(name: string): string {
+  const prefix = name.match(/^\s*([【[])\s*\d+(?:\.\d+)?\s*ms\s*(?:[|｜]\s*([^\]】]*))?([\]】])/i);
+  if (!prefix) return name;
+  const label = prefix[2]?.trim();
+  const rest = name.slice(prefix[0].length);
+  if (!label) return rest.trimStart() || '未命名';
+  return rest.trim() ? prefix[1] + label + prefix[3] + rest : label;
 }
 
 export function isTVBoxBridgeSource(source?: string): boolean {

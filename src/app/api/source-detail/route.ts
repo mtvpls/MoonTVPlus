@@ -178,8 +178,7 @@ export async function GET(request: NextRequest) {
         await import('@/lib/tvbox-bridge.server');
 
       const sites = await resolveTVBoxBridgeSites(
-        authInfo.username,
-        specialOnly
+        authInfo.username, specialOnly, request.signal, 'throw'
       );
       const site = sites.find((item) => item.siteKey === bridgeSiteKey);
       if (!site) {
@@ -1263,7 +1262,7 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  if (!/^[\w-]+$/.test(id)) {
+  if (!/^[\w+-]+$/.test(id)) {
     return NextResponse.json({ error: '无效的视频ID格式' }, { status: 400 });
   }
 

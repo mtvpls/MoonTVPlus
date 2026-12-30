@@ -16,7 +16,8 @@ const AD_KEYWORDS = [
 export function filterAdsFromM3U8(
   type: string,
   m3u8Content: string,
-  customCode?: string
+  customCode?: string,
+  segmentName?: (uri: string) => string
 ): string {
   // 自定义去广告代码优先（管理员在后台配的，按源区分）
   if (customCode && customCode.trim()) {
@@ -64,7 +65,7 @@ export function filterAdsFromM3U8(
     // #EXTINF 下一行是分段地址，命中广告关键字就把两行一起丢
     if (line.includes('#EXTINF:')) {
       if (i + 1 < lines.length) {
-        const nextLine = lines[i + 1];
+        const nextLine = segmentName?.(lines[i + 1]) ?? lines[i + 1];
         const containsAdKeyword = AD_KEYWORDS.some((keyword) =>
           nextLine.toLowerCase().includes(keyword.toLowerCase())
         );

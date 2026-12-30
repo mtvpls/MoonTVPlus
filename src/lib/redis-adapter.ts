@@ -8,6 +8,7 @@ import type { RedisClientType } from 'redis';
  * 只抽象 API 命名差异，不处理序列化（由调用者负责）
  */
 export interface RedisAdapter {
+  hSetIfUnchanged(key: string, field: string, expected: string, value: string): Promise<boolean>;
   // Hash 操作
   hSet(key: string, field: string, value: string): Promise<number>;
   hSet(key: string, data: Record<string, string>): Promise<number>;
@@ -41,12 +42,27 @@ export interface RedisAdapter {
   zRem(key: string, ...members: string[]): Promise<number>;
 }
 
+// Check the exact stored value and update in the same Redis command.
+// HGET on a deleted field never matches, so a background check cannot restore it.
+const compareAndSetHashField = `
+  if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+  redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+  return 1
+`;
+
 /**
  * 标准 Redis 客户端适配器（用于 Redis 和 Kvrocks）
  * 只处理 API 命名，不处理序列化
  */
 export class StandardRedisAdapter implements RedisAdapter {
   constructor(private client: RedisClientType) {}
+
+  async hSetIfUnchanged(key: string, field: string, expected: string, value: string): Promise<boolean> {
+    const updated = await this.client.eval(compareAndSetHashField, {
+      keys: [key], arguments: [field, expected, value],
+    });
+    return Number(updated) === 1;
+  }
 
   // Hash 操作
   async hSet(key: string, fieldOrData: string | Record<string, string>, value?: string): Promise<number> {
@@ -151,6 +167,11 @@ export class StandardRedisAdapter implements RedisAdapter {
  */
 export class UpstashRedisAdapter implements RedisAdapter {
   constructor(private client: Redis) {}
+
+  async hSetIfUnchanged(key: string, field: string, expected: string, value: string): Promise<boolean> {
+    const updated = await this.client.eval(compareAndSetHashField, [key], [field, expected, value]);
+    return Number(updated) === 1;
+  }
 
   // Hash 操作
   async hSet(key: string, fieldOrData: string | Record<string, string>, value?: string): Promise<number> {

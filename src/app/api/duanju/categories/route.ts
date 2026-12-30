@@ -2,8 +2,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 
-import { API_CONFIG, getCacheTime, getConfig } from '@/lib/config';
-import { getDuanjuSources, isDuanjuTypeName } from '@/lib/duanju';
+import { getAuthInfoFromCookie } from '@/lib/auth';
+import { getBridgeDuanjuCategories } from '@/lib/duanju-bridge.server';
+import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
+import { API_CONFIG, getConfig } from '@/lib/config';
+import {
+  buildDuanjuCmsUrl,
+  getDuanjuSources,
+  isDuanjuTypeName,
+} from '@/lib/duanju';
 import { parseJsonLosslessIntegers } from '@/lib/json';
 import { yellowWords } from '@/lib/yellow';
 
@@ -18,6 +25,12 @@ interface CmsClassResponse {
 }
 
 export async function GET(request: NextRequest) {
+  const user = getAuthInfoFromCookie(request)?.username;
+  if (!user)
+    return NextResponse.json(
+      { code: 401, message: '请先登录' },
+      { status: 401 }
+    );
   const { searchParams } = new URL(request.url);
   const sourceKey = searchParams.get('source');
 
@@ -29,7 +42,19 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const sources = await getDuanjuSources();
+    if (isTVBoxBridgeSource(sourceKey)) {
+      const categories = await getBridgeDuanjuCategories(user, sourceKey);
+      if (!categories)
+        return NextResponse.json(
+          { code: 404, message: '短剧源不可用' },
+          { status: 404 }
+        );
+      return NextResponse.json(
+        { code: 200, data: categories, defaultCategory: categories[0] || null },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+    const sources = await getDuanjuSources(user);
     const targetSource = sources.find((source) => source.key === sourceKey);
 
     if (!targetSource) {
@@ -39,7 +64,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const response = await fetch(`${targetSource.api}?ac=list`, {
+    const url = buildDuanjuCmsUrl(targetSource.api, { ac: 'list' });
+    const response = await fetch(url, {
       headers: API_CONFIG.search.headers,
       signal: AbortSignal.timeout(10000),
     });
@@ -81,12 +107,11 @@ export async function GET(request: NextRequest) {
 
     const defaultCategory = categories[0] || null;
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       { code: 200, message: '获取成功', data: categories, defaultCategory },
       {
         headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+          'Cache-Control': 'private, no-store',
         },
       }
     );

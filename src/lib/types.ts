@@ -5,6 +5,11 @@ import type { TVBoxBridgeLine } from './tvbox-bridge.shared';
 
 // 播放源测速结果，失败和不支持测速同样作为终态缓存。
 export interface SourceVideoInfo {
+  estimatedSpeed?: boolean;
+  frameCheck?: 'timeout' | 'unconfirmed' | 'decode-error';
+  sampledOnly?: boolean; // 分片已响应，尚未验证首帧
+  unstable?: boolean;
+  firstFrameMs?: number;
   quality: string;
   loadSpeed: string;
   pingTime: number;
@@ -62,6 +67,9 @@ export interface IStorage {
     key: string,
     record: PlayRecord
   ): Promise<void>;
+  updatePlayRecordEpisodes(
+    userName: string, key: string, previous: PlayRecord, total: number, added: number
+  ): Promise<boolean>;
   getAllPlayRecords(userName: string): Promise<{ [key: string]: PlayRecord }>;
   deletePlayRecord(userName: string, key: string): Promise<void>;
   deletePlayRecords(userName: string, keys: string[]): Promise<void>;
@@ -376,6 +384,7 @@ export interface SearchResult {
 
 // 豆瓣数据结构
 export interface DoubanItem {
+  bangumiDate?: string;
   id: string;
   title: string;
   poster: string;

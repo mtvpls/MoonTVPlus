@@ -23,7 +23,6 @@ import React, {
   useEffect,
   useImperativeHandle,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 
@@ -71,6 +70,7 @@ export interface VideoCardProps {
   title?: string;
   query?: string;
   resolveScheduleTitle?: boolean;
+  searchScope?: 'tvboxOnly' | 'privateOnly';
   poster?: string;
   posterCaption?: string;
   episodes?: number;
@@ -114,6 +114,8 @@ export interface VideoCardProps {
     episodes_titles?: string[];
   };
   onBeforeNavigate?: () => void;
+  hongguoId?: string;
+  bangumiDate?: string;
   isDuanju?: boolean; // 短剧标识，用于播放页跳过"上次播放到"提示
 }
 
@@ -130,6 +132,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       title = '',
       query = '',
       resolveScheduleTitle = false,
+      searchScope,
       poster = '',
       posterCaption,
       episodes,
@@ -161,6 +164,8 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       totalTime,
       cmsData,
       onBeforeNavigate,
+      hongguoId,
+      bangumiDate,
       isDuanju,
     }: VideoCardProps,
     ref
@@ -304,6 +309,7 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
     const actualEpisodes = dynamicEpisodes;
     const actualYear = year;
     const actualQuery = query || '';
+    const scopeParam = searchScope ? `&${searchScope}=1` : '';
     const scheduleTitleParam = resolveScheduleTitle ? '&scheduleTitle=1' : '';
     const actualSearchType = type;
     const isDirectPlaySource = actualSource === 'directplay';
@@ -423,6 +429,9 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       [from, actualSource, actualId, onDelete]
     );
 
+    const catalogParams = hongguoId
+      ? `&hongguo=${encodeURIComponent(hongguoId)}`
+      : isBangumi && douban_id ? `&bangumi=${encodeURIComponent(douban_id)}${bangumiDate ? `&bgmMonth=${encodeURIComponent(bangumiDate.slice(0, 7))}` : ''}` : '';
     const savedLineParam = from === 'playrecord' && actualSource?.startsWith('tvbox:') && line
       ? `&line=${encodeURIComponent(line)}`
       : '';
@@ -462,11 +471,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualYear ? `&year=${actualYear}` : ''
           }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }${scheduleTitleParam}`
+          }${scheduleTitleParam}${scopeParam}`
         );
 
         if (isCurrentlyOnPlayPage) {
@@ -488,15 +497,15 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
           typeof window !== 'undefined' && window.location.pathname === playPath;
 
         let url = appendSpecialSourceParam(
-          `${playPath}?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
+          `${playPath}?source=${encodeURIComponent(actualSource)}&id=${encodeURIComponent(actualId)}&title=${encodeURIComponent(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }${actualSearchType ? `&stype=${actualSearchType}` : ''}${savedLineParam}`
+          }${actualSearchType ? `&stype=${actualSearchType}` : ''}${savedLineParam}${scopeParam}`
         );
 
         if (isCurrentlyOnPlayPage) {
@@ -522,9 +531,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       actualQuery,
       actualSearchType,
       scheduleTitleParam,
+      scopeParam,
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
+      catalogParams,
       savedLineParam,
     ]);
 
@@ -556,11 +567,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             actualYear ? `&year=${actualYear}` : ''
           }${actualSearchType ? `&stype=${actualSearchType}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }${scheduleTitleParam}`
+          }${scheduleTitleParam}${scopeParam}`
         );
         window.open(url, '_blank');
       } else if (actualSource && actualId) {
@@ -569,15 +580,15 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
             isDuanju && !isDuanjuVerticalDisabled() && !isInWatchRoom
               ? '/duanju/play'
               : '/play'
-          }?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
+          }?source=${encodeURIComponent(actualSource)}&id=${encodeURIComponent(actualId)}&title=${encodeURIComponent(
             actualTitle
           )}${actualYear ? `&year=${actualYear}` : ''}${
             isAggregate ? '&prefer=true' : ''
-          }${
+          }${catalogParams}${
             actualQuery
               ? `&stitle=${encodeURIComponent(actualQuery.trim())}`
               : ''
-          }${actualSearchType ? `&stype=${actualSearchType}` : ''}${savedLineParam}`
+          }${actualSearchType ? `&stype=${actualSearchType}` : ''}${savedLineParam}${scopeParam}`
         );
         window.open(url, '_blank');
       }
@@ -594,9 +605,11 @@ const VideoCard = forwardRef<VideoCardHandle, VideoCardProps>(
       actualQuery,
       actualSearchType,
       scheduleTitleParam,
+      scopeParam,
       onBeforeNavigate,
       isDuanju,
       isInWatchRoom,
+      catalogParams,
       savedLineParam,
     ]);
 

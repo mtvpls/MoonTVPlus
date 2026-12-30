@@ -29,11 +29,13 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const query = searchParams.get('q');
+  const privateQuery = searchParams.get('privateQuery')?.trim() || query;
+  const refresh = searchParams.has('retry');
   const specialOnly = searchParams.get('special') === '1';
   const privateOnly = searchParams.get('privateOnly') === '1';
   const tvboxOnly = searchParams.get('tvboxOnly') === '1';
 
-  if (!query) {
+  if (!query || !privateQuery) {
     const cacheTime = await getCacheTime();
     return NextResponse.json(
       { results: [] },
@@ -93,7 +95,7 @@ export async function GET(request: NextRequest) {
       (async () => {
         try {
           const searchResult = await client.getItems({
-            searchTerm: query,
+            searchTerm: privateQuery,
             IncludeItemTypes: 'Movie,Series',
             Recursive: true,
             Fields: 'Overview,ProductionYear',
@@ -156,8 +158,8 @@ export async function GET(request: NextRequest) {
             if (metaInfo && metaInfo.folders) {
               return Object.entries(metaInfo.folders)
                 .filter(([folderName, info]: [string, any]) => {
-                  const matchFolder = folderName.toLowerCase().includes(query.toLowerCase());
-                  const matchTitle = info.title.toLowerCase().includes(query.toLowerCase());
+                  const matchFolder = folderName.toLowerCase().includes(privateQuery.toLowerCase());
+                  const matchTitle = info.title.toLowerCase().includes(privateQuery.toLowerCase());
                   return matchFolder || matchTitle;
                 })
                 .map(([folderName, info]: [string, any]) => ({
@@ -193,7 +195,7 @@ export async function GET(request: NextRequest) {
   // 添加超时控制和错误处理，避免慢接口拖累整体响应
   const searchPromises = apiSites.map((site) =>
     Promise.race([
-      searchFromApi(site, query),
+      searchFromApi(site, query, refresh),
       new Promise((_, reject) =>
         setTimeout(() => reject(new Error(`${site.name} timeout`)), 20000)
       ),
@@ -327,6 +329,9 @@ export async function GET(request: NextRequest) {
       return weightB - weightA;
     });
 
+    if (refresh) {
+      return NextResponse.json({ results: flattenedResults }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const cacheTime = await getCacheTime();
 
     if (flattenedResults.length === 0) {

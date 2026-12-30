@@ -12,7 +12,9 @@ import {
   getAllPlayRecords,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import { parsePlayRecordKey } from '@/lib/play-record-key';
 
+import EpisodeUpdateBadge from '@/components/EpisodeUpdateBadge';
 import PlayRecordsPanel from '@/components/PlayRecordsPanel';
 import VideoCard from '@/components/VideoCard';
 import VirtualScrollableRow from '@/components/VirtualScrollableRow';
@@ -94,11 +96,6 @@ export default function ContinueWatching({ className }: ContinueWatchingProps) {
     return (record.play_time / record.total_time) * 100;
   };
 
-  const parseKey = (key: string) => {
-    const [source, id] = key.split('+');
-    return { source, id };
-  };
-
   const handleClearConfirm = async () => {
     await clearAllPlayRecords();
     setPlayRecords([]);
@@ -149,7 +146,7 @@ export default function ContinueWatching({ className }: ContinueWatchingProps) {
           <div>
             <VirtualScrollableRow>
               {playRecords.map((record) => {
-                const { source, id } = parseKey(record.key);
+                const { source, id } = parsePlayRecordKey(record.key);
                 return (
                   <div
                     key={record.key}
@@ -182,60 +179,7 @@ export default function ContinueWatching({ className }: ContinueWatchingProps) {
                       isAnime={Boolean(record.is_anime)}
                       isDuanju={Boolean(record.is_duanju)}
                     />
-                    {record.new_episodes && record.new_episodes > 0 && (
-                      <div
-                        style={{
-                          position: 'absolute',
-                          top: '-6px',
-                          right: '-6px',
-                          zIndex: 100,
-                          pointerEvents: 'none',
-                          width: '28px',
-                          height: '28px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            position: 'absolute',
-                            inset: '0',
-                            borderRadius: '9999px',
-                            backgroundColor: 'rgb(14 165 233)',
-                            animation:
-                              'ping-scale 1.5s cubic-bezier(0, 0, 0.2, 1) infinite',
-                          }}
-                        />
-                        <div
-                          style={{
-                            position: 'absolute',
-                            inset: '0',
-                            borderRadius: '9999px',
-                            backgroundColor: 'rgb(14 165 233)',
-                            animation:
-                              'pulse-scale 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-                          }}
-                        />
-                        <div
-                          style={{
-                            position: 'absolute',
-                            inset: '0',
-                            borderRadius: '9999px',
-                            background:
-                              'linear-gradient(to bottom right, rgb(14 165 233), rgb(2 132 199))',
-                            color: 'white',
-                            fontSize: '11px',
-                            fontWeight: 'bold',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            boxShadow:
-                              '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)',
-                            animation: 'badge-scale 2s ease-in-out infinite',
-                          }}
-                        >
-                          +{record.new_episodes}
-                        </div>
-                      </div>
-                    )}
+                    <EpisodeUpdateBadge count={record.new_episodes} />
                   </div>
                 );
               })}

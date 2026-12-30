@@ -49,6 +49,17 @@ export function getCachedSearchPage(
   return entry;
 }
 
+/** Evict only the page this refresh supersedes, never a newer result. */
+export function discardSearchPage(
+  sourceKey: string,
+  query: string,
+  page: number,
+  previous: CachedPageEntry | null
+): void {
+  const key = makeSearchCacheKey(sourceKey, query, page);
+  if (previous && SEARCH_CACHE.get(key) === previous) SEARCH_CACHE.delete(key);
+}
+
 /**
  * 设置缓存的搜索页面数据
  */
@@ -60,6 +71,9 @@ export function setCachedSearchPage(
   data: SearchResult[],
   pageCount?: number
 ): void {
+  // Check the live entry, not the one seen before the network request.
+  if (status !== 'ok' && getCachedSearchPage(sourceKey, query, page)?.status === 'ok') return;
+
   // 惰性启动自动清理
   ensureAutoCleanupStarted();
 

@@ -4,6 +4,7 @@ import { getAuthInfoFromCookie } from '@/lib/auth';
 import { API_CONFIG, getAvailableApiSites, getConfig } from '@/lib/config';
 import { parseJsonLosslessIntegers } from '@/lib/json';
 import { fetchTVBoxSourceSearchPage } from '@/lib/source-search-tvbox.server';
+import { TVBoxSiteListUnavailableError } from '@/lib/tvbox-bridge.server';
 import { isTVBoxBridgeSource } from '@/lib/tvbox-bridge.shared';
 import { yellowWords } from '@/lib/yellow';
 
@@ -101,6 +102,9 @@ export async function GET(request: NextRequest) {
       })),
     });
   } catch (error) {
+    if (error instanceof TVBoxSiteListUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error('Failed to get categories:', error);
     return NextResponse.json({ error: '获取分类列表失败' }, { status: 500 });
   }

@@ -22,11 +22,16 @@ export function normalizeAnimeScheduleTitle(title: string): string {
   return title.normalize('NFKC').toLowerCase().replace(TITLE_SEPARATORS, '');
 }
 
-async function fetchChineseTitle(title: string): Promise<string | undefined> {
+export async function fetchChineseTitle(title: string, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted) return;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timeout = setTimeout(abort, 8000);
+  signal.addEventListener('abort', abort, { once: true });
   try {
     const response = await fetch(
       `/api/tmdb/search?query=${encodeURIComponent(title)}`,
-      { signal: AbortSignal.timeout(8000) }
+      { signal: controller.signal }
     );
     if (!response.ok) return;
 
@@ -56,17 +61,8 @@ async function fetchChineseTitle(title: string): Promise<string | undefined> {
     }
   } catch {
     return;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', abort);
   }
-}
-
-export async function searchAnimeScheduleSources<Result>(
-  title: string,
-  search: (keyword: string) => Promise<Result[]>
-): Promise<Result[]> {
-  const chineseTitle = await fetchChineseTitle(title);
-  if (chineseTitle) {
-    const results = await search(chineseTitle);
-    if (results.length > 0) return results;
-  }
-  return search(title);
 }

@@ -50,7 +50,7 @@ export async function GET(request: Request) {
       const baseUrl = getBaseUrl(finalUrl);
 
       // 重写 M3U8 内容
-      const modifiedContent = rewriteM3U8Content(m3u8Content, baseUrl, request, allowCORS);
+      const modifiedContent = rewriteM3U8Content(m3u8Content, baseUrl, source || '', allowCORS);
 
       const headers = new Headers();
       headers.set('Content-Type', contentType);
@@ -90,26 +90,10 @@ export async function GET(request: Request) {
   }
 }
 
-function rewriteM3U8Content(content: string, baseUrl: string, req: Request, allowCORS: boolean) {
-  // 从 referer 头提取协议信息
-  const referer = req.headers.get('referer');
-  let protocol = 'http';
-  if (referer) {
-    try {
-      const refererUrl = new URL(referer);
-      protocol = refererUrl.protocol.replace(':', '');
-    } catch (error) {
-      // ignore
-    }
-  }
-
-  const host = req.headers.get('host');
-  const proxyBase = `${protocol}://${host}/api/proxy`;
-
-  // 获取 moontv-source 参数
-  const reqUrl = new URL(req.url);
-  const source = reqUrl.searchParams.get('moontv-source') || '';
-
+function rewriteM3U8Content(content: string, baseUrl: string, sourceKey: string, allowCORS: boolean) {
+  // 与当前清单同源，HTTPS 页面即使不发送 Referer 也不会把分片改写成 HTTP。
+  const proxyBase = '/api/proxy';
+  const source = encodeURIComponent(sourceKey);
   const lines = content.split('\n');
   const rewrittenLines: string[] = [];
 

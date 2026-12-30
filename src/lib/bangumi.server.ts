@@ -25,11 +25,30 @@ export function normalizeBangumiBaseUrl(baseUrl?: string): string {
   return normalized || DEFAULT_BANGUMI_BASE_URL;
 }
 
+// The directory lookup is shared. Cancel only this caller's wait.
+async function waitForMirrors(proxy?: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const directory = getBangumiMirrors(proxy);
+  if (!signal) return directory;
+
+  let abort: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([directory, cancelled]);
+  } finally {
+    signal.removeEventListener('abort', abort!);
+  }
+}
+
 export async function fetchBangumiFromServer(
   path: string,
   options?: {
     baseUrl?: string;
     proxy?: string;
+    signal?: AbortSignal;
     mode?: 'direct' | 'custom-baseurl' | 'sakura';
   }
 ): Promise<Response> {
@@ -38,7 +57,7 @@ export async function fetchBangumiFromServer(
   const mode = options?.mode || 'direct';
   const mirrors =
     mode === 'sakura'
-      ? (await getBangumiMirrors(proxy)).mirrors.concat(BANGUMI_FALLBACK_MIRROR)
+      ? (await waitForMirrors(proxy, options?.signal)).mirrors.concat(BANGUMI_FALLBACK_MIRROR)
       : [];
   const baseUrls =
     mode === 'sakura'
@@ -52,17 +71,18 @@ export async function fetchBangumiFromServer(
   let lastResponse: Response | undefined;
   for (const baseUrl of baseUrls) {
     try {
-      lastResponse = await fetchBangumiUrl(`${baseUrl}${normalizedPath}`, proxy);
+      options?.signal?.throwIfAborted();
+      lastResponse = await fetchBangumiUrl(`${baseUrl}${normalizedPath}`, proxy, options?.signal);
       if (lastResponse.ok || mode !== 'sakura') return lastResponse;
     } catch (error) {
-      if (mode !== 'sakura') throw error;
+      if (options?.signal?.aborted || mode !== 'sakura') throw error;
     }
   }
   if (lastResponse) return lastResponse;
   throw new Error('没有可用的 Bangumi 镜像站');
 }
 
-async function fetchBangumiUrl(url: string, proxy?: string): Promise<Response> {
+async function fetchBangumiUrl(url: string, proxy?: string, signal?: AbortSignal): Promise<Response> {
   const proxyUrl = proxy?.trim();
 
   if (isCloudflareEnvironment()) {
@@ -72,7 +92,7 @@ async function fetchBangumiUrl(url: string, proxy?: string): Promise<Response> {
         'Accept-Encoding': 'identity',
         'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
       },
-      signal: AbortSignal.timeout(15000),
+      signal: signal ?? AbortSignal.timeout(15000),
     }) as Promise<Response>;
   }
 
@@ -82,7 +102,7 @@ async function fetchBangumiUrl(url: string, proxy?: string): Promise<Response> {
       'Accept-Encoding': 'identity',
       'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
     },
-    signal: AbortSignal.timeout(proxyUrl ? 30000 : 15000),
+    signal: signal ?? AbortSignal.timeout(proxyUrl ? 30000 : 15000),
   };
 
   if (proxyUrl) {

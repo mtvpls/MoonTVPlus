@@ -45,7 +45,11 @@ import {
 import {
   type PlayRecord,
   generateStorageKey,
-  getAllPlayRecords,
+  getPlaybackRecords,
+  queuePlaybackSnapshot,
+  unconfirmedEpisode,
+  retargetUnconfirmedEpisode,
+  type UnconfirmedEpisode,
   getSkipConfig,
   savePlayRecord,
 } from '@/lib/db.client';
@@ -405,6 +409,7 @@ function TVPlayClient() {
   const [detail, setDetail] = useState<SearchResult | null>(null);
   const [sources, setSources] = useState<SearchResult[]>([]);
   const [episodeIndex, setEpisodeIndex] = useState(0);
+  const [fallbackRecord, setFallbackRecord] = useState<UnconfirmedEpisode>(null);
   const [playback, setPlayback] = useState<TVEpisodePlayback | null>(null);
   const videoUrl = playback?.url || '';
   const [loading, setLoading] = useState(true);
@@ -544,11 +549,12 @@ function TVPlayClient() {
     })
       .then(async (data) => {
         if (!alive) return;
+        let confirmed = false;
         let record: PlayRecord | undefined;
         try {
-          const records = await getAllPlayRecords();
-          record =
-            records[generateStorageKey(data.detail.source, data.detail.id)];
+          const history = (await getPlaybackRecords()).snapshot();
+          confirmed = history.confirmed;
+          record = history.records[generateStorageKey(data.detail.source, data.detail.id)];
         } catch {
           // 播放记录不可用时使用请求指定的线路与集数。
         }
@@ -558,15 +564,20 @@ function TVPlayClient() {
           async () => record?.line
         );
         if (!alive) return;
+        const fileIndex = selectedDetail.initialEpisodeIndex;
+        const selectedFile = !!fileName && fileIndex !== undefined && Number.isSafeInteger(fileIndex) &&
+          fileIndex >= 0 && fileIndex < selectedDetail.episodes.length;
         const desiredIndex = explicitIndex
           ? initialIndex
-          : record?.index
-          ? record.index - 1
-          : selectedDetail.initialEpisodeIndex || 0;
+          : selectedFile ? fileIndex : (record?.index ?? 1) - 1;
         const safeIndex = resolveEpisodeIndexForLine(
           selectedDetail.episodes.length,
           Number.isFinite(desiredIndex) ? desiredIndex : 0
         );
+        setFallbackRecord(unconfirmedEpisode(
+          confirmed || explicitIndex || (selectedFile && fileIndex === safeIndex),
+          selectedDetail.source, selectedDetail.id, safeIndex
+        ));
         setDetail(selectedDetail);
         setSources(
           mergeTVBoxBridgePlaybackSources(data.sources, selectedDetail)
@@ -791,6 +802,7 @@ function TVPlayClient() {
     if (!detail) return;
     const max = detail.episodes.length - 1;
     const target = Math.max(0, Math.min(max, next));
+    if (target !== episodeIndex) setFallbackRecord(null);
     setStartTime(0);
     setEpisodeIndex(target);
     setEpisodePage(Math.floor(target / 30));
@@ -889,9 +901,11 @@ function TVPlayClient() {
         line,
       };
       // 旧线路的清理保存先完成，避免覆盖刚选中的线路记录。
-      progressSaveQueueRef.current = progressSaveQueueRef.current
-        .then(() => savePlayRecord(detail.source, detail.id, record))
-        .catch(() => undefined);
+      void queuePlaybackSnapshot(
+        progressSaveQueueRef,
+        [generateStorageKey(detail.source, detail.id)],
+        () => savePlayRecord(detail.source, detail.id, record, undefined, fallbackRecord)
+      ).catch(() => undefined);
     };
 
     if (line) saveProgress(true);
@@ -902,7 +916,7 @@ function TVPlayClient() {
       window.clearInterval(timer);
       saveProgress();
     };
-  }, [detail, episodeIndex, title, startTime, loading]);
+  }, [detail, episodeIndex, title, startTime, loading, fallbackRecord]);
 
   const showSeekOverlay = (
     current: number,
@@ -1117,6 +1131,9 @@ function TVPlayClient() {
       '[data-tv-player-root] video'
     );
     const currentTime = video?.currentTime || timeRef.current.current || 0;
+    setFallbackRecord(current =>
+      retargetUnconfirmedEpisode(current, detail.source, detail.id, targetIndex)
+    );
     setStartTime(targetIndex === episodeIndex ? currentTime : 0);
     setEpisodeIndex(targetIndex);
     setEpisodePage(Math.floor(targetIndex / 30));
@@ -1152,10 +1169,12 @@ function TVPlayClient() {
           title: item.title,
         });
       }
+      let confirmed = false;
       let record: PlayRecord | undefined;
       try {
-        const records = await getAllPlayRecords();
-        record = records[generateStorageKey(next.source, next.id)];
+        const history = (await getPlaybackRecords()).snapshot();
+        confirmed = history.confirmed;
+        record = history.records[generateStorageKey(next.source, next.id)];
       } catch {
         // 读取播放记录失败时保留当前集数，避免切源失败。
       }
@@ -1172,6 +1191,7 @@ function TVPlayClient() {
         record?.index === targetIndex + 1 && record.play_time > 1
           ? record.play_time
           : 0;
+      setFallbackRecord(unconfirmedEpisode(confirmed, next.source, next.id, targetIndex));
       setDetail(next);
       setSources((current) => mergeTVBoxBridgePlaybackSources(current, next));
       setEpisodeIndex(targetIndex);

@@ -2,7 +2,7 @@
 
 import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
 import { parseJsonLosslessIntegers } from '@/lib/json';
-import { getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
+import { discardSearchPage, getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
 
@@ -28,11 +28,12 @@ async function searchWithCache(
   query: string,
   page: number,
   url: string,
+  refresh: boolean,
   timeoutMs = 8000
 ): Promise<{ results: SearchResult[]; pageCount?: number }> {
   // 先查缓存
   const cached = getCachedSearchPage(apiSite.key, query, page);
-  if (cached) {
+  if (!refresh && cached) {
     if (cached.status === 'ok') {
       return { results: cached.data, pageCount: cached.pageCount };
     } else {
@@ -47,6 +48,7 @@ async function searchWithCache(
   try {
     const response = await fetch(url, {
       headers: API_CONFIG.search.headers,
+      ...(refresh ? { cache: 'no-store' as const } : {}),
       signal: controller.signal,
     });
 
@@ -60,13 +62,9 @@ async function searchWithCache(
     }
 
     const data = parseJsonLosslessIntegers<any>(await response.text());
-    if (
-      !data ||
-      !data.list ||
-      !Array.isArray(data.list) ||
-      data.list.length === 0
-    ) {
-      // 空结果不做负缓存要求，这里不写入缓存
+    if (!Array.isArray(data?.list)) return { results: [] };
+    if (!data.list.length) {
+      if (refresh) discardSearchPage(apiSite.key, query, page, cached);
       return { results: [] };
     }
 
@@ -142,7 +140,8 @@ async function searchWithCache(
 
 export async function searchFromApi(
   apiSite: ApiSite,
-  query: string
+  query: string,
+  refresh = false
 ): Promise<SearchResult[]> {
   try {
     const apiBaseUrl = apiSite.api;
@@ -150,8 +149,9 @@ export async function searchFromApi(
       apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
 
     // 使用新的缓存搜索函数处理第一页
-    const firstPageResult = await searchWithCache(apiSite, query, 1, apiUrl, 8000);
-    const results = firstPageResult.results;
+    const firstPageResult = await searchWithCache(apiSite, query, 1, apiUrl, refresh);
+    // Keep cached page one independent of subsequent page merges.
+    const results = [...firstPageResult.results];
     const pageCountFromFirst = firstPageResult.pageCount;
 
     const config = await getConfig();
@@ -175,7 +175,7 @@ export async function searchFromApi(
 
         const pagePromise = (async () => {
           // 使用新的缓存搜索函数处理分页
-          const pageResult = await searchWithCache(apiSite, query, page, pageUrl, 8000);
+          const pageResult = await searchWithCache(apiSite, query, page, pageUrl, refresh);
           return pageResult.results;
         })();
 
@@ -210,7 +210,7 @@ export async function getDetailFromApi(
     return handleSpecialSourceDetail(id, apiSite);
   }
 
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${encodeURIComponent(id)}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
@@ -298,7 +298,7 @@ export async function getDetailFromApiV2(
   apiSite: ApiSite,
   id: string
 ): Promise<SearchResult> {
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${encodeURIComponent(id)}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);

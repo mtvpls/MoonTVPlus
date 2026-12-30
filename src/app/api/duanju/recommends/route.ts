@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any,no-console */
 
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
-import { API_CONFIG, getCacheTime } from '@/lib/config';
-import { getDuanjuSources } from '@/lib/duanju';
+import { API_CONFIG } from '@/lib/config';
+import { getAuthInfoFromCookie } from '@/lib/auth';
+import { discoverBridgeDuanjuSources } from '@/lib/duanju-bridge.server';
+import { fetchTVBoxSourceSearchPage } from '@/lib/source-search-tvbox.server';
+import { buildDuanjuCmsUrl, getDuanjuSources } from '@/lib/duanju';
 import { parseJsonLosslessIntegers } from '@/lib/json';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
@@ -41,9 +44,12 @@ interface CmsClassResponse {
 
 // 请求指定分类下的视频列表
 const fetchVideoList = async (api: string, typeId: string | number) => {
-  const response = await fetch(`${api}?ac=videolist&t=${typeId}&pg=1`, {
-    headers: API_CONFIG.search.headers,
-  });
+  const response = await fetch(
+    buildDuanjuCmsUrl(api, { ac: 'videolist', t: String(typeId), pg: '1' }),
+    {
+      headers: API_CONFIG.search.headers,
+    }
+  );
   if (!response.ok) return null;
   const data = parseJsonLosslessIntegers<{ list?: ApiSearchItem[] }>(
     await response.text()
@@ -55,15 +61,22 @@ const fetchVideoList = async (api: string, typeId: string | number) => {
 /**
  * 获取热播短剧推荐视频
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = getAuthInfoFromCookie(request)?.username;
+  if (!user) return NextResponse.json({ code: 401, data: [] }, { status: 401 });
   try {
+    const sources = await getDuanjuSources(user);
     // 检查内存缓存
     const now = Date.now();
     const CACHE_DURATION = 60 * 60 * 1000; // 1小时
 
-    if (cachedRecommends && now - cachedRecommends.timestamp < CACHE_DURATION) {
+    if (
+      cachedRecommends &&
+      sources[0] &&
+      cachedRecommends.data[0]?.source === sources[0].key &&
+      now - cachedRecommends.timestamp < CACHE_DURATION
+    ) {
       console.log('使用缓存的短剧推荐数据');
-      const cacheTime = await getCacheTime();
       return NextResponse.json(
         {
           code: 200,
@@ -72,16 +85,42 @@ export async function GET() {
         },
         {
           headers: {
-            'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+            'Cache-Control': 'private, no-store',
           },
         }
       );
     }
 
-    // 获取短剧视频源列表
-    const sources = await getDuanjuSources();
-
-    if (!sources || sources.length === 0) {
+    if (!sources.length) {
+      const bridge = await discoverBridgeDuanjuSources(user, 0);
+      for (const source of bridge.sources) {
+        if (request.signal.aborted) break;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        request.signal.addEventListener('abort', cancel, { once: true });
+        const timer = setTimeout(cancel, 5000);
+        try {
+          const page = await fetchTVBoxSourceSearchPage({
+            user,
+            specialOnly: false,
+            source: source.key,
+            mode: 'category',
+            categoryId: source.typeId,
+            page: 1,
+            signal: controller.signal,
+          });
+          if (page?.results.length)
+            return NextResponse.json(
+              { code: 200, message: '获取成功', data: page.results.slice(0, 20) },
+              { headers: { 'Cache-Control': 'private, no-store' } }
+            );
+        } catch {
+          // Try the next site's recommendation category.
+        } finally {
+          clearTimeout(timer);
+          request.signal.removeEventListener('abort', cancel);
+        }
+      }
       return NextResponse.json({
         code: 200,
         message: '暂无短剧视频源',
@@ -94,7 +133,7 @@ export async function GET() {
     console.log(`使用视频源: ${firstSource.name}`);
 
     // 获取该视频源的分类列表，找到短剧分类的ID
-    const classUrl = `${firstSource.api}?ac=list`;
+    const classUrl = buildDuanjuCmsUrl(firstSource.api, { ac: 'list' });
     const classResponse = await fetch(classUrl, {
       headers: API_CONFIG.search.headers,
     });
@@ -110,14 +149,15 @@ export async function GET() {
     // 找到短剧分类的ID
     let duanjuClass: CmsClassItem | null = null;
     if (classData.class && Array.isArray(classData.class)) {
-      duanjuClass = classData.class.find((item) => {
-        const typeName = item.type_name?.toLowerCase() || '';
-        return (
-          typeName.includes('短剧') ||
-          typeName.includes('短视频') ||
-          typeName.includes('微短剧')
-        );
-      }) || null;
+      duanjuClass =
+        classData.class.find((item) => {
+          const typeName = item.type_name?.toLowerCase() || '';
+          return (
+            typeName.includes('短剧') ||
+            typeName.includes('短视频') ||
+            typeName.includes('微短剧')
+          );
+        }) || null;
     }
 
     if (!duanjuClass) {
@@ -196,7 +236,9 @@ export async function GET() {
         source: firstSource.key,
         source_name: firstSource.name,
         class: item.vod_class,
-        year: item.vod_year ? item.vod_year.match(/\d{4}/)?.[0] || '' : 'unknown',
+        year: item.vod_year
+          ? item.vod_year.match(/\d{4}/)?.[0] || ''
+          : 'unknown',
         desc: cleanHtmlTags(item.vod_content || ''),
         type_name: item.type_name,
         douban_id: item.vod_douban_id,
@@ -216,7 +258,6 @@ export async function GET() {
       data: filteredVideos,
     };
 
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       {
         code: 200,
@@ -225,7 +266,7 @@ export async function GET() {
       },
       {
         headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+          'Cache-Control': 'private, no-store',
         },
       }
     );

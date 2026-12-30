@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any,no-console */
 
+import { createHash } from 'node:crypto';
+
 import { API_CONFIG, getAvailableApiSites } from '@/lib/config';
 import { db } from '@/lib/db';
 import { parseJsonLosslessIntegers } from '@/lib/json';
@@ -22,46 +24,55 @@ export interface DuanjuSource {
   typeName?: string;
 }
 
+export function buildDuanjuCmsUrl(api: string, params: Record<string, string>) {
+  const url = new URL(api);
+  for (const [key, value] of Object.entries(params))
+    url.searchParams.set(key, value);
+  return url;
+}
+
 /**
  * 获取包含短剧分类的视频源列表
  */
-export async function getDuanjuSources(): Promise<DuanjuSource[]> {
+export async function getDuanjuSources(user?: string): Promise<DuanjuSource[]> {
+  const allSources = await getAvailableApiSites();
+  if (!allSources.length) return [];
+  const allowed = new Set(
+    (user ? await getAvailableApiSites(user) : allSources).map((s) => s.key)
+  );
+  const visible = (sources: DuanjuSource[]) =>
+    sources.filter((s) => allowed.has(s.key));
+  const signature = createHash('sha256')
+    .update(JSON.stringify(allSources.map((s) => [s.key, s.name, s.api])))
+    .digest('hex');
   try {
-    // 先查询数据库中是否有缓存
-    const cachedData = await db.getGlobalValue('duanju');
-
-    if (cachedData !== null) {
-      // 有缓存，直接返回（getGlobalValue 已经处理了序列化问题）
-      const cachedSources: DuanjuSource[] = cachedData ? JSON.parse(cachedData) : [];
-      // 旧版本缓存只保存采集源，不包含短剧分类 ID。缺少 typeId 时自动重建缓存。
-      if (
-        cachedSources.length === 0 ||
-        cachedSources.every((source) => source.typeId)
-      ) {
-        return cachedSources;
+    const raw = await db.getGlobalValue('duanju');
+    if (raw) {
+      let cached;
+      try {
+        cached = JSON.parse(raw);
+      } catch {
+        /* 旧缓存损坏时重新发现。 */
       }
-
-      console.log('短剧视频源缓存缺少分类信息，重新筛选...');
+      if (
+        cached?.signature === signature &&
+        cached.expires > Date.now() &&
+        Array.isArray(cached.sources)
+      ) {
+        return visible(cached.sources);
+      }
     }
-
-    // 没有缓存，开始筛选
-    console.log('开始筛选包含短剧分类的视频源...');
-    const allSources = await getAvailableApiSites();
     const duanjuSources: DuanjuSource[] = [];
 
-    // 并发���求所有视频源的分类列表
+    // 检查已配置的常规 CMS 分类。
     const checkPromises = allSources.map(async (source) => {
       try {
-        const classUrl = `${source.api}?ac=list`;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const classUrl = buildDuanjuCmsUrl(source.api, { ac: 'list' });
 
         const response = await fetch(classUrl, {
           headers: API_CONFIG.search.headers,
-          signal: controller.signal,
+          signal: AbortSignal.timeout(5000),
         });
-
-        clearTimeout(timeoutId);
 
         if (!response.ok) {
           return null;
@@ -107,10 +118,15 @@ export async function getDuanjuSources(): Promise<DuanjuSource[]> {
 
     console.log(`找到 ${duanjuSources.length} 个包含短剧分类的视频源`);
 
-    // 存入数据库（即使是空数组也要存）
-    await db.setGlobalValue('duanju', JSON.stringify(duanjuSources));
-
-    return duanjuSources;
+    await db.setGlobalValue(
+      'duanju',
+      JSON.stringify({
+        signature,
+        sources: duanjuSources,
+        expires: Date.now() + (duanjuSources.length ? 3600_000 : 60_000),
+      })
+    );
+    return visible(duanjuSources);
   } catch (error) {
     console.error('获取短剧视频源失败:', error);
     throw error;

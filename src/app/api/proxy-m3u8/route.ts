@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
+import { fetchProxyMedia } from '@/lib/server/fetch-proxy-media';
 
 export const runtime = 'nodejs';
 
@@ -40,14 +40,6 @@ export async function GET(request: NextRequest) {
     }
 
     const DIRECT_PLAY_SOURCE = 'directplay';
-    // 安全校验：防 SSRF / 域名重绑定，只允许合法的公网 URL。对所有经过 proxy-m3u8 的请求强制校验，不仅限于 directplay
-    const isSafeUrl = await validateProxyUrlServerSide(m3u8Url);
-    if (!isSafeUrl) {
-      return NextResponse.json(
-        { error: 'Proxy request to local or invalid network is forbidden' },
-        { status: 403 }
-      );
-    }
 
     // 获取当前请求的 origin
     // 优先级：SITE_BASE 环境变量 > 从请求头构建
@@ -76,18 +68,15 @@ export async function GET(request: NextRequest) {
     }
 
     // 获取原始 m3u8 内容
-    const m3u8UrlObj = new URL(m3u8Url);
-    const response = await fetch(m3u8Url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': '*/*',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        'Accept-Encoding': 'gzip, deflate, br',
-        'Referer': `${m3u8UrlObj.protocol}//${m3u8UrlObj.host}/`,
-      },
-    });
-
+    const response = await fetchProxyMedia(m3u8Url, request.signal, 'playlist');
+    if (!response) {
+      return NextResponse.json(
+        { error: 'Proxy request to local or invalid network is forbidden' },
+        { status: 403 }
+      );
+    }
     if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
       return NextResponse.json(
         { error: '获取 m3u8 文件失败' },
         { status: response.status }
@@ -124,6 +113,7 @@ export async function GET(request: NextRequest) {
         });
       }
 
+      void response.body?.cancel().catch(() => undefined);
       console.warn(`[Proxy-M3U8] 拦截到非文本媒体流 (Content-Type: ${contentType}), 拒绝按文本解析, URL: ${m3u8Url}`);
       return NextResponse.json(
         {
@@ -136,7 +126,12 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let m3u8Content = await response.text();
+    let m3u8Content: string;
+    try {
+      m3u8Content = await response.text();
+    } catch {
+      return NextResponse.json({ error: '上游播放清单中断或解码失败' }, { status: 502 });
+    }
 
     // 二次内容校验：即使 Content-Type 通过了白名单，检查实际内容是否为有效的 m3u8
     // 有些服务器返回 text/plain 但实际内容是 HTML 错误页或其他格式
@@ -178,7 +173,7 @@ export async function GET(request: NextRequest) {
     // 处理 m3u8 中的相对链接
     m3u8Content = resolveM3u8Links(
       m3u8Content,
-      m3u8Url,
+      response.url || m3u8Url,
       source,
       origin,
       token || '',
@@ -282,38 +277,44 @@ function resolveM3u8Links(
 
   // 解析基础URL
   const base = new URL(baseUrl);
-  const baseDir = base.href.substring(0, base.href.lastIndexOf('/') + 1);
+  const variables = new Map<string, string>();
+  const resolveUri = (uri: string) => {
+    const expanded = uri.replace(/\{\$([\w-]+)\}/g, (ref, name) => variables.get(name) ?? ref);
+    // A player may know imported variables that are absent from this playlist.
+    // Neither URL nor encodeURIComponent may consume their literal braces.
+    if (/\{\$[\w-]+\}/.test(expanded)) return null;
+    return new URL(expanded, base);
+  };
 
   let isNextLineUrl = false;
 
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
+    const line = lines[i];
 
-    // 处理 EXT-X-KEY 标签中的 URI
-    if (line.startsWith('#EXT-X-KEY:')) {
-      // 提取 URI 部分
-      const uriMatch = line.match(/URI="([^"]+)"/);
-      if (uriMatch && uriMatch[1]) {
-        let keyUri = uriMatch[1];
-
-        // 转换为绝对路径
-        if (!keyUri.startsWith('http://') && !keyUri.startsWith('https://')) {
-          if (keyUri.startsWith('/')) {
-            keyUri = `${base.protocol}//${base.host}${keyUri}`;
-          } else {
-            keyUri = new URL(keyUri, baseDir).href;
-          }
-        }
-
-        // 直链/全量代理模式：通过代理访问密钥，避免 CORS 问题
-        if (source === 'directplay' || proxySegments) {
-          keyUri = `${proxyOrigin}/api/proxy/vod/segment?url=${encodeURIComponent(keyUri)}&source=${encodeURIComponent(source)}`;
-        }
-
-        // 替换原来的 URI
-        line = line.replace(/URI="[^"]+"/, `URI="${keyUri}"`);
-      }
+    if (line.startsWith('#EXT-X-DEFINE:')) {
+      // A quoted VALUE may contain commas. Keep the original tag for the player.
+      const attrs = new Map<string, string>();
+      const fields = /(?:^|,)\s*([A-Z-]+)="([^"]*)"/g;
+      const definition = line.slice('#EXT-X-DEFINE:'.length);
+      let field;
+      while ((field = fields.exec(definition))) attrs.set(field[1], field[2]);
+      const name = attrs.get('NAME');
+      const value = attrs.get('VALUE');
+      if (name && value !== undefined) variables.set(name, value);
       resolvedLines.push(line);
+      continue;
+    }
+
+    // fMP4 初始化段与密钥都相对原始清单定位，保留 BYTERANGE 等其他属性。
+    if (/^#EXT-X-(KEY|MAP):/.test(line)) {
+      resolvedLines.push(line.replace(/\bURI="([^"]+)"/, (_, uri: string) => {
+        const absolute = resolveUri(uri);
+        if (!absolute || !/^https?:$/.test(absolute.protocol)) return _;
+        const target = source === 'directplay' || proxySegments
+          ? `${proxyOrigin}/api/proxy/vod/segment?url=${encodeURIComponent(absolute.href)}&source=${encodeURIComponent(source)}`
+          : absolute.href;
+        return `URI="${target}"`;
+      }));
       continue;
     }
 
@@ -334,18 +335,13 @@ function resolveM3u8Links(
     }
 
     // 处理 URL 行
-    let url = line.trim();
-
-    // 1. 先转换为绝对 URL
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      if (url.startsWith('/')) {
-        // 以 / 开头，相对于域名根目录
-        url = `${base.protocol}//${base.host}${url}`;
-      } else {
-        // 相对于当前目录
-        url = new URL(url, baseDir).href;
-      }
+    const absolute = resolveUri(line.trim());
+    if (!absolute) {
+      resolvedLines.push(line);
+      isNextLineUrl = false;
+      continue;
     }
+    let url = absolute.href;
 
     // 2. 检查是否是子 m3u8，如果是，转换为代理链接
     const isM3u8 = url.includes('.m3u8') || isNextLineUrl;

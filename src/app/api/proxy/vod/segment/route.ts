@@ -3,7 +3,7 @@
 import { NextResponse } from 'next/server';
 
 import { getConfig } from '@/lib/config';
-import { validateProxyUrlServerSide } from '@/lib/server/ssrf';
+import { fetchProxyMedia } from '@/lib/server/fetch-proxy-media';
 import { buildProxyStreamHeaders } from '@/lib/server/proxy-headers';
 
 export const runtime = 'nodejs';
@@ -40,25 +40,16 @@ export async function GET(request: Request) {
   }
 
   let response: Response | null = null;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   try {
-    const decodedUrl = decodeURIComponent(url);
-
-    // 安全校验：防 SSRF 拦截请求内网或非法 URL (强制检查所有代理请求)
-    const isSafeUrl = await validateProxyUrlServerSide(decodedUrl);
-    if (!isSafeUrl) {
+    // URLSearchParams 已解码外层参数。保留源站签名和路径里的 %26、%2F 等编码。
+    response = await fetchProxyMedia(url, request.signal, 'segment', request.headers.get('range'));
+    if (!response) {
       return NextResponse.json({ error: 'Proxy request to local or invalid network is forbidden' }, { status: 403 });
     }
-
-    response = await fetch(decodedUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': decodedUrl,
-      },
-    });
     if (!response.ok) {
-      return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
+      void response.body?.cancel().catch(() => undefined);
+      return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 502 });
     }
 
     const headers = buildProxyStreamHeaders(
@@ -66,98 +57,12 @@ export async function GET(request: Request) {
       response.headers.get('content-length')
     );
 
-    // 使用流式传输，避免占用内存
-    let isCancelled = false;
-
-    const stream = new ReadableStream({
-      start(controller) {
-        if (!response?.body) {
-          controller.close();
-          return;
-        }
-
-        reader = response.body.getReader();
-
-        function pump() {
-          if (isCancelled || !reader) {
-            return;
-          }
-
-          reader.read().then(({ done, value }) => {
-            if (isCancelled) {
-              return;
-            }
-
-            if (done) {
-              controller.close();
-              cleanup();
-              return;
-            }
-
-            controller.enqueue(value);
-            pump();
-          }).catch((error) => {
-            if (!isCancelled) {
-              controller.error(error);
-              cleanup();
-            }
-          });
-        }
-
-        function cleanup() {
-          if (reader) {
-            try {
-              reader.releaseLock();
-            } catch (e) {
-              // reader 可能已经被释放，忽略错误
-            }
-            reader = null;
-          }
-        }
-
-        pump();
-      },
-      cancel() {
-        isCancelled = true;
-        // 当流被取消时，确保释放所有资源
-        if (reader) {
-          try {
-            reader.releaseLock();
-          } catch (e) {
-            // reader 可能已经被释放，忽略错误
-          }
-          reader = null;
-        }
-
-        if (response?.body) {
-          try {
-            response.body.cancel();
-          } catch (e) {
-            // 忽略取消时的错误
-          }
-        }
-      }
-    });
-
-    return new Response(stream, { headers });
+    const contentRange = response.headers.get('content-range');
+    if (contentRange) headers.set('Content-Range', contentRange);
+    // Preserve backpressure and propagate cancellation to the upstream body.
+    return new Response(response.body, { status: response.status, headers });
   } catch (error) {
-    // 确保在错误情况下也释放资源
-    if (reader) {
-      try {
-        (reader as ReadableStreamDefaultReader<Uint8Array>).releaseLock();
-      } catch (e) {
-        // 忽略错误
-      }
-    }
-
-    if (response?.body) {
-      try {
-        response.body.cancel();
-      } catch (e) {
-        // 忽略错误
-      }
-    }
-
-    return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 500 });
+    void response?.body?.cancel().catch(() => undefined);
+    return NextResponse.json({ error: 'Failed to fetch segment' }, { status: 502 });
   }
 }
