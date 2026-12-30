@@ -66,6 +66,7 @@ import {
   getPlaybackRecords,
   queuePlaybackSnapshot,
   unconfirmedEpisode,
+  retargetUnconfirmedEpisode,
   type UnconfirmedEpisode,
   getDanmakuFilterConfig,
   getEpisodeFilterConfig,
@@ -7264,7 +7265,8 @@ function PlayPageClient() {
             : item
         )
       );
-      const fallback = fallbackRecord.current;
+      const fallback = retargetUnconfirmedEpisode(fallbackRecord.current, source, id, targetIndex);
+      fallbackRecord.current = fallback;
       // 立即把线路写进播放记录：选集沿用原记录，只换线路
       void queuePlaybackSnapshot(recordWrites, [generateStorageKey(source, id)], async () => {
         const allRecords = getCachedPlayRecordsSnapshot();

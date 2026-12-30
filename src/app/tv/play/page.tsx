@@ -48,6 +48,7 @@ import {
   getPlaybackRecords,
   queuePlaybackSnapshot,
   unconfirmedEpisode,
+  retargetUnconfirmedEpisode,
   type UnconfirmedEpisode,
   getSkipConfig,
   savePlayRecord,
@@ -1130,6 +1131,9 @@ function TVPlayClient() {
       '[data-tv-player-root] video'
     );
     const currentTime = video?.currentTime || timeRef.current.current || 0;
+    setFallbackRecord(current =>
+      retargetUnconfirmedEpisode(current, detail.source, detail.id, targetIndex)
+    );
     setStartTime(targetIndex === episodeIndex ? currentTime : 0);
     setEpisodeIndex(targetIndex);
     setEpisodePage(Math.floor(targetIndex / 30));

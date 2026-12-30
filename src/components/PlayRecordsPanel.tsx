@@ -13,6 +13,7 @@ import {
 } from '@/lib/db.client';
 import { parsePlayRecordKey } from '@/lib/play-record-key';
 
+import EpisodeUpdateBadge from '@/components/EpisodeUpdateBadge';
 import VideoCard from '@/components/VideoCard';
 
 type PlayRecordItem = PlayRecord & {
@@ -276,6 +277,7 @@ export default function PlayRecordsPanel({
                       totalTime={record.total_time}
                       isDuanju={Boolean(record.is_duanju)}
                     />
+                    <EpisodeUpdateBadge count={record.new_episodes} />
                     {editMode && (
                       <button
                         type='button'

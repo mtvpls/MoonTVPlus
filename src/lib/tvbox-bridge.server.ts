@@ -348,11 +348,13 @@ export async function loadTVBoxBridgeSite(
 export async function getTVBoxBridgeDetail(
   endpoint: TVBoxBridgeEndpoint,
   key: string,
-  id: string
+  id: string,
+  signal?: AbortSignal
 ): Promise<TVBoxBridgeDetailResult> {
   return bridgeJson<TVBoxBridgeDetailResult>(endpoint, '/api/detail', {
     method: 'POST',
     body: JSON.stringify({ key, id }),
+    signal,
   });
 }
 
@@ -742,6 +744,7 @@ export async function resolveTVBoxBridgeSites(
         if (fromTags.size > 0) allowedKeys = fromTags;
       }
     } catch (error) {
+      if (onUnavailable === 'throw') throw error;
       console.warn('[TVBoxBridge] 读取用户源权限失败:', error);
     }
   }

@@ -17,9 +17,11 @@
 import { getAuthInfoFromBrowserCookie, clearAuthCookie } from './auth';
 import { normalizeEpisodeFilterConfig } from './episode-filter';
 import { MangaReadRecord, MangaShelfItem } from './manga.types';
+import { parsePlayRecordKey } from './play-record-key';
 import {
   filterRecordsBySpecialSourceContext,
   isSpecialSourceContext,
+  isSpecialSourceKey,
 } from './special-source.client';
 import { isLoginPathname, resolveLoginPath } from './tv-mode';
 import { DanmakuFilterConfig, EpisodeFilterConfig, SkipConfig } from './types';
@@ -912,6 +914,17 @@ export function unconfirmedEpisode(
   episodeIndex: number
 ): UnconfirmedEpisode {
   return confirmed ? null : { key: generateStorageKey(source, id), index: episodeIndex + 1 };
+}
+
+/** A shorter line can change the effective episode without an explicit selection. */
+export function retargetUnconfirmedEpisode(
+  fallback: UnconfirmedEpisode,
+  source: string,
+  id: string,
+  episodeIndex: number
+): UnconfirmedEpisode {
+  if (!fallback || fallback.key !== generateStorageKey(source, id)) return fallback;
+  return { ...fallback, index: episodeIndex + 1 };
 }
 
 function readLocalPlayRecords(): Record<string, PlayRecord> {
@@ -1862,10 +1875,19 @@ export async function isFavorited(
 export async function clearAllPlayRecords(): Promise<void> {
   if (STORAGE_TYPE === 'localstorage' && typeof window === 'undefined') return;
 
+  const session = currentRecordSession();
+  const specialOnly = isSpecialSourceContext();
+  const visible = (key: string) =>
+    isSpecialSourceKey(parsePlayRecordKey(key).source) === specialOnly;
+  // A queued switch may introduce a key absent from both the cache and the
+  // server. Cancel before yielding, and order deletion after in-flight writes.
+  session.queued.forEach(ticket => {
+    if (ticket.some(visible)) session.queued.delete(ticket);
+  });
+  const pending = Array.from(session.writes.keys()).filter(visible);
   const raw = await getAllPlayRecordsRaw();
-  const visibleKeys = Object.keys(filterRecordsBySpecialSourceContext(raw));
-  // 复用批删：DB 模式一次请求、localStorage 模式一次落盘；无可见记录时自动 no-op
-  await deletePlayRecords(visibleKeys);
+  if (session !== currentRecordSession()) return;
+  await deletePlayRecords([...Object.keys(raw).filter(visible), ...pending]);
 }
 
 /**
