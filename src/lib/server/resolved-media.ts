@@ -12,7 +12,7 @@ import {
 
 // Some servers label raw DEFLATE as HTTP deflate. Peek at both zlib
 // header bytes, even when they arrive in separate packets.
-function decodeDeflate(message: http.IncomingMessage): Readable {
+function decodeDeflate(message: Readable): Readable {
   const output = new PassThrough();
   const fail = (error: Error) => output.destroy(error);
   const incomplete = () => fail(new Error('Incomplete deflate header'));
@@ -42,19 +42,27 @@ function decodeDeflate(message: http.IncomingMessage): Readable {
   return output;
 }
 
+// Validate all layers before allocating any decompressors. Bound the number
+// of simultaneous zlib contexts opened by one response.
+const MAX_ENCODING_LAYERS = 5;
+const decoders = new Map<string, (input: Readable) => Readable>([
+  ['identity', (input) => input],
+  ['br', (input) => pipeline(input, createBrotliDecompress(), () => undefined)],
+  ['gzip', (input) => pipeline(input, createGunzip(), () => undefined)],
+  ['deflate', decodeDeflate],
+]);
+
 function decodeContent(message: http.IncomingMessage, encoding: string) {
-  switch (encoding) {
-    case 'br':
-      return pipeline(message, createBrotliDecompress(), () => undefined);
-    case 'gzip':
-    case 'x-gzip':
-      return pipeline(message, createGunzip(), () => undefined);
-    case 'deflate':
-    case 'x-deflate':
-      return decodeDeflate(message);
-    default:
-      return null;
+  const layers = encoding.split(',');
+  if (layers.length > MAX_ENCODING_LAYERS) return null;
+  const chain = [];
+  for (const layer of layers.reverse()) {
+    const name = layer.trim().replace(/^x-(gzip|deflate)$/, '$1');
+    const decode = decoders.get(name);
+    if (!decode) return null;
+    chain.push(decode);
   }
+  return chain.reduce<Readable>((input, decode) => decode(input), message);
 }
 
 function mediaResponse(message: http.IncomingMessage, url: string): Response {
