@@ -562,17 +562,19 @@ function TVPlayClient() {
           async () => record?.line
         );
         if (!alive) return;
+        const fileIndex = selectedDetail.initialEpisodeIndex;
+        const selectedFile = !!fileName && fileIndex !== undefined && Number.isSafeInteger(fileIndex) &&
+          fileIndex >= 0 && fileIndex < selectedDetail.episodes.length;
         const desiredIndex = explicitIndex
           ? initialIndex
-          : record?.index
-          ? record.index - 1
-          : selectedDetail.initialEpisodeIndex || 0;
+          : selectedFile ? fileIndex : (record?.index ?? 1) - 1;
         const safeIndex = resolveEpisodeIndexForLine(
           selectedDetail.episodes.length,
           Number.isFinite(desiredIndex) ? desiredIndex : 0
         );
         setFallbackRecord(unconfirmedEpisode(
-          confirmed || explicitIndex, selectedDetail.source, selectedDetail.id, safeIndex
+          confirmed || explicitIndex || (selectedFile && fileIndex === safeIndex),
+          selectedDetail.source, selectedDetail.id, safeIndex
         ));
         setDetail(selectedDetail);
         setSources(

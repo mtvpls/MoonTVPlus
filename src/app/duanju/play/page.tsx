@@ -987,6 +987,7 @@ function DuanjuPlayClient() {
         searchType: 'tv',
       });
       saveCurrentProgress();
+      fallbackRecord.current = null;
       pendingSeekRef.current = resumeTimeFor(key, to);
       pendingSeekRatioRef.current = null;
       setPendingSeekRatio(null);

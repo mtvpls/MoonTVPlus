@@ -6127,6 +6127,17 @@ function PlayPageClient() {
 
       // 测速和续播共用本次进入页面时的记录，避免测了第一集却播放另一集。
       const startupRecords = getPlaybackRecords();
+      // Allow a late read until a source is first probed. Once measured, all
+      // its lines and the player must use the same episode and resume point.
+      type History = ReturnType<Awaited<typeof startupRecords>['snapshot']>;
+      const probedHistory = new Map<string, History>();
+      const historyFor = async (source: string, id: string, measure = false) => {
+        const reader = await startupRecords;
+        const key = generateStorageKey(source, id);
+        const snapshot = probedHistory.get(key) ?? reader.snapshot();
+        if (measure) probedHistory.set(key, snapshot);
+        return snapshot;
+      };
       const requestedEpisode = searchParams.get('episode');
       const startupEpisode = async (source: SearchResult, count: number, probe = false, snapshot?: Record<string, PlayRecord>) => {
         const forced = requestedEpisode ? currentEpisodeIndex : fallbackEpisode;
@@ -6136,9 +6147,11 @@ function PlayPageClient() {
           // the eventual trial must still start at a valid index.
           return probe ? -1 : 0;
         }
-        const records = snapshot ?? (await startupRecords).snapshot().records;
+        const records = snapshot ?? (await historyFor(source.source, source.id, probe && count > 0)).records;
         const record = records[generateStorageKey(source.source, source.id)];
-        const index = source.initialEpisodeIndex ?? ((record?.index ?? 1) - 1);
+        const fileIndex = source.initialEpisodeIndex;
+        const index = fileIndex !== undefined && Number.isSafeInteger(fileIndex) &&
+          fileIndex >= 0 && fileIndex < count ? fileIndex : (record?.index ?? 1) - 1;
         return index >= 0 && index < count ? index : 0;
       };
 
@@ -6374,7 +6387,7 @@ function PlayPageClient() {
       detailData = await restoreTVBoxBridgePlaybackLine(
         detailData,
         requestedLine || selectedLine || null,
-        async () => (await startupRecords).snapshot().records[generateStorageKey(selectedSource, selectedId)]?.line
+        async () => (await historyFor(selectedSource, selectedId)).records[generateStorageKey(selectedSource, selectedId)]?.line
       );
 
       // 自动优选在恢复历史线路后执行，以实测线路为准。
@@ -6454,11 +6467,13 @@ function PlayPageClient() {
       setVideoCover(detailData.poster);
       setVideoDoubanId(detailData.douban_id || 0);
 
-      const history = (await startupRecords).snapshot();
+      const history = await historyFor(detailData.source, detailData.id);
       const initialIndex = await startupEpisode(detailData, detailData.episodes.length, false, history.records);
       if (signal.aborted) return;
+      const selectedFile = !!fileName && detailData.initialEpisodeIndex === initialIndex &&
+        Number.isSafeInteger(initialIndex) && initialIndex >= 0 && initialIndex < detailData.episodes.length;
       fallbackRecord.current = unconfirmedEpisode(
-        history.confirmed || !!requestedEpisode || !!recoveryRecord,
+        history.confirmed || !!requestedEpisode || !!recoveryRecord || selectedFile,
         detailData.source, detailData.id, initialIndex
       );
       setCurrentEpisodeIndex(initialIndex);

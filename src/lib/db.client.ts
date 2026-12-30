@@ -761,7 +761,7 @@ function currentRecordSession(): RecordSession {
 // new record has been written and the old one removed.
 function queueRecordMutation(
   keys: string[],
-  write: (session: RecordSession) => Promise<unknown>,
+  write: (session: RecordSession, isLatest: () => boolean) => Promise<unknown>,
   remoteQueue?: { current: Promise<void> }
 ) {
   const session = currentRecordSession();
@@ -772,12 +772,14 @@ function queueRecordMutation(
     const prior = session.writes.get(key);
     if (prior) pending.add(prior);
   }
+  // Each new operation replaces the tail of every affected key, including
+  // deletes. A deferred POST must not republish a superseded cache entry.
   const run = async () => {
     if (session !== currentRecordSession()) throw new Error('播放记录用户已变更');
-    await write(session);
+    await write(session, () => keys.every(key => session.writes.get(key) === tail));
   };
   const operation = pending.size ? Promise.all(pending).then(run) : run();
-  const tail = operation.catch(() => undefined);
+  const tail: Promise<void> = operation.catch(() => undefined);
   for (const key of keys) session.writes.set(key, tail);
   if (remoteQueue) remoteQueue.current = tail;
   return operation.finally(() => {
@@ -1048,13 +1050,13 @@ export async function savePlayRecord(
     // the previous record. This also covers a failed or aborted history GET.
     if (!protectResume) publish();
     try {
-      await queueRecordMutation([key], async () => {
+      await queueRecordMutation([key], async (_, isLatest) => {
         const status = await persistPlayRecordRequest('/api/playrecords', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ key, record, preserveResume: protectResume || undefined }),
         }, session);
-        if (protectResume && status !== 204 && session === currentRecordSession()) {
+        if (protectResume && status !== 204 && isLatest() && session === currentRecordSession()) {
           const current = getCachedPlayRecordsSnapshotRaw()[key];
           if (!current || current.save_time <= record.save_time) publish();
         }
