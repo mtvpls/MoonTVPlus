@@ -2,7 +2,7 @@
 
 import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
 import { parseJsonLosslessIntegers } from '@/lib/json';
-import { getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
+import { discardSearchPage, getCachedSearchPage, setCachedSearchPage } from '@/lib/search-cache';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
 
@@ -32,8 +32,8 @@ async function searchWithCache(
   timeoutMs = 8000
 ): Promise<{ results: SearchResult[]; pageCount?: number }> {
   // 先查缓存
-  const cached = !refresh && getCachedSearchPage(apiSite.key, query, page);
-  if (cached) {
+  const cached = getCachedSearchPage(apiSite.key, query, page);
+  if (!refresh && cached) {
     if (cached.status === 'ok') {
       return { results: cached.data, pageCount: cached.pageCount };
     } else {
@@ -62,13 +62,9 @@ async function searchWithCache(
     }
 
     const data = parseJsonLosslessIntegers<any>(await response.text());
-    if (
-      !data ||
-      !data.list ||
-      !Array.isArray(data.list) ||
-      data.list.length === 0
-    ) {
-      // 空结果不做负缓存要求，这里不写入缓存
+    if (!Array.isArray(data?.list)) return { results: [] };
+    if (!data.list.length) {
+      if (refresh) discardSearchPage(apiSite.key, query, page, cached);
       return { results: [] };
     }
 
