@@ -132,6 +132,21 @@ export class D1Storage implements IStorage {
     }
   }
 
+  async updatePlayRecordEpisodes(
+    userName: string, key: string, previous: PlayRecord, total: number, added: number
+  ): Promise<boolean> {
+    const result = await this.db.prepare(
+      `UPDATE play_records SET total_episodes = ?, new_episodes = NULLIF(COALESCE(new_episodes, 0) + ?, 0)
+       WHERE username = ? AND key = ? AND save_time = ? AND total_episodes = ?
+         AND episode_index = ? AND play_time = ? AND COALESCE(line, '') = ?
+         AND COALESCE(new_episodes, 0) = ?`
+    ).bind(
+      total, added, userName, key, previous.save_time, previous.total_episodes,
+      previous.index, previous.play_time, previous.line || '', previous.new_episodes || 0
+    ).run();
+    return Number(result.meta?.changes) === 1;
+  }
+
   async getAllPlayRecords(
     userName: string
   ): Promise<{ [key: string]: PlayRecord }> {

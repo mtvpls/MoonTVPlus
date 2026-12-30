@@ -451,7 +451,7 @@ async function refreshRecordAndFavorites() {
             }
 
             if (isTVBoxBridgeSource(source)) {
-              await tvboxHistory.refresh(user, source, id, record);
+              tvboxHistory.enqueue(user, key, record);
               processedRecords++;
               continue;
             }
@@ -587,7 +587,7 @@ async function refreshRecordAndFavorites() {
 
               // 收集更新信息用于邮件
               const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-              const playUrl = `${siteUrl}/play?source=${source}&id=${id}&title=${encodeURIComponent(fav.title)}`;
+              const playUrl = `${siteUrl}/play?${new URLSearchParams({ source, id, title: fav.title })}`;
               userUpdates.push({
                 title: fav.title,
                 oldEpisodes: fav.total_episodes,
@@ -801,6 +801,7 @@ async function refreshRecordAndFavorites() {
       await Promise.all(batch.map(user => processUser(user)));
     }
 
+    await tvboxHistory.finish();
     console.log('TVBox 历史检查完成', JSON.stringify(tvboxHistory.stats));
     console.log('刷新播放记录/收藏任务完成');
   } catch (err) {

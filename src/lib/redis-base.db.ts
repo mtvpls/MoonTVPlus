@@ -106,6 +106,18 @@ export abstract class BaseRedisStorage implements IStorage {
     );
   }
 
+  async updatePlayRecordEpisodes(
+    userName: string, key: string, previous: PlayRecord, total: number, added: number
+  ): Promise<boolean> {
+    const hash = this.prHashKey(userName);
+    const raw = await this.withRetry(() => this.adapter.hGet(hash, key));
+    if (!raw || JSON.stringify(JSON.parse(raw)) !== JSON.stringify(previous)) return false;
+    const value = JSON.stringify({
+      ...previous, total_episodes: total, new_episodes: (previous.new_episodes || 0) + added || undefined,
+    });
+    return this.withRetry(() => this.adapter.hSetIfUnchanged(hash, key, raw, value));
+  }
+
   async getAllPlayRecords(
     userName: string
   ): Promise<Record<string, PlayRecord>> {

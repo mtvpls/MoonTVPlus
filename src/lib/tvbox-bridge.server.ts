@@ -285,9 +285,10 @@ export class TVBoxSiteListUnavailableError extends Error {
 /** 当前配置的站点列表。读桥接快照，不触发拉取。 */
 export async function listTVBoxBridgeSites(
   endpoint: TVBoxBridgeEndpoint,
-  callerSignal?: AbortSignal
+  callerSignal?: AbortSignal,
+  timeoutMs = 5000
 ): Promise<TVBoxBridgeSite[]> {
-  const deadline = AbortSignal.timeout(5000);
+  const deadline = AbortSignal.timeout(timeoutMs);
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (callerSignal?.aborted) abort();
@@ -680,14 +681,15 @@ export async function resolveTVBoxBridgeSites(
   user?: string,
   specialOnly = false,
   signal?: AbortSignal,
-  onUnavailable: 'skip' | 'throw' = 'skip'
+  onUnavailable: 'skip' | 'throw' = 'skip',
+  loadSites = listTVBoxBridgeSites
 ): Promise<TVBoxBridgeResolvedSite[]> {
   const endpoint = await getTVBoxBridgeEndpoint();
   if (!endpoint) return [];
 
   let sites: TVBoxBridgeSite[];
   try {
-    sites = await listTVBoxBridgeSites(endpoint, signal);
+    sites = await loadSites(endpoint, signal);
   } catch (error) {
     console.warn('[TVBoxBridge] 获取站点列表失败:', error);
     if (onUnavailable === 'throw') {

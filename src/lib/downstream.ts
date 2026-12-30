@@ -214,7 +214,7 @@ export async function getDetailFromApi(
     return handleSpecialSourceDetail(id, apiSite);
   }
 
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${encodeURIComponent(id)}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);
@@ -302,7 +302,7 @@ export async function getDetailFromApiV2(
   apiSite: ApiSite,
   id: string
 ): Promise<SearchResult> {
-  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${id}`;
+  const detailUrl = `${apiSite.api}${API_CONFIG.detail.path}${encodeURIComponent(id)}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 10000);

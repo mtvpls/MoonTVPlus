@@ -1,12 +1,15 @@
 import { getConfig } from './config';
-import { db } from './db';
+import { getStorage } from './db';
 import { hasFavoriteTitleChanged } from './favorite-title';
 import {
   getTVBoxBridgeDetail,
   getTVBoxBridgeEndpoint,
+  listTVBoxBridgeSites,
   resolveTVBoxBridgeSites,
+  type TVBoxBridgeEndpoint,
+  type TVBoxBridgeSite,
 } from './tvbox-bridge.server';
-import { parseTVBoxBridgeSourceValue } from './tvbox-bridge.shared';
+import { buildTVBoxBridgeSourceValue } from './tvbox-bridge.shared';
 import type { PlayRecord } from './types';
 
 interface EpisodeCounts {
@@ -15,30 +18,78 @@ interface EpisodeCounts {
   lines: Map<string, number>;
 }
 
-// Keep only counts for the duration of one cron run. The bridge detail endpoint
-// lists episodes without resolving streams, fetching media or starting probes.
+// Older keys use "+" in both the site key and the opaque video ID. Use the
+// registered sites to locate the separator, skipping ambiguous matches.
+function identify(key: string, sites: TVBoxBridgeSite[]) {
+  const matches = sites.filter(
+    (site) =>
+      site.key && key.startsWith(buildTVBoxBridgeSourceValue(site.key) + '+')
+  );
+  if (matches.length !== 1) return;
+  const siteKey = matches[0].key;
+  const source = buildTVBoxBridgeSourceValue(siteKey);
+  const id = key.slice(source.length + 1);
+  if (id) return { siteKey, source, id };
+}
+
+async function retryOnce<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return read();
+  }
+}
+
+// Keep only counts for this cron run. Query the directory and episode lists,
+// never the stream resolver or a media probe.
 export function createTVBoxHistoryRefresh() {
   const access = new Map<string, Promise<Set<string>>>();
-  const details = new Map<string, Promise<EpisodeCounts | null>>();
-  const stats = { checked: 0, updated: 0, skipped: 0, failed: 0 };
+  const details = new Map<string, Promise<EpisodeCounts>>();
+  const jobs: Array<() => Promise<void>> = [];
+  const stats = {
+    checked: 0,
+    updated: 0,
+    skipped: 0,
+    failed: 0,
+    directoryErrors: 0,
+    detailErrors: 0,
+  };
+  let directory: Promise<TVBoxBridgeSite[]> | undefined;
+
+  function list(endpoint: TVBoxBridgeEndpoint) {
+    return (directory ??= retryOnce(async () => {
+      try {
+        return await listTVBoxBridgeSites(endpoint, undefined, 20000);
+      } catch (err) {
+        stats.directoryErrors++;
+        throw err;
+      }
+    }));
+  }
 
   async function load(
+    endpoint: TVBoxBridgeEndpoint,
     siteKey: string,
     id: string
-  ): Promise<EpisodeCounts | null> {
-    const endpoint = await getTVBoxBridgeEndpoint();
-    if (!endpoint) return null;
-    const result = await getTVBoxBridgeDetail(
-      endpoint,
-      siteKey,
-      id,
-      AbortSignal.timeout(10000)
-    );
+  ) {
+    const result = await retryOnce(async () => {
+      try {
+        return await getTVBoxBridgeDetail(
+          endpoint,
+          siteKey,
+          id,
+          AbortSignal.timeout(15000)
+        );
+      } catch (err) {
+        stats.detailErrors++;
+        throw err;
+      }
+    });
     const lines = new Map<string, number>();
     for (const line of result.sources || []) {
       if (!line?.name || lines.has(line.name)) continue;
-      // Match normalizeTVBoxBridgeDetailResult: an entry with no episode ID
-      // does not contribute a playable episode.
+      // Match normalizeTVBoxBridgeDetailResult: omit entries with no episode ID.
       lines.set(
         line.name,
         (line.episodes || []).filter((ep) => !!ep?.url).length
@@ -47,88 +98,85 @@ export function createTVBoxHistoryRefresh() {
     return { title: result.item?.name || '', year: result.item?.year, lines };
   }
 
-  async function refresh(
-    user: string,
-    source: string,
-    id: string,
-    record: PlayRecord
-  ) {
-    try {
-      const siteKey = parseTVBoxBridgeSourceValue(source);
-      if (!siteKey) return;
-      const special =
-        (await getConfig()).SpecialSourceApis?.includes(source) ?? false;
-      const group = JSON.stringify([user, special]);
-      let allowed = access.get(group);
-      if (!allowed) {
-        allowed = resolveTVBoxBridgeSites(
-          user,
-          special,
-          undefined,
-          'throw'
-        ).then((sites) => new Set(sites.map((site) => site.siteKey)));
-        access.set(group, allowed);
-      }
-      // Check each account before sharing the result of a bridge request.
-      if (!(await allowed).has(siteKey)) {
-        stats.skipped++;
-        return;
-      }
-      const key = JSON.stringify([siteKey, id]);
-      let lookup = details.get(key);
-      if (!lookup) {
-        lookup = load(siteKey, id);
-        details.set(key, lookup);
-      }
-      const detail = await lookup;
-      if (
-        !detail ||
-        !detail.title ||
-        hasFavoriteTitleChanged(record.title, detail.title) ||
-        (/^\d{4}$/.test(record.year) &&
-          /^\d{4}$/.test(detail.year || '') &&
-          String(detail.year) !== String(record.year))
-      ) {
-        stats.skipped++;
-        return;
-      }
-      // Old records without a line used the first line. Never substitute an
-      // unrelated line when the recorded one temporarily disappears.
-      const total = record.line
-        ? detail.lines.get(record.line)
-        : detail.lines.values().next().value;
-      if (!total || total < record.index) {
-        stats.skipped++;
-        return;
-      }
-      stats.checked++;
-      if (total <= record.total_episodes) return;
-
-      // A lookup can be slow. Discard results for a deleted, migrated or
-      // newly played entry rather than restoring an obsolete progress value.
-      const current = await db.getPlayRecord(user, source, id);
-      if (
-        !current ||
-        current.save_time !== record.save_time ||
-        current.line !== record.line ||
-        current.total_episodes !== record.total_episodes ||
-        current.index !== record.index ||
-        current.play_time !== record.play_time
-      )
-        return;
-      const added =
-        current.total_episodes > 0 ? total - current.total_episodes : 0;
-      await db.savePlayRecord(user, source, id, {
-        ...current,
-        total_episodes: total,
-        new_episodes: (current.new_episodes || 0) + added || undefined,
-      });
-      stats.updated++;
-    } catch {
-      // An unavailable site must not block unrelated histories or expose IDs.
-      stats.failed++;
+  async function refresh(user: string, key: string, record: PlayRecord) {
+    const endpoint = await getTVBoxBridgeEndpoint();
+    if (!endpoint) return;
+    const identity = identify(key, await list(endpoint));
+    if (!identity) return;
+    const { source, siteKey, id } = identity;
+    const special =
+      (await getConfig()).SpecialSourceApis?.includes(source) ?? false;
+    const group = JSON.stringify([user, special]);
+    let allowed = access.get(group);
+    if (!allowed) {
+      allowed = resolveTVBoxBridgeSites(
+        user,
+        special,
+        undefined,
+        'throw',
+        list
+      ).then((sites) => new Set(sites.map((site) => site.siteKey)));
+      access.set(group, allowed);
     }
+    if (!(await allowed).has(siteKey)) return;
+    const detailKey = JSON.stringify([siteKey, id]);
+    let lookup = details.get(detailKey);
+    if (!lookup) {
+      lookup = load(endpoint, siteKey, id);
+      details.set(detailKey, lookup);
+    }
+    const detail = await lookup;
+    if (
+      !detail.title ||
+      hasFavoriteTitleChanged(record.title, detail.title) ||
+      (/^\d{4}$/.test(record.year) &&
+        /^\d{4}$/.test(detail.year || '') &&
+        String(detail.year) !== String(record.year))
+    )
+      return;
+
+    // Use the first line only for legacy records that never named a line.
+    const total = record.line
+      ? detail.lines.get(record.line)
+      : detail.lines.values().next().value;
+    if (!total || total < record.index) return;
+    if (total > record.total_episodes) {
+      const added =
+        record.total_episodes > 0 ? total - record.total_episodes : 0;
+      if (
+        await getStorage().updatePlayRecordEpisodes(
+          user,
+          key,
+          record,
+          total,
+          added
+        )
+      )
+        stats.updated++;
+    }
+    return true;
   }
 
-  return { refresh, stats };
+  function enqueue(user: string, key: string, record: PlayRecord) {
+    jobs.push(async () => {
+      try {
+        if (await refresh(user, key, record)) stats.checked++;
+        else stats.skipped++;
+      } catch {
+        stats.failed++;
+      }
+    });
+  }
+
+  // Other users, favourites and manga have already been scheduled. Bound
+  // bridge traffic independently from playback and panel concurrency.
+  async function finish() {
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) await jobs[next++]();
+    };
+    await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, worker));
+  }
+
+  return { enqueue, finish, stats };
 }

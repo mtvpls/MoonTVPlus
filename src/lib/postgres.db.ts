@@ -133,6 +133,21 @@ export class PostgresStorage implements IStorage {
     }
   }
 
+  async updatePlayRecordEpisodes(
+    userName: string, key: string, previous: PlayRecord, total: number, added: number
+  ): Promise<boolean> {
+    const result = await this.db.prepare(
+      `UPDATE play_records SET total_episodes = $1, new_episodes = NULLIF(COALESCE(new_episodes, 0) + $2, 0)
+       WHERE username = $3 AND key = $4 AND save_time = $5 AND total_episodes = $6
+         AND episode_index = $7 AND play_time = $8 AND COALESCE(line, '') = $9
+         AND COALESCE(new_episodes, 0) = $10`
+    ).bind(
+      total, added, userName, key, previous.save_time, previous.total_episodes,
+      previous.index, previous.play_time, previous.line || '', previous.new_episodes || 0
+    ).run();
+    return Number(result.meta?.changes) === 1;
+  }
+
   async getAllPlayRecords(
     userName: string
   ): Promise<{ [key: string]: PlayRecord }> {

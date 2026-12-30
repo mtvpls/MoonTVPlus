@@ -67,6 +67,9 @@ export interface IStorage {
     key: string,
     record: PlayRecord
   ): Promise<void>;
+  updatePlayRecordEpisodes(
+    userName: string, key: string, previous: PlayRecord, total: number, added: number
+  ): Promise<boolean>;
   getAllPlayRecords(userName: string): Promise<{ [key: string]: PlayRecord }>;
   deletePlayRecord(userName: string, key: string): Promise<void>;
   deletePlayRecords(userName: string, keys: string[]): Promise<void>;

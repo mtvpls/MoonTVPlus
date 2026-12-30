@@ -1262,7 +1262,7 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  if (!/^[\w-]+$/.test(id)) {
+  if (!/^[\w+-]+$/.test(id)) {
     return NextResponse.json({ error: '无效的视频ID格式' }, { status: 400 });
   }
 
