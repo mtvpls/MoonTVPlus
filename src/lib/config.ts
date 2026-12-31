@@ -79,7 +79,18 @@ export const API_CONFIG = {
 
 // 在模块加载时根据环境决定配置来源
 let cachedConfig: AdminConfig;
+// 缓存写入时间：超过 TTL 后重新读库，使多实例部署下另一实例修改的配置能自动生效
+let cachedConfigAt = 0;
+// 正在进行中的读取，避免冷启动时并发请求同时打库
 let configInitPromise: Promise<AdminConfig> | null = null;
+// 配置内存缓存 TTL（毫秒）。Cloudflare Workers 是多实例、无共享内存的环境：
+// 每个实例各自持有一份 cachedConfig，实例 A 的写入对实例 B 的内存缓存不可见。
+// TTL 用来兜底——缓存过期后强制回读 D1，把「其它实例长期返回旧数据」的窗口限制在 TTL 以内。
+// 可用环境变量 CONFIG_CACHE_TTL_MS 覆盖；设为 0 表示禁用缓存、每次都读 D1（最一致）。
+const CONFIG_TTL_MS = (() => {
+  const raw = Number(process.env.CONFIG_CACHE_TTL_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 10 * 1000;
+})();
 
 // 从配置文件文本里读 special_source_apis（兼容驼峰写法）
 function readSpecialSourceApisFromFile(configFile?: string): string[] {
@@ -455,12 +466,12 @@ async function getInitConfig(
 }
 
 export async function getConfig(): Promise<AdminConfig> {
-  // 直接使用内存缓存
-  if (cachedConfig) {
+  // 命中内存缓存且未过期
+  if (cachedConfig && Date.now() - cachedConfigAt < CONFIG_TTL_MS) {
     return cachedConfig;
   }
 
-  // 如果正在初始化，等待初始化完成
+  // 如果正在初始化（或正在重新读库），等待其完成
   if (configInitPromise) {
     return configInitPromise;
   }
@@ -474,6 +485,7 @@ export async function getConfig(): Promise<AdminConfig> {
       console.log('localStorage 模式：从环境变量初始化配置');
       const adminConfig = await getInitConfig('');
       cachedConfig = configSelfCheck(adminConfig);
+      cachedConfigAt = Date.now();
       configInitPromise = null;
       return cachedConfig;
     }
@@ -510,6 +522,7 @@ export async function getConfig(): Promise<AdminConfig> {
 
     adminConfig = configSelfCheck(adminConfig);
     cachedConfig = adminConfig;
+    cachedConfigAt = Date.now();
 
     // 如果进行了Emby配置迁移，保存到数据库
     if (!dbReadFailed && needsEmbyMigration) {
@@ -1299,6 +1312,7 @@ export async function resetConfig() {
     originConfig.ConfigSubscribtion
   );
   cachedConfig = adminConfig;
+  cachedConfigAt = Date.now();
   await db.saveAdminConfig(adminConfig);
 
   return;
@@ -1385,9 +1399,11 @@ export async function getAvailableApiSites(
 
 export async function setCachedConfig(config: AdminConfig) {
   cachedConfig = config;
+  cachedConfigAt = Date.now();
 }
 
 export async function clearConfigCache() {
   cachedConfig = null as any;
+  cachedConfigAt = 0;
   configInitPromise = null;
 }
