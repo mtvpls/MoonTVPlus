@@ -3,17 +3,19 @@ import { normalizeApiBaseUrl } from '@/lib/url';
 
 export const runtime = 'nodejs';
 
-export type MusicSource = 'wy' | 'tx' | 'kw' | 'kg' | 'mg';
+export const MUSIC_SOURCES = ['wy', 'tx', 'kw', 'kg', 'mg'] as const;
+export type MusicSource = (typeof MUSIC_SOURCES)[number];
 export type MusicQuality = '128k' | '192k' | '320k' | 'flac' | 'flac24bit';
 
 export function normalizeMusicSource(source?: string): MusicSource | '' {
-  switch ((source || '').trim()) {
+  const normalized = (source || '').trim();
+  switch (normalized) {
     case 'wy':
     case 'tx':
     case 'kw':
     case 'kg':
     case 'mg':
-      return source as MusicSource;
+      return normalized;
     case 'netease':
       return 'wy';
     case 'qq':
@@ -88,11 +90,11 @@ export interface MusicV2PlaylistItem extends MusicV2Song {
 }
 
 export interface LxServerSong {
-  id: string;
+  id?: string | number;
   name: string;
   singer: string;
   source: string;
-  interval?: string;
+  interval?: string | number;
   albumName?: string;
   img?: string;
   image?: string;
@@ -100,7 +102,13 @@ export interface LxServerSong {
   albumPicUrl?: string;
   pic?: string;
   cover?: string;
-  songmid?: string;
+  songmid?: string | number;
+  hash?: string;
+  copyrightId?: string;
+  albumId?: string | number;
+  lrcUrl?: string;
+  mrcUrl?: string;
+  trcUrl?: string;
   meta?: {
     picUrl?: string;
     albumName?: string;
@@ -115,7 +123,7 @@ export interface LxServerSong {
 }
 
 export function isMusicSource(source: string | null | undefined): source is MusicSource {
-  return !!source && ['wy', 'tx', 'kw', 'kg', 'mg'].includes(source);
+  return MUSIC_SOURCES.some((candidate) => candidate === source);
 }
 
 // ---------- 播放队列排序 ----------
@@ -231,7 +239,7 @@ export function normalizeSong(input: Partial<MusicV2Song> & {
   return {
     songId,
     source,
-    songmid: derivedSongmid || songId.split('_').slice(1).join('_') || undefined,
+    songmid: extractSongmid({ songId, songmid: derivedSongmid }) || undefined,
     name: (input.name || '').trim(),
     artist: (input.artist || input.singer || '').trim(),
     album: input.album || input.albumName || undefined,
@@ -249,9 +257,9 @@ export function normalizeSong(input: Partial<MusicV2Song> & {
 
 export function normalizeLxSong(song: LxServerSong): MusicV2Song {
   return normalizeSong({
-    songId: song.id,
+    songId: String(song.id ?? ''),
     source: song.source as MusicSource,
-    songmid: song.songmid,
+    songmid: String(song.songmid ?? ''),
     name: song.name,
     artist: song.singer,
     album: song.albumName || song.meta?.albumName,
@@ -266,7 +274,14 @@ export function normalizeLxSong(song: LxServerSong): MusicV2Song {
       song.album?.picUrl ||
       song.album?.pic ||
       song.al?.picUrl,
-    durationText: song.interval,
+    durationText: typeof song.interval === 'string' ? song.interval : undefined,
+    durationSec: typeof song.interval === 'number' && song.interval > 0 ? song.interval : undefined,
+    hash: song.hash,
+    copyrightId: song.copyrightId,
+    albumId: song.albumId == null ? undefined : String(song.albumId),
+    lrcUrl: song.lrcUrl,
+    mrcUrl: song.mrcUrl,
+    trcUrl: song.trcUrl,
   });
 }
 
@@ -288,11 +303,24 @@ export async function getMusicV2Config() {
     musicConfig?.BaseUrl || process.env.MUSIC_V2_BASE_URL || ''
   );
   const token = musicConfig?.Token || process.env.MUSIC_V2_TOKEN || '';
+  const crossPlatformFallback = musicConfig?.CrossPlatformFallback === true;
 
-  return { enabled, baseUrl, token };
+  return { enabled, baseUrl, token, crossPlatformFallback };
 }
 
 type LxFetchAuthMode = 'auto' | 'required' | 'none';
+
+export function musicRequestSignal(timeoutMs: number, parent?: AbortSignal): AbortSignal {
+  if (parent?.aborted) return parent;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!parent) return timeout;
+
+  const controller = new AbortController();
+  const options = { once: true, signal: controller.signal };
+  parent.addEventListener('abort', () => controller.abort(parent.reason), options);
+  timeout.addEventListener('abort', () => controller.abort(timeout.reason), options);
+  return controller.signal;
+}
 
 async function lxFetch(path: string, init: RequestInit = {}, authMode: LxFetchAuthMode = 'auto') {
   const { enabled, baseUrl, token } = await getMusicV2Config();
@@ -318,15 +346,17 @@ async function lxFetch(path: string, init: RequestInit = {}, authMode: LxFetchAu
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers,
-    signal: AbortSignal.timeout(45000),
+    signal: init.signal ?? AbortSignal.timeout(45000),
     cache: 'no-store',
   });
 
   return response;
 }
 
-export async function lxGetJson<T>(path: string, authMode: LxFetchAuthMode = 'auto'): Promise<T> {
-  const response = await lxFetch(path, {}, authMode);
+export async function lxGetJson<T>(
+  path: string, authMode: LxFetchAuthMode = 'auto', signal?: AbortSignal
+): Promise<T> {
+  const response = await lxFetch(path, { signal }, authMode);
   if (!response.ok) {
     const text = await response.text();
     throw new Error(text || `请求失败(${response.status})`);
@@ -334,20 +364,55 @@ export async function lxGetJson<T>(path: string, authMode: LxFetchAuthMode = 'au
   return response.json() as Promise<T>;
 }
 
-export async function lxPostJson<T>(path: string, body: any, authMode: LxFetchAuthMode = 'auto'): Promise<T> {
+export async function lxPostJson<T>(
+  path: string, body: any, authMode: LxFetchAuthMode = 'auto', signal?: AbortSignal
+): Promise<T> {
   const response = await lxFetch(path, {
     method: 'POST',
     body: JSON.stringify(body),
+    signal,
   }, authMode);
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text || `请求失败(${response.status})`);
+    throw Object.assign(new Error(text || `请求失败(${response.status})`), { status: response.status });
   }
   return response.json() as Promise<T>;
 }
 
 export function extractSongmid(song: Pick<MusicV2Song, 'songId' | 'songmid'>) {
-  return song.songmid || song.songId.split('_').slice(1).join('_');
+  return song.songmid || song.songId.split('_').slice(1).join('_') || song.songId;
+}
+
+export function fetchLxPlaybackUrl(
+  song: MusicV2Song,
+  quality: string,
+  signal?: AbortSignal,
+  searchResult?: LxServerSong
+) {
+  return lxPostJson<{ url?: string; type?: string; error?: string; attempts?: unknown[] }>(
+    '/api/music/url',
+    {
+      songInfo: {
+        ...searchResult,
+        id: song.songId,
+        source: song.source,
+        songmid: extractSongmid(song),
+        name: song.name,
+        singer: song.artist,
+        albumName: song.album,
+        interval: song.durationText ?? searchResult?.interval,
+        hash: song.hash,
+        copyrightId: song.copyrightId,
+        albumId: song.albumId,
+        lrcUrl: song.lrcUrl,
+        mrcUrl: song.mrcUrl,
+        trcUrl: song.trcUrl,
+      },
+      quality,
+    },
+    'auto',
+    signal
+  );
 }
 
 function normalizeLyricPayload(payload: any) {
@@ -365,7 +430,7 @@ function normalizeLyricPayload(payload: any) {
   };
 }
 
-export async function fetchLxLyric(song: MusicV2Song) {
+export async function fetchLxLyric(song: MusicV2Song, requestSignal?: AbortSignal) {
   const songmid = extractSongmid(song);
   const query = new URLSearchParams({
     source: song.source,
@@ -384,9 +449,10 @@ export async function fetchLxLyric(song: MusicV2Song) {
   if (song.trcUrl) query.set('trcUrl', song.trcUrl);
 
   try {
-    const payload = await lxGetJson<any>(`/api/music/lyric?${query.toString()}`, 'none');
+    const payload = await lxGetJson<any>(`/api/music/lyric?${query.toString()}`, 'none', musicRequestSignal(45_000, requestSignal));
     return normalizeLyricPayload(payload);
   } catch {
+    requestSignal?.throwIfAborted();
     const payload = await lxPostJson<any>('/api/music/lyric', {
       songInfo: {
         source: song.source,
@@ -404,8 +470,45 @@ export async function fetchLxLyric(song: MusicV2Song) {
         mrcUrl: song.mrcUrl,
         trcUrl: song.trcUrl,
       },
-    }, 'none');
+    }, 'none', musicRequestSignal(45_000, requestSignal));
 
     return normalizeLyricPayload(payload);
   }
+}
+
+const PLAY_LYRIC_TIMEOUT_MS = 10_000;
+export const EMPTY_MUSIC_LYRIC = { lyric: '', tlyric: '' };
+export type MusicLyric = typeof EMPTY_MUSIC_LYRIC;
+
+const MUSIC_LYRIC_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const EMPTY_PLAYBACK_LYRIC_CACHE_TTL_MS = 10 * 60 * 1000;
+const musicLyricCache = new Map<string, { lyric: MusicLyric; expiresAt: number }>();
+
+export async function getMusicPlaybackLyric(
+  song: MusicV2Song,
+  requestSignal: AbortSignal,
+  { forPlayback = true }: { forPlayback?: boolean } = {}
+) {
+  const key = `${song.source}:${song.songId}`;
+  const cached = musicLyricCache.get(key);
+  if (cached && cached.expiresAt <= Date.now()) {
+    musicLyricCache.delete(key);
+  } else if (cached && (forPlayback || cached.lyric.lyric.trim())) {
+    return cached.lyric;
+  }
+
+  const signal = forPlayback ? musicRequestSignal(PLAY_LYRIC_TIMEOUT_MS, requestSignal) : requestSignal;
+  const lyric = await fetchLxLyric(song, signal).catch(() => EMPTY_MUSIC_LYRIC);
+  if (requestSignal.aborted) return lyric;
+
+  const hasLyric = Boolean(lyric.lyric.trim());
+  if (!hasLyric) {
+    const latest = musicLyricCache.get(key);
+    if (latest && latest.expiresAt > Date.now() && latest.lyric.lyric.trim()) return latest.lyric;
+  }
+  if (hasLyric || forPlayback) {
+    const ttl = hasLyric ? MUSIC_LYRIC_CACHE_TTL_MS : EMPTY_PLAYBACK_LYRIC_CACHE_TTL_MS;
+    musicLyricCache.set(key, { lyric, expiresAt: Date.now() + ttl });
+  }
+  return lyric;
 }

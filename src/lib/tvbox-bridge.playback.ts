@@ -2,7 +2,20 @@ import {
   getActiveTVBoxBridgeLine,
   getTVBoxBridgeLines,
 } from './tvbox-bridge.shared';
+import type { TVBoxBridgeLine } from './tvbox-bridge.shared';
 import type { SearchResult } from './types';
+
+export function applyTVBoxPlaybackLine(
+  detail: SearchResult,
+  line: TVBoxBridgeLine
+): SearchResult {
+  return {
+    ...detail,
+    activeLine: line.name,
+    episodes: line.episodes,
+    episodes_titles: line.episodes_titles,
+  };
+}
 
 /** 在发布播放详情之前恢复线路，剧集地址与 activeLine 必须来自同一条线路。 */
 export async function restoreTVBoxBridgePlaybackLine(
@@ -17,14 +30,7 @@ export async function restoreTVBoxBridgePlaybackLine(
     ...detail,
     activeLine: desiredLine || detail.activeLine,
   });
-  if (!line) return detail;
-
-  return {
-    ...detail,
-    activeLine: line.name,
-    episodes: line.episodes,
-    episodes_titles: line.episodes_titles,
-  };
+  return line ? applyTVBoxPlaybackLine(detail, line) : detail;
 }
 
 /** 后台搜索保留当前播放卡，其线路和剧集以播放详情为准。 */

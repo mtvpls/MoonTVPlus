@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-import { isMusicSource, lxGetJson, LxServerSong, normalizeLxSong } from '@/lib/music-v2';
+import { isMusicSource, lxGetJson, LxServerSong, normalizeLxSong, unwrapLxArray } from '@/lib/music-v2';
 import { badRequest, internalError } from '@/lib/music-v2-api';
 
 export const runtime = 'nodejs';
@@ -21,17 +21,21 @@ export async function GET(request: NextRequest) {
       return badRequest('当前音源不支持歌手/专辑搜索');
     }
 
-    const list = await lxGetJson<any[]>(`/api/music/search?name=${encodeURIComponent(q)}&source=${source}&type=${type}&page=${page}&limit=${limit}`, 'none');
+    const payload = await lxGetJson<{ hasMore?: boolean } | unknown[]>(
+      `/api/music/search?name=${encodeURIComponent(q)}&source=${source}&type=${type}&page=${page}&limit=${limit}`,
+      'none'
+    );
+    const list = unwrapLxArray<LxServerSong>(payload);
 
     return NextResponse.json(
       {
         success: true,
         data: {
-          list: type === 'song' ? (list as LxServerSong[]).map(normalizeLxSong) : list,
+          list: type === 'song' ? list.map(normalizeLxSong) : list,
           type,
           page,
           limit,
-          hasMore: Array.isArray(list) && list.length >= limit,
+          hasMore: (!Array.isArray(payload) ? payload?.hasMore : undefined) ?? (list.length >= limit),
         },
       },
       {

@@ -4,7 +4,8 @@ import { Ban, Play, Star } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 import { isTVRemoteMenuKey } from '@/lib/tv-remote-core';
-import { processImageUrl } from '@/lib/utils';
+
+import ProxyImage from '@/components/ProxyImage';
 
 import { TVItem } from './types';
 
@@ -22,7 +23,6 @@ export default function TVCard({
   onMenu?: TVCardMenuHandler;
 }) {
   const router = useRouter();
-  const poster = item.poster ? processImageUrl(item.poster) : '';
   const rating = !!item.rate && /^\d+(\.\d+)?$/.test(item.rate);
   const progress = item.rate?.endsWith('%')
     ? Math.min(100, Math.max(0, parseFloat(item.rate)))
@@ -86,11 +86,12 @@ export default function TVCard({
             {item.currentEpisode}/{item.totalEpisodes}
           </span>
         )}
-        {poster ? (
-          <img
-            src={poster}
+        {item.poster ? (
+          <ProxyImage
+            originalSrc={item.poster}
             alt={item.title}
             className='h-full w-full object-cover'
+            loading='eager'
           />
         ) : (
           <div className='flex h-full w-full items-center justify-center text-[#8d8d93]'>

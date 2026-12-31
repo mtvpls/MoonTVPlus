@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
+import { useProcessedImageUrl } from '@/hooks/useBangumiMirror';
 import {
   clearBangumiImageFallbackCacheIfFailed,
   ensureBangumiImagePrimaryProbed,
+  getBangumiImageFallbackUrl,
   processImageUrl,
   tryApplyBangumiImageFallback,
   tryApplyDoubanImageFallback,
@@ -28,10 +30,8 @@ const ProxyImage: React.FC<ProxyImageProps> = ({
   src: _src,
   ...props
 }) => {
-  const initialSrc = useMemo(
-    () => displaySrc || processImageUrl(originalSrc),
-    [displaySrc, originalSrc]
-  );
+  const processedSrc = useProcessedImageUrl(displaySrc ? '' : originalSrc);
+  const initialSrc = displaySrc || processedSrc;
   const [currentSrc, setCurrentSrc] = useState(initialSrc);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
@@ -45,9 +45,11 @@ const ProxyImage: React.FC<ProxyImageProps> = ({
 
     let cancelled = false;
     void (async () => {
-      const reachable = await ensureBangumiImagePrimaryProbed();
+      const reachable = await ensureBangumiImagePrimaryProbed(originalSrc);
       if (cancelled || reachable) return;
-      setCurrentSrc(processImageUrl(originalSrc));
+      setCurrentSrc(
+        getBangumiImageFallbackUrl(originalSrc) || processImageUrl(originalSrc)
+      );
     })();
 
     return () => {
@@ -58,13 +60,11 @@ const ProxyImage: React.FC<ProxyImageProps> = ({
   const handleError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
     const img = e.currentTarget;
 
-    if (
-      tryApplyDoubanImageFallback(img, originalSrc) ||
-      tryApplyBangumiImageFallback(img, originalSrc)
-    ) {
+    if (tryApplyDoubanImageFallback(img, originalSrc)) {
       setCurrentSrc(img.src);
       return;
     }
+    if (tryApplyBangumiImageFallback(img, originalSrc, setCurrentSrc)) return;
 
     if (clearBangumiImageFallbackCacheIfFailed(img, originalSrc)) {
       setCurrentSrc(processImageUrl(originalSrc));
@@ -73,8 +73,11 @@ const ProxyImage: React.FC<ProxyImageProps> = ({
 
     if (retryOnError && !img.dataset.retried) {
       img.dataset.retried = 'true';
+      const failedSrc = img.src;
       window.setTimeout(() => {
-        setCurrentSrc(initialSrc);
+        if (img.isConnected && img.src === failedSrc) {
+          setCurrentSrc(displaySrc || processImageUrl(originalSrc));
+        }
       }, retryDelay);
     }
 
@@ -85,7 +88,7 @@ const ProxyImage: React.FC<ProxyImageProps> = ({
     <img
       {...props}
       ref={imgRef}
-      src={currentSrc}
+      src={currentSrc || undefined}
       loading={loading}
       decoding={decoding}
       onError={handleError}

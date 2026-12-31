@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { HttpsProxyAgent } from 'https-proxy-agent';
+import { BANGUMI_FALLBACK_MIRROR } from './bangumi-mirrors';
+import { getBangumiMirrors } from './bangumi-mirrors.server';
 
 export type AnimeDataSource =
   | 'direct'
@@ -9,8 +11,6 @@ export type AnimeDataSource =
   | 'sakura';
 
 export const DEFAULT_BANGUMI_BASE_URL = 'https://api.bgm.tv';
-/** 镜像站 API */
-export const BANGUMI_SAKURA_API_BASE_URL = 'https://api.bgm.lat';
 
 export function isCloudflareEnvironment(): boolean {
   return (
@@ -27,11 +27,43 @@ export function normalizeBangumiBaseUrl(baseUrl?: string): string {
 
 export async function fetchBangumiFromServer(
   path: string,
-  options?: { baseUrl?: string; proxy?: string }
+  options?: {
+    baseUrl?: string;
+    proxy?: string;
+    mode?: 'direct' | 'custom-baseurl' | 'sakura';
+  }
 ): Promise<Response> {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const url = `${normalizeBangumiBaseUrl(options?.baseUrl)}${normalizedPath}`;
   const proxy = options?.proxy?.trim();
+  const mode = options?.mode || 'direct';
+  const mirrors =
+    mode === 'sakura'
+      ? (await getBangumiMirrors(proxy)).mirrors.concat(BANGUMI_FALLBACK_MIRROR)
+      : [];
+  const baseUrls =
+    mode === 'sakura'
+      ? Array.from(new Set(mirrors.map((mirror) => mirror.apiUrl)))
+      : [
+          mode === 'custom-baseurl'
+            ? normalizeBangumiBaseUrl(options?.baseUrl)
+            : DEFAULT_BANGUMI_BASE_URL,
+        ];
+
+  let lastResponse: Response | undefined;
+  for (const baseUrl of baseUrls) {
+    try {
+      lastResponse = await fetchBangumiUrl(`${baseUrl}${normalizedPath}`, proxy);
+      if (lastResponse.ok || mode !== 'sakura') return lastResponse;
+    } catch (error) {
+      if (mode !== 'sakura') throw error;
+    }
+  }
+  if (lastResponse) return lastResponse;
+  throw new Error('没有可用的 Bangumi 镜像站');
+}
+
+async function fetchBangumiUrl(url: string, proxy?: string): Promise<Response> {
+  const proxyUrl = proxy?.trim();
 
   if (isCloudflareEnvironment()) {
     return fetch(url, {
@@ -50,11 +82,11 @@ export async function fetchBangumiFromServer(
       'Accept-Encoding': 'identity',
       'User-Agent': 'MoonTVPlus/1.0 (https://github.com)',
     },
-    signal: AbortSignal.timeout(proxy ? 30000 : 15000),
+    signal: AbortSignal.timeout(proxyUrl ? 30000 : 15000),
   };
 
-  if (proxy) {
-    fetchOptions.agent = new HttpsProxyAgent(proxy, {
+  if (proxyUrl) {
+    fetchOptions.agent = new HttpsProxyAgent(proxyUrl, {
       timeout: 30000,
       keepAlive: false,
     });

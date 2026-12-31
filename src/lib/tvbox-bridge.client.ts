@@ -45,7 +45,8 @@ function playbackKey(url: string): string {
 
 /** 同一集的播放和视频信息共用解析；测速已解析过的单集也可直接播放。 */
 export function resolveTVBoxBridgePlaybackUrl(
-  episodeUrl: string
+  episodeUrl: string,
+  signal?: AbortSignal
 ): Promise<PlaybackResult> {
   const url = appendSpecialSourceParam(episodeUrl);
   prunePlaybackRequests();
@@ -59,7 +60,7 @@ export function resolveTVBoxBridgePlaybackUrl(
   parsed.searchParams.set('format', 'json');
   const entry: { expiresAt: number; promise: Promise<PlaybackResult> } = {
     expiresAt: 0,
-    promise: fetch(`${parsed.pathname}${parsed.search}`)
+    promise: fetch(`${parsed.pathname}${parsed.search}`, { signal })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok || typeof data?.url !== 'string' || !data.url.trim()) {
@@ -73,7 +74,8 @@ export function resolveTVBoxBridgePlaybackUrl(
         throw error;
       }),
   };
-  playbackRequests.set(key, entry);
+  // 探测请求有独立的超时，正式播放不能共用可能被取消的请求。
+  if (!signal) playbackRequests.set(key, entry);
   return entry.promise;
 }
 

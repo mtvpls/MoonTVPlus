@@ -20,6 +20,7 @@ import React, {
   useState,
 } from 'react';
 
+import type { DanmakuOffsets } from '@/lib/danmaku/offsets';
 import type { DanmakuComment,DanmakuEpisode,DanmakuSelection } from '@/lib/danmaku/types';
 import { generateStorageKey, getCachedPlayRecordsSnapshot } from '@/lib/db.client';
 import { isEpisodeHiddenByFilter } from '@/lib/episode-filter';
@@ -268,6 +269,11 @@ const EpisodeListItem: React.FC<EpisodeListItemProps> = ({
 // 定义视频信息类型
 type VideoInfo = SourceVideoInfo;
 
+export interface SmartSourceCandidate {
+  source: SearchResult;
+  lines?: string[];
+}
+
 interface EpisodeSelectorProps {
   /** 总集数 */
   totalEpisodes: number;
@@ -306,9 +312,12 @@ interface EpisodeSelectorProps {
   onBridgeDetail?: (detail: SearchResult) => void;
   /** 预计算的测速结果，避免重复测速 */
   precomputedVideoInfo?: Map<string, VideoInfo>;
+  onSmartSourceCandidatesChange?: (candidates: SmartSourceCandidate[]) => void;
   /** 弹幕相关 */
   onDanmakuSelect?: (selection: DanmakuSelection) => void;
   currentDanmakuSelection?: DanmakuSelection | null;
+  danmakuOffsets?: DanmakuOffsets;
+  onDanmakuOffsetChange?: (field: keyof DanmakuOffsets, value: number) => void;
   onUploadDanmaku?: (comments: DanmakuComment[]) => void;
   /** 手动选集弹幕时回传该源的完整分集列表，供刷新分集标题 */
   onDanmakuEpisodesLoaded?: (episodes: DanmakuEpisode[]) => void;
@@ -345,8 +354,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
   backgroundSourcesLoading = false,
   onBridgeDetail,
   precomputedVideoInfo,
+  onSmartSourceCandidatesChange,
   onDanmakuSelect,
   currentDanmakuSelection,
+  danmakuOffsets,
+  onDanmakuOffsetChange,
   onUploadDanmaku,
   onDanmakuEpisodesLoaded,
   isRoomMember = false,
@@ -1379,11 +1391,11 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
    * 其余卡 = 默认第一条线路），保证卡片上显示的分辨率/速度与实际会播放的线路一致。
    * 卡上还没有 lines 时（搜索结果）回退到无线路 key，等详情补回后自动切到线路 key。
    */
-  const getSourceInfoKey = useCallback(
+  const getSourceInfoEntry = useCallback(
     (source: SearchResult) => {
       const entries = getSourceTestEntries(source);
       const usedKey = `${source.source}-${source.id}`;
-      if (entries.length === 1 && entries[0].key === usedKey) return usedKey;
+      if (entries.length === 1 && entries[0].key === usedKey) return entries[0];
       // 播放中的卡默认展示实际播放线路；用户在看线路面板时跟着面板里的「当前」走
       const preferredKey =
         source.source === currentSource && source.id === currentId
@@ -1395,10 +1407,79 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         entries.find((entry) => preferredKey && entry.line === preferredKey) ||
         entries.find((entry) => entry.isActive) ||
         entries[0]
-      ).key;
+      );
     },
     [getSourceTestEntries, expandedLinePanels, currentSource, currentId]
   );
+
+  const sourcesBySpeed = useMemo(() => {
+    return displayedSources
+      .map((source) => {
+        const { key } = getSourceInfoEntry(source);
+        const info = videoInfoMap.get(key);
+        // 保持换源列表的排序：测速失败或不支持测速的源排在未测之前。
+        const speed = !info
+          ? -1
+          : info.hasError || info.unsupported
+            ? 0
+            : parseSpeedToKBps(info.loadSpeed);
+        return { source, speed, failed: info?.hasError };
+      })
+      .sort((a, b) => b.speed - a.speed);
+  }, [displayedSources, getSourceInfoEntry, parseSpeedToKBps, videoInfoMap]);
+
+  const isCurrentSourceCard = useCallback(
+    (source: SearchResult) =>
+      source.source?.toString() === currentSource?.toString() &&
+      source.id?.toString() === currentId?.toString(),
+    [currentSource, currentId]
+  );
+
+  const orderedSources = useMemo(() => {
+    const sources = initialTestingCompleted
+      ? sourcesBySpeed.map(({ source }) => source)
+      : [...displayedSources];
+    return sources.sort(
+      (a, b) => Number(isCurrentSourceCard(b)) - Number(isCurrentSourceCard(a))
+    );
+  }, [displayedSources, initialTestingCompleted, isCurrentSourceCard, sourcesBySpeed]);
+
+  useEffect(() => {
+    if (!onSmartSourceCandidatesChange) return;
+    const tested: SmartSourceCandidate[] = [];
+    const untested: SmartSourceCandidate[] = [];
+    const failedTests: SmartSourceCandidate[] = [];
+    for (const { source, speed, failed } of sourcesBySpeed) {
+      const lines = isTVBoxBridgeSource(source.source)
+        ? getSourceTestEntries(source)
+            .flatMap(({ key, line }) => {
+              if (!line) return [];
+              const info = videoInfoMap.get(key);
+              const lineSpeed = info?.hasError
+                ? -2
+                : parseSpeedToKBps(info?.loadSpeed || '');
+              return [{ line, speed: lineSpeed }];
+            })
+            .sort((a, b) => b.speed - a.speed)
+            .map(({ line }) => line)
+        : undefined;
+      const candidate = { source, lines };
+      if (failed) {
+        // 测速采样的剧集可能与正在播放的不同，留到最后按当前集检查。
+        failedTests.push(candidate);
+      } else {
+        (speed > 0 ? tested : untested).push(candidate);
+      }
+    }
+    untested.sort((a, b) => (b.source.weight ?? 0) - (a.source.weight ?? 0));
+    onSmartSourceCandidatesChange([...tested, ...untested, ...failedTests]);
+  }, [
+    getSourceTestEntries,
+    onSmartSourceCandidatesChange,
+    parseSpeedToKBps,
+    sourcesBySpeed,
+    videoInfoMap,
+  ]);
 
   // 重新测试单个源
   const handleRetestSource = useCallback(
@@ -1538,6 +1619,8 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
             currentEpisodeIndex={value - 1}
             onDanmakuSelect={onDanmakuSelect}
             currentSelection={currentDanmakuSelection || null}
+            offsets={danmakuOffsets}
+            onOffsetChange={onDanmakuOffsetChange}
             onUploadDanmaku={onUploadDanmaku}
             onEpisodesLoaded={onDanmakuEpisodesLoaded}
           />
@@ -1762,46 +1845,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
           {(displayedSources.length > 0 || sourceSearchLoading || backgroundSourcesLoading || sourceSearchError) && (
               <div className='min-h-0 min-w-0 w-full flex-1 overflow-x-hidden overflow-y-auto space-y-2 pb-20'>
-                {[...displayedSources]
-                  .sort((a, b) => {
-                    const aIsCurrent =
-                      a.source?.toString() === currentSource?.toString() &&
-                      a.id?.toString() === currentId?.toString();
-                    const bIsCurrent =
-                      b.source?.toString() === currentSource?.toString() &&
-                      b.id?.toString() === currentId?.toString();
-
-                    // 当前源始终置顶
-                    if (aIsCurrent && !bIsCurrent) return -1;
-                    if (!aIsCurrent && bIsCurrent) return 1;
-
-                    // 如果初始测速已完成，按网速排序（快的在前）
-                    if (initialTestingCompleted) {
-                      const aKey = getSourceInfoKey(a);
-                      const bKey = getSourceInfoKey(b);
-                      const aInfo = videoInfoMap.get(aKey);
-                      const bInfo = videoInfoMap.get(bKey);
-
-                      // 失败 / 不支持测速按 0 算：排在成功且有速度的后面，但不至于沉到未测的后面
-                      const speedOf = (info: typeof aInfo) =>
-                        info
-                          ? info.hasError || info.unsupported
-                            ? 0
-                            : parseSpeedToKBps(info.loadSpeed)
-                          : -1;
-                      const aSpeed = speedOf(aInfo);
-                      const bSpeed = speedOf(bInfo);
-
-                      // 速度快的排在前面（降序）
-                      return bSpeed - aSpeed;
-                    }
-
-                    return 0;
-                  })
+                {orderedSources
                   .map((source, index) => {
-                    const isCurrentSource =
-                      source.source?.toString() === currentSource?.toString() &&
-                      source.id?.toString() === currentId?.toString();
+                    const isCurrentSource = isCurrentSourceCard(source);
                     // tvbox 是「一源一卡 + 卡内线路选择器」
                     const bridgeLines = getTVBoxBridgeLines(source);
                     const activeLine = getActiveTVBoxBridgeLine(source);
@@ -1856,7 +1902,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                               )}
                             </div>
                             {(() => {
-                              const sourceKey = getSourceInfoKey(source);
+                              const sourceKey = getSourceInfoEntry(source).key;
                               const videoInfo = videoInfoMap.get(sourceKey);
 
                               if (videoInfo && videoInfo.quality !== '未知') {
@@ -2198,7 +2244,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                           <div className='flex min-w-0 flex-wrap items-end justify-between gap-x-3 gap-y-1 min-h-6'>
                             <div className='flex min-w-0 flex-wrap items-end gap-x-3 gap-y-1'>
                               {(() => {
-                                const sourceKey = getSourceInfoKey(source);
+                                const sourceKey = getSourceInfoEntry(source).key;
                                 const videoInfo = videoInfoMap.get(sourceKey);
                                 if (videoInfo) {
                                   if (videoInfo.unsupported) {
@@ -2248,7 +2294,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                               const retestKey = `${source.source}-${source.id}`;
                               const isTesting = retestingSources.has(retestKey);
                               const videoInfo = videoInfoMap.get(
-                                getSourceInfoKey(source)
+                                getSourceInfoEntry(source).key
                               );
 
                               // 只有第一次测试完成后（有测速数据）才显示重新测试按钮

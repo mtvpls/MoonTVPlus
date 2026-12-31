@@ -31,6 +31,7 @@ export async function GET(request: NextRequest) {
   const query = searchParams.get('q');
   const specialOnly = searchParams.get('special') === '1';
   const privateOnly = searchParams.get('privateOnly') === '1';
+  const tvboxOnly = searchParams.get('tvboxOnly') === '1';
 
   if (!query) {
     const cacheTime = await getCacheTime();
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
   }
 
   const config = await getConfig();
-  const apiSites = privateOnly
+  const apiSites = privateOnly || tvboxOnly
     ? []
     : await getAvailableApiSites(authInfo.username, specialOnly);
   const [hasOpenListPermission, hasEmbyPermission] = await Promise.all([
@@ -57,8 +58,8 @@ export async function GET(request: NextRequest) {
   ]);
   // 特殊源入口（/under）只搜影视源：私人影库（OpenList/Emby）不参与搜索。
   // 否则 0 个特殊源时也会去搜私人影库，既串味又要白等 20s 超时。
-  const canAccessOpenList = hasOpenListPermission && !specialOnly;
-  const canAccessEmby = hasEmbyPermission && !specialOnly;
+  const canAccessOpenList = hasOpenListPermission && !specialOnly && !tvboxOnly;
+  const canAccessEmby = hasEmbyPermission && !specialOnly && !tvboxOnly;
 
   // 创建权重映射表
   const weightMap = new Map<string, number>();
@@ -202,7 +203,7 @@ export async function GET(request: NextRequest) {
     })
   );
 
-  const scriptSummaries = privateOnly ? [] : await listEnabledSourceScripts();
+  const scriptSummaries = privateOnly || tvboxOnly ? [] : await listEnabledSourceScripts();
   const scriptPromises = scriptSummaries.map((script) =>
     Promise.race([
       (async () => {
@@ -274,7 +275,11 @@ export async function GET(request: NextRequest) {
             },
           });
           return collected;
-        })()
+        })().catch((error) => {
+          // TVBox 桥接是可选来源，桥接配置/网络异常不能影响其他搜索源。
+          console.warn('[Search] TVBox 桥接搜索失败，静默降级:', error);
+          return [];
+        })
       : Promise.resolve([]);
 
   try {

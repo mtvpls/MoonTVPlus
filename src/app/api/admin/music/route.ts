@@ -34,11 +34,13 @@ export async function POST(request: NextRequest) {
       BaseUrl,
       Token,
       ProxyEnabled,
+      CrossPlatformFallback,
     } = body as {
       Enabled?: boolean;
       BaseUrl?: string;
       Token?: string;
       ProxyEnabled?: boolean;
+      CrossPlatformFallback?: boolean;
     };
 
     // 参数校验
@@ -46,7 +48,8 @@ export async function POST(request: NextRequest) {
       (Enabled !== undefined && typeof Enabled !== 'boolean') ||
       (BaseUrl !== undefined && typeof BaseUrl !== 'string') ||
       (Token !== undefined && typeof Token !== 'string') ||
-      (ProxyEnabled !== undefined && typeof ProxyEnabled !== 'boolean')
+      (ProxyEnabled !== undefined && typeof ProxyEnabled !== 'boolean') ||
+      (CrossPlatformFallback !== undefined && typeof CrossPlatformFallback !== 'boolean')
     ) {
       return NextResponse.json({ error: '参数格式错误' }, { status: 400 });
     }
@@ -61,17 +64,21 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 更新缓存中的音乐配置
-    adminConfig.MusicConfig = {
-      Enabled,
-      BaseUrl: normalizeApiBaseUrl(BaseUrl),
-      Token,
-      ProxyEnabled: ProxyEnabled ?? true,
+    const musicConfig = adminConfig.MusicConfig;
+    const nextConfig = {
+      ...adminConfig,
+      MusicConfig: {
+        ...musicConfig,
+        Enabled: Enabled ?? musicConfig?.Enabled,
+        BaseUrl: normalizeApiBaseUrl(BaseUrl ?? musicConfig?.BaseUrl),
+        Token: Token ?? musicConfig?.Token,
+        ProxyEnabled: ProxyEnabled ?? musicConfig?.ProxyEnabled ?? true,
+        CrossPlatformFallback: CrossPlatformFallback ?? musicConfig?.CrossPlatformFallback ?? false,
+      },
     };
 
-    // 写入数据库
-    await db.saveAdminConfig(adminConfig);
-    await setCachedConfig(adminConfig);
+    await db.saveAdminConfig(nextConfig);
+    await setCachedConfig(nextConfig);
 
     return NextResponse.json(
       { ok: true },

@@ -57,6 +57,7 @@ export async function POST(request: NextRequest) {
       BangumiDataSource,
       BangumiCustomBaseUrl,
       BangumiCustomImageBaseUrl,
+      BangumiServerProxyMode,
       BangumiApiBaseUrl,
       BangumiImageBaseUrl,
       BangumiProxy,
@@ -127,6 +128,7 @@ export async function POST(request: NextRequest) {
         | 'sakura';
       BangumiCustomBaseUrl?: string;
       BangumiCustomImageBaseUrl?: string;
+      BangumiServerProxyMode?: 'direct' | 'custom-baseurl' | 'sakura';
       BangumiApiBaseUrl?: string;
       BangumiImageBaseUrl?: string;
       BangumiProxy?: string;
@@ -209,6 +211,10 @@ export async function POST(request: NextRequest) {
         typeof BangumiCustomBaseUrl !== 'string') ||
       (BangumiCustomImageBaseUrl !== undefined &&
         typeof BangumiCustomImageBaseUrl !== 'string') ||
+      (BangumiServerProxyMode !== undefined &&
+        BangumiServerProxyMode !== 'direct' &&
+        BangumiServerProxyMode !== 'custom-baseurl' &&
+        BangumiServerProxyMode !== 'sakura') ||
       (BangumiApiBaseUrl !== undefined &&
         typeof BangumiApiBaseUrl !== 'string') ||
       (BangumiImageBaseUrl !== undefined &&
@@ -319,6 +325,7 @@ export async function POST(request: NextRequest) {
       BangumiDataSource,
       BangumiCustomBaseUrl: normalizeApiBaseUrl(BangumiCustomBaseUrl),
       BangumiCustomImageBaseUrl: normalizeApiBaseUrl(BangumiCustomImageBaseUrl),
+      BangumiServerProxyMode,
       BangumiApiBaseUrl: normalizeApiBaseUrl(BangumiApiBaseUrl),
       BangumiImageBaseUrl: normalizeApiBaseUrl(BangumiImageBaseUrl),
       BangumiProxy: normalizeApiBaseUrl(BangumiProxy),
