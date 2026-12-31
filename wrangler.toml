@@ -40,3 +40,8 @@ NODE_ENV = "production"
 BUILD_TARGET = "cloudflare"
 # cron 路由等任务真正结束再返回（CF 上不需要 Vercel 那套"先返回 202 再后台跑"）
 CRON_WAIT_FOR_COMPLETION = "true"
+# 管理员配置内存缓存 TTL（毫秒）。Cloudflare Workers 是多实例、无共享内存：
+# 每个实例各自缓存一份配置，超过 TTL 后强制回读 D1。
+# 设为 0 表示禁用缓存、每次读库（多实例下最一致，单用户/低流量推荐）。
+# 要改值请直接改这里；不要再用 VARS 重复添加同名变量（VARS 是追加，会重复键报错）。
+CONFIG_CACHE_TTL_MS = "0"
