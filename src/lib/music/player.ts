@@ -109,8 +109,21 @@ export function createMusicPlayback(audio: HTMLAudioElement, options: PlaybackOp
       const data = await requestMusicPlay(song, quality, { proxy, signal });
       if (signal.aborted) return;
       const { play } = data;
-      const url = play?.directUrl ?? play?.url;
-      if (!play || !url) throw new Error('获取播放地址失败');
+      const target = play?.directUrl ?? play?.url;
+      if (!play || !target) throw new Error('获取播放地址失败');
+
+      let url = target;
+      if (!proxy) {
+        // Both players use Web Audio. Without CORS, a cross-origin media
+        // element can advance normally while its source node outputs silence.
+        if (audio.crossOrigin !== 'anonymous') audio.crossOrigin = 'anonymous';
+
+        // LX can return HTTP after a redirect. Only upgrade verified NetEase
+        // media hosts, leaving signed paths, query strings and other CDNs intact.
+        if (/^http:\/\/(?:[a-z0-9-]+\.)+music\.126\.net\//i.test(target)) {
+          url = target.replace(/^http:/i, 'https:');
+        }
+      }
 
       mediaVersion += 1;
       audio.src = url;
